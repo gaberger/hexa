@@ -1,0 +1,238 @@
+{
+  "adr": "ADR-2610281500",
+  "feature": "managed-mode",
+  "description": "Managed mode: hexa driven by a harness that owns every model call",
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "HEXA_MANAGED=1 with valid settings enters managed mode",
+      "given": "HEXA_MANAGED=1, HEXA_MANAGED_URL=https://proxy.test, a token on fd 3 named by HEXA_MANAGED_TOKEN_FD=3, a valid HEXA_MANAGED_TIERS map with t1, t2, t2.5, t3 and react, and an absolute HEXA_STATE_DIR",
+      "when": "Managed::from_env reads the environment",
+      "then": "it returns the settings with that URL, that token, the five tiers and the state dir, and fd 3 is closed"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "Any value but 1 does not enter managed mode",
+      "given": "HEXA_MANAGED=true (and, separately, HEXA_MANAGED=0)",
+      "when": "Managed::from_env reads the environment",
+      "then": "managed mode is not entered"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "A malformed setting is named in the error",
+      "given": "HEXA_MANAGED=1 with, one case at a time: a URL with a path or query; a token fd below 3; an empty token; a token over 4 KiB; a tier map missing `react` or with an extra key; a tier with `api` other than anthropic or openai; a relative HEXA_STATE_DIR; HEXA_MANAGED_DELEGATE set",
+      "when": "Managed::from_env reads the environment",
+      "then": "each returns a ManagedError naming the variable and what is wrong"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "The token is never taken from the environment",
+      "given": "HEXA_MANAGED=1 with the token in an environment variable and no HEXA_MANAGED_TOKEN_FD",
+      "when": "Managed::from_env reads the environment",
+      "then": "it returns a ManagedError naming HEXA_MANAGED_TOKEN_FD"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "A missing setting fails before any model call",
+      "given": "HEXA_MANAGED=1 with no HEXA_MANAGED_URL, and a stub server counting requests",
+      "when": "`hexa do run --json` runs",
+      "then": "it exits 64, prints one line on stderr, prints a result object with code `config`, the stub saw no request, and nothing was written"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "Outside managed mode the same missing variable is not an error",
+      "given": "HEXA_MANAGED unset and no HEXA_MANAGED_URL",
+      "when": "hexa resolves its inference settings",
+      "then": "no config error is raised for the managed variables"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "Each request goes to the managed URL by its model's api",
+      "given": "managed mode with a stub at the URL, one tier whose api is anthropic and one whose api is openai",
+      "when": "a completion is made for each",
+      "then": "the anthropic one reaches `<url>/v1/messages` with `x-api-key: <token>`, and the openai one reaches `<url>/v1/chat/completions` with `Authorization: Bearer <token>`"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "Other inference settings are ignored, and an unmapped model is refused",
+      "given": "managed mode with ANTHROPIC_* , HEXA_OLLAMA_*, HEXA_COMPLETION_COMMAND and a registry entry all set, and a stub at the managed URL",
+      "when": "a completion is made for a mapped model, and then for a model not in the tier map",
+      "then": "the mapped request goes only to the managed URL; the unmapped one is refused and no request is made anywhere"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "Tier lookups answer from the tier map",
+      "given": "managed mode with a tier map naming model X for t2 and model Y for react",
+      "when": "tier_model(t2) and react_models are asked",
+      "then": "they answer X and Y"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "--model, HEXA_*_MODEL and project.json inference do not override the map",
+      "given": "managed mode, `.hexa/project.json` naming another t2 model, a HEXA_*_MODEL variable set, and `--model Z`",
+      "when": "a t2 completion is made",
+      "then": "the request names the model from the tier map, not Z or the others"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "A 5xx is retried with backoff and then succeeds",
+      "given": "a stub that returns 503 twice and then 200",
+      "when": "a completion is made in managed mode",
+      "then": "it succeeds after three requests, waiting 2 s and then 4 s between them"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "401 and 402 are not retried",
+      "given": "a stub that returns 401 (and, separately, 402)",
+      "when": "a completion is made in managed mode",
+      "then": "exactly one request is made and hexa stops with code `auth` (401) or `budget` (402)"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "Retries stop after five",
+      "given": "a stub that always returns 500",
+      "when": "a completion is made in managed mode",
+      "then": "six requests are made in all, after which hexa stops with an error"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "A managed do run leaves only the task's change in the working tree",
+      "given": "a fresh repository and managed mode with HEXA_STATE_DIR outside it, against a stub",
+      "when": "`hexa do run --json` makes a passing edit",
+      "then": "the working tree holds only the task's change and its commit; loop.json, memory, run logs, the inference log and the do-run worktree are under HEXA_STATE_DIR"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "No .hexa/ or .hexa-autoruns/ is created in the repository",
+      "given": "the same managed run",
+      "when": "the run finishes, green or red",
+      "then": "the repository has no new .hexa/ and no .hexa-autoruns/"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "Evidence commands do not see the managed variables",
+      "given": "managed mode with ANTHROPIC_API_KEY also set, and an evidence command that prints its environment",
+      "when": "`hexa do run` runs the evidence",
+      "then": "the evidence's environment has no HEXA_MANAGED_URL, HEXA_MANAGED_TOKEN_FD, HEXA_MANAGED_TIERS or ANTHROPIC_* variable"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "The evidence cannot read the token from the fd",
+      "given": "managed mode with the token on fd 3, and an evidence command that tries to read fd 3",
+      "when": "the evidence runs",
+      "then": "the read fails, because the fd was closed after hexa read it"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "A deadline in the future lets the run proceed",
+      "given": "HEXA_MANAGED_DEADLINE an hour ahead",
+      "when": "a managed `do run` runs",
+      "then": "it makes model calls and runs evidence as usual"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "No model call or evidence after the deadline",
+      "given": "HEXA_MANAGED_DEADLINE already passed, and a stub counting requests",
+      "when": "a managed `do run --json` runs",
+      "then": "the stub saw no request, no evidence ran, and the result has code `timeout`"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§9"
+      ],
+      "kind": "example",
+      "description": "--json prints one result object and nothing else on stdout",
+      "given": "a passing `do run --json`, managed or not",
+      "when": "it exits",
+      "then": "stdout is exactly one JSON object with ok true, the commit sha, attempts, code null and a message; the exit status is 0; progress lines went to stderr"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§9"
+      ],
+      "kind": "negative",
+      "description": "A failed run reports its code and exit status",
+      "given": "a `do run --json` whose evidence fails",
+      "when": "it exits",
+      "then": "the object has ok false, commit null and code `gate_failed`, and the exit status is 1"
+    }
+  ]
+}

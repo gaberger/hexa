@@ -1,0 +1,150 @@
+{
+  "adr": "ADR-2610281700",
+  "feature": "do-apply",
+  "description": "`hexa do apply`: a gated change from a unified diff, with no model",
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A diff on stdin is applied, the evidence passes, and nothing calls a model",
+      "given": "a clean repository with a committed file F and a unified diff that changes one line of F",
+      "when": "`hexa do apply \"fix\" --file F --evidence \"<cmd that exits 0>\"` reads the diff from stdin",
+      "then": "the change is in F, a commit holds it, and no inference request of any kind was made"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "No inference is consulted, even when one is configured",
+      "given": "a completion command configured to record every call and fail, and a diff to F read from `--patch P`",
+      "when": "`hexa do apply --patch P --file F` runs with passing evidence",
+      "then": "the change from P is committed, and the completion command was never called"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "A diff that touches F and a listed --also G is accepted",
+      "given": "a diff that modifies F and creates G",
+      "when": "`hexa do apply` runs with `--file F --also G` and passing evidence",
+      "then": "both F and G are in the one commit"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "A diff that touches an unlisted path is refused before anything changes",
+      "given": "a diff that modifies F and also modifies H, with only `--file F` given",
+      "when": "`hexa do apply` runs",
+      "then": "it exits 2, the message names H, no evidence runs, and no file changes"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "A diff that passes `git apply --check` is applied whole",
+      "given": "a diff of several hunks that all apply",
+      "when": "`hexa do apply` runs with passing evidence",
+      "then": "every hunk is in the committed file"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "A diff that does not apply changes nothing",
+      "given": "a diff whose context does not match F",
+      "when": "`hexa do apply` runs",
+      "then": "it exits 2, no evidence runs, and F is byte-identical to before"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "A listed file with uncommitted changes is refused",
+      "given": "F has an uncommitted edit by the user, and a diff that applies to F",
+      "when": "`hexa do apply --file F` runs",
+      "then": "it exits 2, no evidence runs, and the user's uncommitted edit is still there"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "On red, a touched file is restored and a created file is deleted",
+      "given": "a diff that modifies F and creates G, listed as `--file F --also G`",
+      "when": "the evidence exits non-zero",
+      "then": "F has its committed content, G does not exist, there is no new commit, and the exit status is 1"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "A red run leaves no partial change behind",
+      "given": "a diff touching F, and evidence that fails",
+      "when": "`hexa do apply` runs",
+      "then": "`git status` shows no change to F or any other file the diff named"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "On green, the commit message and record follow the do run conventions",
+      "given": "a diff to F and passing evidence",
+      "when": "`hexa do apply \"move the helper\"` runs",
+      "then": "the new commit's message is `feat(apply): move the helper`, it holds only the listed files, the exit status is 0, and `hexa do runs` lists the run with model `none`"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "On green, an unlisted file in the tree is not committed",
+      "given": "an unrelated untracked file U in the tree, a diff to F, passing evidence",
+      "when": "`hexa do apply --file F` runs",
+      "then": "the commit holds F and not U, and U is still untracked"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "--json prints one result object for a green run",
+      "given": "a diff to F and passing evidence",
+      "when": "`hexa do apply --json` runs",
+      "then": "stdout is one JSON object with ok true, the commit's sha, attempts 1, code null and a message"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "--json reports a red run and a refusal by their codes",
+      "given": "one run whose evidence fails, and one whose diff touches an unlisted path",
+      "when": "each runs with `--json`",
+      "then": "the red run prints ok false and code `gate_failed`; the refusal prints ok false and code `config`; neither prints anything else on stdout"
+    }
+  ]
+}
