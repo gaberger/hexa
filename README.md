@@ -308,7 +308,7 @@ That trade is the point. A gate a model cannot pass is doing its job.
 
 ## Evidence
 
-Six projects, each from a single sentence, every gate re-run independently from
+Seven projects, each from a single sentence, every gate re-run independently from
 a clean build:
 
 | Project | Lang | Tests | Proves |
@@ -319,6 +319,7 @@ a clean build:
 | [`game-life-rs`](examples/game-life-rs) | Rust | 36 | Pure logic, no I/O, from one sentence |
 | [`ratelimiter-proof`](examples/ratelimiter-proof) | Rust | 18 | `hexa harden` found three bugs behind fourteen passing tests |
 | [`game-ttt-go`](examples/game-ttt-go) | Go | ✓ | A perfect minimax player |
+| [`habit-streak-rs`](examples/habit-streak-rs) | Rust | 78 | Built end to end through hexa: design, ADR, accepted spec, sealed tests each red first, then code |
 
 **The tests were broken on purpose to prove they can fail.** Breaking the HTTP
 status in `linkstore-svc` failed 4 tests. Breaking a domain rule failed 3 more.
@@ -474,8 +475,8 @@ Measure your own with `hexa bench agentic`.
 
 ## Architecture
 
-Seven crates, one binary, about 67k lines of Rust. hexa obeys its own rules:
-**A+, 100 of 100 — zero boundary violations, zero cycles** — with all 165 of its
+Seven crates, one binary, about 99k lines of Rust. hexa obeys its own rules:
+**A+, 100 of 100 — zero boundary violations, zero cycles** — with all 233 of its
 source files in a layer and every import between its crates checked, `super::`
 and inline Rust paths included. A ratchet test fails on any new violation. It
 excludes two paths, its embedded scaffold templates and its benchmark fixtures,
