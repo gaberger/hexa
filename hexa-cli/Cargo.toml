@@ -39,7 +39,7 @@ humantime = "2"
 dialoguer = "0.11"
 gethostname = "0.4"
 # ADR compliance rule loading (ADR-045)
-toml = "0.8"
+toml = "1.2"
 # Agent/swarm YAML definitions (ADR-2026-03-24-0130)
 serde_yaml = "0.9"
 # Embedded asset bundle (ADR-2026-03-22-1522)
