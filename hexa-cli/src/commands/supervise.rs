@@ -33,11 +33,16 @@ use sha2::{Digest, Sha256};
 const SUPERVISOR_NAME: &str = "hexa-supervisor";
 const SUPERVISOR_EMAIL: &str = "supervisor@hexa.local";
 const UNIT_NAME: &str = "hexa-supervise.service";
+/// The owner the supervisor's ledger tasks carry (`hexa agent register --owner`).
+const SUPERVISOR_OWNER: &str = "supervisor";
 
 #[derive(Subcommand, Debug)]
 pub enum SuperviseAction {
     /// One pass: read every ADR, act on what the guards allow, report the rest
     Run {
+        /// The checkout to supervise (repeatable); the current one when none is named
+        #[arg(long = "project", value_name = "DIR")]
+        projects: Vec<PathBuf>,
         #[arg(long)]
         json: bool,
         /// Read and classify; act on nothing
@@ -46,6 +51,9 @@ pub enum SuperviseAction {
     },
     /// Run passes until stopped: the systemd service's command
     Serve {
+        /// The checkout to supervise (repeatable); the current one when none is named
+        #[arg(long = "project", value_name = "DIR")]
+        projects: Vec<PathBuf>,
         /// Stop after this many passes (for a test; the service runs forever)
         #[arg(long)]
         max_passes: Option<u64>,
@@ -97,9 +105,118 @@ struct State {
     declined: std::collections::BTreeSet<String>,
 }
 
+/// A failure a caller can act on: printed as one JSON object with `code`,
+/// `message`, `hint`, `field` and `retryable`, like the ledger's errors.
+#[derive(Debug)]
+struct SvError {
+    code: &'static str,
+    message: String,
+    hint: String,
+    field: Option<&'static str>,
+    retryable: bool,
+    /// The process's exit status.
+    exit: i32,
+    /// An item for the person, when the failure has become theirs (§11).
+    person: Option<sv::Item>,
+}
+
+impl std::fmt::Display for SvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for SvError {}
+
+fn sv_error(
+    code: &'static str,
+    field: Option<&'static str>,
+    retryable: bool,
+    message: String,
+    hint: &str,
+) -> anyhow::Error {
+    anyhow::Error::new(SvError {
+        code,
+        message,
+        hint: hint.to_string(),
+        field,
+        retryable,
+        exit: 1,
+        person: None,
+    })
+}
+
+/// Managed mode's settings, checked before anything runs (§10). The token is
+/// never read here: only where it is, so each run can be handed it on a fd.
+#[derive(Debug, Clone)]
+struct ManagedRun {
+    token_path: PathBuf,
+    url: String,
+    tiers: String,
+    /// `HEXA_STATE_DIR` for each run: given, or under the supervisor's state.
+    state_dir: Option<PathBuf>,
+}
+
+/// `Ok(None)` unless `HEXA_MANAGED=1`. A missing or malformed setting is an
+/// error that exits 64, as managed mode does, and never carries the token.
+fn managed_settings() -> anyhow::Result<Option<ManagedRun>> {
+    if std::env::var("HEXA_MANAGED").as_deref() != Ok("1") {
+        return Ok(None);
+    }
+    let bad = |field: &'static str, why: String| {
+        anyhow::Error::new(SvError {
+            code: "managed_settings",
+            message: format!("managed mode: {field} {why}"),
+            hint: "Set HEXA_MANAGED_URL and HEXA_MANAGED_TIERS in the unit's EnvironmentFile, and the token with LoadCredential=hexa-managed-token:<path>".into(),
+            field: Some(field),
+            retryable: false,
+            exit: 64,
+            person: None,
+        })
+    };
+    let url = std::env::var("HEXA_MANAGED_URL").unwrap_or_default();
+    let host = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .map(|r| r.split('/').next().unwrap_or(""))
+        .unwrap_or("");
+    if url.trim().is_empty() {
+        return Err(bad("HEXA_MANAGED_URL", "is not set".into()));
+    }
+    if host.is_empty() || url.contains(char::is_whitespace) {
+        return Err(bad(
+            "HEXA_MANAGED_URL",
+            "is not an http or https URL".into(),
+        ));
+    }
+    let tiers = std::env::var("HEXA_MANAGED_TIERS").unwrap_or_default();
+    if tiers.trim().is_empty() {
+        return Err(bad("HEXA_MANAGED_TIERS", "is not set".into()));
+    }
+    let creds = std::env::var("CREDENTIALS_DIRECTORY").unwrap_or_default();
+    let token_path = PathBuf::from(&creds).join("hexa-managed-token");
+    if creds.is_empty() || !token_path.is_file() {
+        return Err(bad(
+            "CREDENTIALS_DIRECTORY",
+            "holds no hexa-managed-token (LoadCredential=hexa-managed-token:<path>)".into(),
+        ));
+    }
+    let state_dir = std::env::var("HEXA_STATE_DIR")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    Ok(Some(ManagedRun {
+        token_path,
+        url,
+        tiers,
+        state_dir,
+    }))
+}
+
 struct Ctx {
     root: PathBuf,
     state_dir: PathBuf,
+    managed: Option<ManagedRun>,
     exe: PathBuf,
     cfg: sv::Config,
     default_branch: String,
@@ -299,9 +416,81 @@ fn hexa(ctx: &Ctx, dir: &Path, args: &[&str], deadline: Duration) -> Out {
     let mut c = Command::new(&ctx.exe);
     c.args(args)
         .env("NO_COLOR", "1")
-        .env("HEXA_SUPERVISED", "1");
+        .env("HEXA_SUPERVISED", "1")
+        .env("HEXA_SPEND_SOURCE", "supervise");
+    // Managed settings go only to a run that calls a model, and never as the token.
+    for v in [
+        "HEXA_MANAGED",
+        "HEXA_MANAGED_URL",
+        "HEXA_MANAGED_TIERS",
+        "HEXA_MANAGED_TOKEN_FD",
+        "HEXA_MANAGED_DEADLINE",
+        "CREDENTIALS_DIRECTORY",
+    ] {
+        c.env_remove(v);
+    }
     shared_target(ctx, &mut c);
-    run_in(dir, &mut c, deadline)
+    let calls_a_model = args.first() == Some(&"do") || args.first() == Some(&"build");
+    let token = match (&ctx.managed, calls_a_model) {
+        (Some(m), true) => match managed_child(ctx, m, &mut c, deadline) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                return Out {
+                    ok: false,
+                    text: format!("managed mode: {e}"),
+                }
+            }
+        },
+        _ => None,
+    };
+    let out = run_in(dir, &mut c, deadline);
+    drop(token);
+    out
+}
+
+/// Give a run managed mode's settings (§10): the token on an inherited file
+/// descriptor named by `HEXA_MANAGED_TOKEN_FD`, its deadline and its state
+/// directory. Returns the open token file, which must outlive the spawn.
+fn managed_child(
+    ctx: &Ctx,
+    m: &ManagedRun,
+    c: &mut Command,
+    deadline: Duration,
+) -> anyhow::Result<std::fs::File> {
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let f = std::fs::File::open(&m.token_path).map_err(|e| {
+        anyhow::anyhow!(
+            "the credential hexa-managed-token cannot be opened: {}",
+            e.kind()
+        )
+    })?;
+    let fd = f.as_raw_fd();
+    let state = m
+        .state_dir
+        .clone()
+        .unwrap_or_else(|| ctx.state_dir.join("run-state"));
+    std::fs::create_dir_all(&state)?;
+    c.env("HEXA_MANAGED", "1")
+        .env("HEXA_MANAGED_URL", &m.url)
+        .env("HEXA_MANAGED_TIERS", &m.tiers)
+        .env("HEXA_MANAGED_TOKEN_FD", fd.to_string())
+        .env(
+            "HEXA_MANAGED_DEADLINE",
+            (now_secs() + deadline.as_secs()).to_string(),
+        )
+        .env("HEXA_STATE_DIR", &state);
+    // SAFETY: fcntl(2) on a descriptor this process owns is async-signal-safe;
+    // it only clears close-on-exec in the child, so the run inherits the token.
+    unsafe {
+        c.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(f)
 }
 
 /// One cargo target directory for every worktree the supervisor builds in,
@@ -392,21 +581,50 @@ fn board(ctx: &Ctx, dir: &Path) -> anyhow::Result<Vec<Value>> {
         &["adr", "board", "--json"],
         Duration::from_secs(300),
     );
-    let v: Value = serde_json::from_str(
-        o.text
-            .trim()
-            .lines()
-            .skip_while(|l| !l.starts_with('{'))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .as_str(),
-    )
-    .map_err(|e| {
-        anyhow::anyhow!(
-            "hexa adr board --json did not print JSON ({e}): {}",
-            o.text.chars().take(400).collect::<String>()
+    let unreadable = |why: String| {
+        sv_error(
+            "board_unreadable",
+            Some("board"),
+            true,
+            format!("the ADR board could not be read, so this pass classified nothing: {why}"),
+            "Run `hexa adr board` in the checkout and fix what it reports",
         )
-    })?;
+    };
+    read_board(&o, dir).map_err(unreadable)
+}
+
+/// The board's JSON as a list of ADRs. No ADR yet (`no_adrs`: `docs/adrs/` is
+/// empty, or absent from the committed tree, as git keeps no empty directory)
+/// is an empty list, not a failure: there is nothing to supervise. A
+/// `docs/adrs` that exists and is not a directory cannot be read: a failure.
+fn read_board(o: &Out, dir: &Path) -> Result<Vec<Value>, String> {
+    let json = o
+        .text
+        .trim()
+        .lines()
+        .skip_while(|l| !l.starts_with('{'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let v: Value = match serde_json::from_str(&json) {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(format!(
+                "`hexa adr board --json` did not print JSON ({e}): {}",
+                o.text.trim().chars().take(400).collect::<String>()
+            ))
+        }
+    };
+    let adrs = dir.join("docs/adrs");
+    if v.get("code").and_then(Value::as_str) == Some("no_adrs") && (adrs.is_dir() || !adrs.exists())
+    {
+        return Ok(Vec::new());
+    }
+    if !o.ok || v.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Err(format!(
+            "`hexa adr board --json` failed: {}",
+            v.to_string().chars().take(400).collect::<String>()
+        ));
+    }
     Ok(v.get("adrs")
         .and_then(Value::as_array)
         .cloned()
@@ -1224,7 +1442,8 @@ fn act(
             instruction,
         } => {
             let msg = format!("supervise({adr}): build toward its gate");
-            on_branch(ctx, state, forge, adr, &msg, |wt| {
+            let task = register_step(ctx, adr, file)?;
+            let done = on_branch(ctx, state, forge, adr, &msg, |wt| {
                 let mut args: Vec<&str> = vec![
                     "do",
                     "run",
@@ -1245,7 +1464,9 @@ fn act(
                     );
                 }
                 mark_step_done(wt, adr, file)
-            })
+            });
+            report_step(ctx, &task, done.is_ok());
+            done
         }
         sv::Action::MarkBuilt { adr, units } => on_branch(
             ctx,
@@ -1396,13 +1617,24 @@ fn act(
     }
 }
 
-fn notify(ctx: &Ctx, text: &str) {
-    if let Some(cmd) = &ctx.cfg.notify {
+/// One word for `sh`, whatever `s` holds.
+fn shell_word(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Run the person's `notify` template once, with `{summary}` and `{json}`
+/// replaced, each as one shell word. The supervisor sends nothing by any other
+/// means (§8).
+fn notify(ctx: &Ctx, summary: &str, items: &Value) {
+    if let Some(template) = &ctx.cfg.notify {
+        let cmd = template
+            .replace("{summary}", &shell_word(summary))
+            .replace("{json}", &shell_word(&items.to_string()));
         let _ = run_in(
             &ctx.root,
             Command::new("sh")
-                .args(["-c", cmd])
-                .env("HEXA_SUPERVISE_NEWS", text),
+                .args(["-c", &cmd])
+                .env("HEXA_SUPERVISE_NEWS", summary),
             Duration::from_secs(60),
         );
     }
@@ -1427,13 +1659,41 @@ struct PassReport {
     errors: Vec<String>,
     spent_today_usd: f64,
     budget_usd_per_day: Option<f64>,
+    /// The checkout this pass read.
+    project: String,
+    /// Agent and record items this pass did not act on, and why.
+    skipped: Vec<Acted>,
+    /// How runs are given managed mode's settings, when it is on (§10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    managed: Option<Value>,
 }
 
-fn context() -> anyhow::Result<Ctx> {
-    let cwd = std::env::current_dir()?;
+/// The context for one checkout: `project`, or the current directory.
+/// With several projects each keeps its own state under the state directory.
+fn context_for(project: Option<&Path>, multi: bool) -> anyhow::Result<Ctx> {
+    let cwd = match project {
+        Some(p) if !p.is_dir() => {
+            return Err(sv_error(
+                "project_not_found",
+                Some("project"),
+                false,
+                format!("{} is not a directory", p.display()),
+                "Pass the path of a git checkout: --project <dir>",
+            ))
+        }
+        Some(p) => p.to_path_buf(),
+        None => std::env::current_dir()?,
+    };
     let root = PathBuf::from(
-        git_ok(&cwd, &["rev-parse", "--show-toplevel"])
-            .map_err(|_| anyhow::anyhow!("not in a git repository"))?,
+        git_ok(&cwd, &["rev-parse", "--show-toplevel"]).map_err(|_| {
+            sv_error(
+                "not_a_repository",
+                Some("project"),
+                false,
+                format!("{} is not in a git repository", cwd.display()),
+                "Run it in a git checkout, or pass one with --project <dir>",
+            )
+        })?,
     );
     std::env::set_current_dir(&root)?;
     let has_origin = git(&root, &["config", "--get", "remote.origin.url"]).ok;
@@ -1464,14 +1724,168 @@ fn context() -> anyhow::Result<Ctx> {
         }
         "main".to_string()
     });
+    let state_dir = if multi {
+        let name: String = root
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        state_dir().join("projects").join(name.trim_matches('-'))
+    } else {
+        state_dir()
+    };
     Ok(Ctx {
         cfg: read_config(&root)?,
         root,
-        state_dir: state_dir(),
+        state_dir,
+        managed: managed_settings()?,
         exe: std::env::current_exe()?,
         default_branch,
         has_origin,
     })
+}
+
+/// A worktree removed when this goes out of scope.
+struct Removed {
+    root: PathBuf,
+    dir: PathBuf,
+}
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = git(
+            &self.root,
+            &["worktree", "remove", "--force", &self.dir.to_string_lossy()],
+        );
+        let _ = git(&self.root, &["worktree", "prune"]);
+    }
+}
+
+/// An unreadable state file fails the pass and says why; the third failure in a
+/// row becomes the person's (§11). The count is kept beside the state file.
+fn state_failure(ctx: &Ctx, e: anyhow::Error) -> anyhow::Error {
+    let counter = ctx.state_dir.join("state-failures");
+    let n = std::fs::read_to_string(&counter)
+        .ok()
+        .and_then(|t| t.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+        + 1;
+    let _ = std::fs::create_dir_all(&ctx.state_dir);
+    let _ = std::fs::write(&counter, n.to_string());
+    let person = (n >= 3).then(|| sv::Item {
+        key: "supervise:state".into(),
+        adr: None,
+        class: sv::Class::Person,
+        action: sv::Action::Report {
+            command: format!(
+                "mv {0}/state.json {0}/state.json.bad",
+                ctx.state_dir.display()
+            ),
+        },
+        why: format!("the supervisor's state file has failed {n} passes in a row: {e:#}"),
+    });
+    anyhow::Error::new(SvError {
+        code: "state_unreadable",
+        message: format!("the supervisor's state cannot be read, so this pass did nothing: {e:#}"),
+        hint: "Move the state file aside to start over; history is lost, the record is not".into(),
+        field: Some("state"),
+        retryable: false,
+        exit: 1,
+        person,
+    })
+}
+
+/// A task the supervisor registered and never reported was left by a crash: no
+/// pass is running but this one, which holds the lock. Release it and say so (§11).
+fn release_abandoned(ctx: &Ctx, probe: &Path, rep: &mut PassReport) {
+    let o = hexa(
+        ctx,
+        probe,
+        &["agent", "list", "--active", "--json"],
+        Duration::from_secs(60),
+    );
+    let Ok(v) = serde_json::from_str::<Value>(o.text.trim()) else {
+        return;
+    };
+    for t in v
+        .get("tasks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let owner = t.get("owner").and_then(Value::as_str).unwrap_or("");
+        let status = t.get("status").and_then(Value::as_str).unwrap_or("");
+        let Some(id) = t.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if owner != SUPERVISOR_OWNER || !matches!(status, "claimed" | "running") {
+            continue;
+        }
+        let run = t
+            .get("run")
+            .and_then(Value::as_str)
+            .unwrap_or("no run record");
+        let r = hexa(
+            ctx,
+            probe,
+            &["agent", "release", "--id", id, "--json"],
+            Duration::from_secs(60),
+        );
+        rep.acted.push(Acted {
+            key: format!("{id}:abandoned"),
+            ok: r.ok,
+            detail: if r.ok {
+                format!("released the abandoned supervisor task {id} (run {run}), left by a pass that stopped mid-step")
+            } else {
+                format!("could not release the abandoned supervisor task {id}: {}", r.text.trim())
+            },
+        });
+    }
+}
+
+/// Claim the paths a step will touch, as every agent does (§4). The task is
+/// reported when the step ends; a crash leaves it for [`release_abandoned`].
+fn register_step(ctx: &Ctx, adr: &str, lease: &str) -> anyhow::Result<String> {
+    let task = format!("supervise-{adr}");
+    let o = hexa(
+        ctx,
+        &ctx.root,
+        &[
+            "agent",
+            "register",
+            "--task",
+            &task,
+            "--lease",
+            lease,
+            "--owner",
+            SUPERVISOR_OWNER,
+            "--json",
+        ],
+        Duration::from_secs(60),
+    );
+    let v: Value = serde_json::from_str(o.text.trim()).unwrap_or(Value::Null);
+    match v.get("id").and_then(Value::as_str) {
+        Some(id) if o.ok => Ok(id.to_string()),
+        _ => anyhow::bail!("hexa agent register: {}", o.text.trim()),
+    }
+}
+
+fn report_step(ctx: &Ctx, id: &str, passed: bool) {
+    let outcome = if passed { "passed" } else { "failed" };
+    let _ = hexa(
+        ctx,
+        &ctx.root,
+        &[
+            "agent",
+            "report",
+            "--id",
+            id,
+            "--outcome",
+            outcome,
+            "--json",
+        ],
+        Duration::from_secs(60),
+    );
 }
 
 fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
@@ -1482,11 +1896,26 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
             ..Default::default()
         });
     };
-    let mut state = load_state(&ctx.state_dir)?;
+    let mut state = match load_state(&ctx.state_dir) {
+        Ok(s) => {
+            let _ = std::fs::remove_file(ctx.state_dir.join("state-failures"));
+            s
+        }
+        Err(e) => return Err(state_failure(ctx, e)),
+    };
     state.history.pass += 1;
     let mut rep = PassReport {
         pass: state.history.pass,
         trigger: trigger.into(),
+        project: ctx.root.display().to_string(),
+        managed: ctx.managed.as_ref().map(|m| {
+            json!({
+                "on": true,
+                "token": "passed to each run on an inherited fd named by HEXA_MANAGED_TOKEN_FD",
+                "deadline": "HEXA_MANAGED_DEADLINE, the run deadline",
+                "state_dir": m.state_dir.as_ref().map_or_else(|| ctx.state_dir.join("run-state").display().to_string(), |p| p.display().to_string()),
+            })
+        }),
         ..Default::default()
     };
     if ctx.has_origin {
@@ -1496,6 +1925,12 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
         }
     }
     let probe = worktree_at(ctx, "probe", &ctx.base())?;
+    // The probe is the pass's alone: gone when the pass ends, so no other verb
+    // (`hexa adr board` lists worktrees) sees the supervisor (§1).
+    let _probe_gone = Removed {
+        root: ctx.root.clone(),
+        dir: probe.clone(),
+    };
     let today = chrono::Local::now().date_naive();
     let mut readings = sv::Readings {
         spent_today_usd: spent_today(),
@@ -1504,6 +1939,9 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
     };
     // Gates are the costly reading: a few per pass, starting where the last pass stopped.
     let mut rows = board(ctx, &probe)?;
+    if !dry_run {
+        release_abandoned(ctx, &probe, &mut rep);
+    }
     if !rows.is_empty() {
         let k =
             (state.history.pass as usize * ctx.cfg.max_gates_per_wake.max(1) as usize) % rows.len();
@@ -1598,7 +2036,9 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
         .map(|i| format!("{}: {}", i.key, i.why))
         .collect();
     if !dry_run && !fresh.is_empty() {
-        notify(ctx, &fresh.join("\n"));
+        let news_json =
+            serde_json::to_value(sv::news(&items, &state.history)).unwrap_or(Value::Null);
+        notify(ctx, &fresh.join("\n"), &news_json);
         for i in sv::news(&items, &state.history)
             .iter()
             .map(|i| i.key.clone())
@@ -1609,6 +2049,26 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
     }
     let live: std::collections::BTreeSet<&str> = items.iter().map(|i| i.key.as_str()).collect();
     state.history.reported.retain(|k| live.contains(k.as_str()));
+    let acted_keys: std::collections::BTreeSet<&str> =
+        rep.acted.iter().map(|a| a.key.as_str()).collect();
+    rep.skipped = items
+        .iter()
+        .filter(|i| {
+            matches!(i.class, sv::Class::Agent | sv::Class::Record)
+                && !acted_keys.contains(i.key.as_str())
+        })
+        .map(|i| Acted {
+            key: i.key.clone(),
+            ok: false,
+            detail: if dry_run {
+                "dry run".into()
+            } else if ctx.cfg.mode == sv::Mode::Report {
+                "report mode".into()
+            } else {
+                "not reached this pass".into()
+            },
+        })
+        .collect();
     rep.items = items;
     if !dry_run {
         save_state(&ctx.state_dir, &state)?;
@@ -1616,7 +2076,8 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
             &ctx.state_dir,
             &json!({
                 "at": chrono::Utc::now().to_rfc3339(), "pass": rep.pass, "trigger": rep.trigger,
-                "items": rep.items, "acted": rep.acted, "errors": rep.errors, "spent_today_usd": rep.spent_today_usd,
+                "project": rep.project, "items": rep.items, "actions": rep.acted, "skipped": rep.skipped,
+                "errors": rep.errors, "spent_today_usd": rep.spent_today_usd,
             }),
         )?;
     }
@@ -1669,25 +2130,77 @@ fn print_report(r: &PassReport) {
 
 // ── serve ────────────────────────────────────────────────────────────────────
 
-static WAKE: AtomicBool = AtomicBool::new(false);
+/// Requests for a pass (SIGUSR1, `hexa supervise wake`) made while no pass ran.
+static WAKE: AtomicU64 = AtomicU64::new(0);
+/// A request arrived while a pass ran: it is folded into one pass after it.
+static WOKEN_DURING: AtomicBool = AtomicBool::new(false);
+/// Whether a pass is running; the signal handler reads it to fold a request.
+static PASS_RUNNING: AtomicBool = AtomicBool::new(false);
 static RELOAD: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
+/// The write end of the self-pipe a signal writes to, so the main loop wakes at once.
+static SIGNAL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 extern "C" fn on_signal(sig: libc::c_int) {
     match sig {
-        libc::SIGUSR1 => WAKE.store(true, Ordering::SeqCst),
+        libc::SIGUSR1 => {
+            if PASS_RUNNING.load(Ordering::SeqCst) {
+                WOKEN_DURING.store(true, Ordering::SeqCst);
+            } else {
+                WAKE.fetch_add(1, Ordering::SeqCst);
+            }
+        }
         libc::SIGHUP => RELOAD.store(true, Ordering::SeqCst),
         _ => STOP.store(true, Ordering::SeqCst),
     }
+    let fd = SIGNAL_FD.load(Ordering::SeqCst);
+    if fd >= 0 {
+        // SAFETY: write(2) is async-signal-safe; a full pipe only drops the byte.
+        unsafe {
+            libc::write(fd, b"x".as_ptr().cast(), 1);
+        }
+    }
 }
 
-fn install_signals() {
+/// Install the handlers; returns the read end of the self-pipe.
+fn install_signals() -> i32 {
+    let mut fds = [-1i32; 2];
+    // SAFETY: pipe2(2) fills the two descriptors; both are non-blocking.
+    let piped = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } == 0;
+    if piped {
+        SIGNAL_FD.store(fds[1], Ordering::SeqCst);
+    }
     let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    // SAFETY: the handler only stores to atomics, which is async-signal-safe.
+    // SAFETY: the handler only stores to atomics and writes to a pipe, both async-signal-safe.
     unsafe {
         for s in [libc::SIGUSR1, libc::SIGHUP, libc::SIGTERM, libc::SIGINT] {
             libc::signal(s, handler);
         }
+    }
+    if piped {
+        fds[0]
+    } else {
+        -1
+    }
+}
+
+/// Sleep until a signal arrives or `timeout` passes, then drain the pipe.
+fn wait_for_signal(fd: i32, timeout: Duration) {
+    if fd < 0 {
+        std::thread::sleep(timeout);
+        return;
+    }
+    let mut p = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one pollfd for a descriptor this process owns; then non-blocking reads.
+    unsafe {
+        libc::poll(&mut p, 1, ms);
+        let mut buf = [0u8; 64];
+        while libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) > 0 {}
     }
 }
 
@@ -1715,9 +2228,9 @@ fn sd_notify(msg: &str) {
     }
 }
 
-/// What the remote's refs and the ADR files are now: a change wakes a pass.
-fn fingerprint(ctx: &Ctx) -> String {
-    let refs = git(
+/// What the remote's refs are now: a change wakes a pass.
+fn remote_fingerprint(ctx: &Ctx) -> String {
+    git(
         &ctx.root,
         &[
             "for-each-ref",
@@ -1725,66 +2238,152 @@ fn fingerprint(ctx: &Ctx) -> String {
             "refs/remotes/origin",
         ],
     )
-    .text;
-    let mut adrs: Vec<String> = std::fs::read_dir(ctx.root.join("docs/adrs"))
-        .into_iter()
-        .flatten()
-        .flatten()
+    .text
+}
+
+/// What the checkout's own branches and record are now. The supervisor's own
+/// branches are left out: its pushes are not news to it.
+fn local_fingerprint(ctx: &Ctx) -> String {
+    let refs: String = git(
+        &ctx.root,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/heads",
+        ],
+    )
+    .text
+    .lines()
+    .filter(|l| !l.starts_with("refs/heads/supervise/"))
+    .collect::<Vec<_>>()
+    .join("\n");
+    let head = git(&ctx.root, &["rev-parse", "HEAD"]).text;
+    let mut files: Vec<String> = ["docs/adrs", "docs/specs", "docs/workplans"]
+        .iter()
+        .flat_map(|d| {
+            std::fs::read_dir(ctx.root.join(d))
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
         .filter_map(|e| {
             Some(format!(
                 "{:?}{:?}",
-                e.file_name(),
+                e.path(),
                 e.metadata().ok()?.modified().ok()?
             ))
         })
         .collect();
-    adrs.sort();
-    format!("{refs}{}", adrs.join(","))
+    files.sort();
+    format!("{refs}\n{head}\n{}", files.join(","))
 }
 
-fn serve(max_passes: Option<u64>) -> anyhow::Result<()> {
-    install_signals();
-    let ctx0 = context()?;
-    std::fs::create_dir_all(&ctx0.state_dir)?;
-    std::fs::write(ctx0.state_dir.join("pid"), std::process::id().to_string())?;
-    let ctx = Arc::new(std::sync::Mutex::new(ctx0));
+/// A local change starts a pass only after this long with no further change (§2).
+const QUIET: Duration = Duration::from_secs(30);
+
+/// One project as `serve` watches it.
+struct Watched {
+    ctx: Ctx,
+    local_fp: String,
+    remote_fp: String,
+    /// When the last local change not yet read by a pass was seen.
+    changed_at: Option<Instant>,
+}
+
+/// Every project's first read, before `serve` says it is ready: the record must
+/// be readable, or systemd hears nothing and the failure is reported (§6).
+fn first_read(w: &Watched) -> anyhow::Result<()> {
+    let o = hexa(
+        &w.ctx,
+        &w.ctx.root,
+        &["adr", "board", "--json"],
+        Duration::from_secs(300),
+    );
+    if let Err(why) = read_board(&o, &w.ctx.root) {
+        anyhow::bail!(
+            "the ADR record of {} could not be read: {why}",
+            w.ctx.root.display()
+        );
+    }
+    Ok(())
+}
+
+fn serve(projects: &[PathBuf], max_passes: Option<u64>) -> anyhow::Result<()> {
+    let signal_fd = install_signals();
+    let multi = projects.len() > 1;
+    let mut watched = Vec::new();
+    let named: Vec<Option<&Path>> = if projects.is_empty() {
+        vec![None]
+    } else {
+        projects.iter().map(|p| Some(p.as_path())).collect()
+    };
+    for p in named {
+        let ctx = context_for(p, multi)?;
+        std::fs::create_dir_all(&ctx.state_dir)?;
+        watched.push(Watched {
+            local_fp: local_fingerprint(&ctx),
+            remote_fp: remote_fingerprint(&ctx),
+            ctx,
+            changed_at: None,
+        });
+    }
+    for w in &watched {
+        first_read(w)?;
+    }
+    let pid_dir = state_dir();
+    std::fs::create_dir_all(&pid_dir)?;
+    std::fs::write(pid_dir.join("pid"), std::process::id().to_string())?;
+    for w in watched.iter().filter(|w| w.ctx.state_dir != pid_dir) {
+        let _ = std::fs::write(w.ctx.state_dir.join("pid"), std::process::id().to_string());
+    }
     sd_notify("READY=1\nSTATUS=waiting for the first pass");
     eprintln!("hexa supervise: serving (pid {})", std::process::id());
+
+    // Half the watchdog interval systemd gave, or every 2 seconds: a ping is one
+    // datagram, and nothing at all without NOTIFY_SOCKET.
+    let ping_every = std::env::var("WATCHDOG_USEC")
+        .ok()
+        .and_then(|u| u.parse::<u64>().ok())
+        .map_or(Duration::from_secs(2), |u| {
+            Duration::from_micros(u / 2).max(Duration::from_millis(100))
+        });
+    let watched = Arc::new(std::sync::Mutex::new(watched));
+    let running = &PASS_RUNNING;
+    // Requests beyond the one that starts a pass, made before it could start, are folded too.
+    let mut fold_next = false;
+    let mut worker: Option<std::thread::JoinHandle<()>> = None;
     let mut next_pass = Instant::now();
     let mut next_fetch = Instant::now();
-    let mut last_fp = String::new();
+    let mut next_ping = Instant::now();
+    let mut next_look = Instant::now();
     let mut passes = 0u64;
-    let mut worker: Option<std::thread::JoinHandle<()>> = None;
-    let running = Arc::new(AtomicBool::new(false));
     let mut trigger = String::from("start");
+    let deadline_secs = watched
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|w| w.ctx.cfg.run_deadline_secs)
+        .max()
+        .unwrap_or(2700);
     loop {
-        let alive_ok = {
-            let c = ctx.lock().unwrap_or_else(|e| e.into_inner());
-            // Healthy while idle, or while a pass's last sign of life is inside its deadline.
-            !running.load(Ordering::SeqCst)
-                || now_secs().saturating_sub(HEARTBEAT.load(Ordering::Relaxed))
-                    < c.cfg.run_deadline_secs + 60
-        };
-        if alive_ok {
+        let healthy = !running.load(Ordering::SeqCst)
+            || now_secs().saturating_sub(HEARTBEAT.load(Ordering::Relaxed)) < deadline_secs + 60;
+        if healthy && Instant::now() >= next_ping {
             sd_notify("WATCHDOG=1");
+            next_ping = Instant::now() + ping_every;
         }
         if STOP.load(Ordering::SeqCst) {
             break;
         }
-        if RELOAD.swap(false, Ordering::SeqCst) {
-            let mut c = ctx.lock().unwrap_or_else(|e| e.into_inner());
-            match read_config(&c.root) {
-                Ok(cfg) => {
-                    c.cfg = cfg;
-                    sd_notify("STATUS=config reloaded");
-                    eprintln!("hexa supervise: config reloaded");
+        if !running.load(Ordering::SeqCst) && RELOAD.swap(false, Ordering::SeqCst) {
+            let mut ws = watched.lock().unwrap_or_else(|e| e.into_inner());
+            for w in ws.iter_mut() {
+                match read_config(&w.ctx.root) {
+                    Ok(cfg) => w.ctx.cfg = cfg,
+                    Err(e) => eprintln!("hexa supervise: kept the old config: {e:#}"),
                 }
-                Err(e) => eprintln!("hexa supervise: kept the old config: {e:#}"),
             }
-        }
-        if WAKE.swap(false, Ordering::SeqCst) {
-            next_pass = Instant::now();
-            trigger = "SIGUSR1".into();
+            sd_notify("STATUS=config reloaded");
         }
         let idle = !running.load(Ordering::SeqCst);
         if idle {
@@ -1795,62 +2394,123 @@ fn serve(max_passes: Option<u64>) -> anyhow::Result<()> {
                     break;
                 }
             }
-            let (interval, fetch_every) = {
-                let c = ctx.lock().unwrap_or_else(|e| e.into_inner());
-                (c.cfg.interval_secs, c.cfg.fetch_interval_secs)
-            };
+            // A request asks for a pass now; the requests are taken when it starts.
+            if fold_next || WOKEN_DURING.load(Ordering::SeqCst) || WAKE.load(Ordering::SeqCst) > 0 {
+                next_pass = Instant::now();
+                trigger = "SIGUSR1".into();
+            }
+            let mut ws = watched.lock().unwrap_or_else(|e| e.into_inner());
+            if Instant::now() >= next_look {
+                next_look = Instant::now() + Duration::from_secs(1);
+                for w in ws.iter_mut() {
+                    let fp = local_fingerprint(&w.ctx);
+                    if fp != w.local_fp {
+                        w.local_fp = fp;
+                        w.changed_at = Some(Instant::now());
+                    }
+                }
+            }
             if Instant::now() >= next_fetch {
-                next_fetch = Instant::now() + Duration::from_secs(fetch_every.max(30));
-                let c = ctx.lock().unwrap_or_else(|e| e.into_inner());
-                if c.has_origin {
-                    let _ = git(&c.root, &["fetch", "-q", "origin"]);
+                let every = ws
+                    .iter()
+                    .map(|w| w.ctx.cfg.fetch_interval_secs)
+                    .min()
+                    .unwrap_or(600)
+                    .max(30);
+                next_fetch = Instant::now() + Duration::from_secs(every);
+                for w in ws.iter_mut() {
+                    if w.ctx.has_origin {
+                        let _ = git(&w.ctx.root, &["fetch", "-q", "origin"]);
+                    }
+                    let fp = remote_fingerprint(&w.ctx);
+                    if fp != w.remote_fp {
+                        w.remote_fp = fp;
+                        next_pass = Instant::now();
+                        trigger = "remote change".into();
+                    }
                 }
-                let fp = fingerprint(&c);
-                if !last_fp.is_empty() && fp != last_fp && Instant::now() < next_pass {
-                    next_pass = Instant::now();
-                    trigger = "change".into();
-                }
-                last_fp = fp;
+            }
+            if ws
+                .iter()
+                .any(|w| w.changed_at.is_some_and(|t| t.elapsed() >= QUIET))
+                && Instant::now() < next_pass
+            {
+                next_pass = Instant::now();
+                trigger = "local change".into();
             }
             if Instant::now() >= next_pass {
-                next_pass = Instant::now() + Duration::from_secs(interval.max(60));
+                let interval = ws
+                    .iter()
+                    .map(|w| w.ctx.cfg.interval_secs)
+                    .min()
+                    .unwrap_or(3600)
+                    .max(60);
+                next_pass = Instant::now() + Duration::from_secs(interval);
+                // This pass reads everything as it is now: earlier changes are its.
+                for w in ws.iter_mut() {
+                    w.changed_at = None;
+                }
+                drop(ws);
+                // The first request starts a pass; every later one, during it or
+                // before it could start, is one pass after it. Requests are taken
+                // only once the pass counts as running, so none falls between.
+                let folded =
+                    std::mem::take(&mut fold_next) | WOKEN_DURING.swap(false, Ordering::SeqCst);
                 running.store(true, Ordering::SeqCst);
+                let requests = WAKE.swap(0, Ordering::SeqCst);
+                fold_next = !folded && requests > 1;
                 HEARTBEAT.store(now_secs(), Ordering::Relaxed);
-                let (ctx2, running2, why) = (
-                    Arc::clone(&ctx),
-                    Arc::clone(&running),
+                let (watched2, running2, why) = (
+                    Arc::clone(&watched),
+                    &PASS_RUNNING,
                     std::mem::replace(&mut trigger, "interval".into()),
                 );
                 worker = Some(std::thread::spawn(move || {
-                    let c = ctx2.lock().unwrap_or_else(|e| e.into_inner());
+                    let ws = watched2.lock().unwrap_or_else(|e| e.into_inner());
                     sd_notify(&format!("STATUS=pass running ({why})"));
-                    match pass(&c, &why, false) {
-                        Ok(r) => {
-                            print_report(&r);
-                            sd_notify(&format!(
-                                "STATUS=last pass {}: {} acted, {} item(s)",
-                                r.pass,
-                                r.acted.len(),
-                                r.items.len()
-                            ));
-                        }
-                        Err(e) => {
-                            eprintln!("hexa supervise: the pass failed: {e:#}");
-                            sd_notify(&format!("STATUS=last pass failed: {e}"));
+                    for w in ws.iter() {
+                        let _ = std::env::set_current_dir(&w.ctx.root);
+                        match pass(&w.ctx, &why, false) {
+                            Ok(r) => {
+                                print_report(&r);
+                                sd_notify(&format!(
+                                    "STATUS=last pass {}: {} acted, {} item(s)",
+                                    r.pass,
+                                    r.acted.len(),
+                                    r.items.len()
+                                ));
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "hexa supervise: the pass of {} failed: {e:#}",
+                                    w.ctx.root.display()
+                                );
+                                sd_notify(&format!("STATUS=last pass failed: {e}"));
+                            }
                         }
                     }
                     running2.store(false, Ordering::SeqCst);
+                    let fd = SIGNAL_FD.load(Ordering::SeqCst);
+                    if fd >= 0 {
+                        // SAFETY: one byte to this process's own pipe, to wake the main loop.
+                        unsafe {
+                            libc::write(fd, b"x".as_ptr().cast(), 1);
+                        }
+                    }
                 }));
             }
         }
-        std::thread::sleep(Duration::from_millis(250));
+        let until_ping = next_ping.saturating_duration_since(Instant::now());
+        wait_for_signal(signal_fd, until_ping.min(Duration::from_millis(500)));
     }
     sd_notify("STOPPING=1");
     if let Some(w) = worker.take() {
         let _ = w.join();
     }
-    let c = ctx.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = std::fs::remove_file(c.state_dir.join("pid"));
+    let _ = std::fs::remove_file(pid_dir.join("pid"));
+    for w in watched.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = std::fs::remove_file(w.ctx.state_dir.join("pid"));
+    }
     eprintln!("hexa supervise: stopped");
     Ok(())
 }
@@ -1886,13 +2546,60 @@ fn status(json_out: bool, unpark: Option<String>) -> anyhow::Result<()> {
         .ok()
         .map(|s| s.trim().to_string());
     let parked: Vec<(&String, &sv::Attempts)> = st.history.attempts.iter().collect();
+    // Running means the pid in the file is a live process; the files say the rest.
+    let running = pid
+        .as_deref()
+        .and_then(|p| p.parse::<i32>().ok())
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        .is_some_and(|p| unsafe { libc::kill(p, 0) } == 0);
+    let last: Option<Value> = last.and_then(|l| serde_json::from_str::<Value>(&l).ok());
     if json_out {
+        let at = last
+            .as_ref()
+            .and_then(|l| l.get("at"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        // Per ADR: what is left, who it waits on, its pull request, when last touched.
+        let mut adrs: BTreeMap<String, Value> = BTreeMap::new();
+        for it in last
+            .as_ref()
+            .and_then(|l| l.get("items"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(adr) = it.get("adr").and_then(Value::as_str) else {
+                continue;
+            };
+            let class = it.get("class").and_then(Value::as_str).unwrap_or("");
+            let waits_on = match class {
+                "person" | "parked" => "you",
+                "held" => "another task",
+                "waiting" => "the supervisor, after a back-off",
+                _ => "the supervisor",
+            };
+            let pr = st
+                .branches
+                .get(&sv::branch_for(adr))
+                .map(|t| json!({ "number": t.number, "url": t.url }));
+            let e = adrs.entry(adr.to_string()).or_insert_with(|| {
+                json!({ "adr": adr, "left": [], "waits_on": waits_on, "pull_request": pr, "last_touched": at })
+            });
+            if let Some(left) = e.get_mut("left").and_then(Value::as_array_mut) {
+                left.push(json!({ "key": it.get("key"), "class": class, "why": it.get("why") }));
+            }
+            if waits_on == "you" {
+                e["waits_on"] = json!("you");
+            }
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
-                "state_dir": dir.display().to_string(), "serving_pid": pid, "pass": st.history.pass,
+                "adrs": adrs.into_values().collect::<Vec<_>>(),
+                "service": { "running": running, "pid": pid, "state": if running { "running" } else { "not running" } },
+                "state_dir": dir.display().to_string(), "pass": st.history.pass,
                 "attempts": st.history.attempts, "branches": st.branches,
-                "last": last.and_then(|l| serde_json::from_str::<Value>(&l).ok()),
+                "last": last,
             }))?
         );
         return Ok(());
@@ -1905,7 +2612,11 @@ fn status(json_out: bool, unpark: Option<String>) -> anyhow::Result<()> {
     );
     println!(
         "  serving: {}",
-        pid.map_or("no".into(), |p| format!("pid {p}"))
+        match (&pid, running) {
+            (Some(p), true) => format!("pid {p}"),
+            (Some(p), false) => format!("no (pid {p} in the file is not running)"),
+            (None, _) => "no".into(),
+        }
     );
     for (k, a) in parked {
         println!(
@@ -1958,7 +2669,7 @@ fn unit_path() -> PathBuf {
 }
 
 fn install(enable: bool, dry_run: bool) -> anyhow::Result<()> {
-    let ctx = context()?;
+    let ctx = context_for(None, false)?;
     let unit = sv::unit_file(&ctx.exe.to_string_lossy(), &ctx.root.to_string_lossy());
     let path = unit_path();
     if dry_run {
@@ -1986,6 +2697,10 @@ fn install(enable: bool, dry_run: bool) -> anyhow::Result<()> {
     } else {
         println!("start it with: systemctl --user daemon-reload && systemctl --user enable --now {UNIT_NAME}");
     }
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_else(|_| "<user>".into());
+    println!("to keep it running while you are logged out: loginctl enable-linger {user}");
     Ok(())
 }
 
@@ -2010,30 +2725,66 @@ fn uninstall(dry_run: bool) -> anyhow::Result<()> {
 
 pub async fn run(action: SuperviseAction) -> anyhow::Result<()> {
     // The forge's HTTP client keeps its own runtime: everything here runs off the async one.
-    tokio::task::spawn_blocking(move || run_blocking(action))
+    let r = tokio::task::spawn_blocking(move || run_blocking(action))
         .await
-        .map_err(|e| anyhow::anyhow!("the supervisor stopped: {e}"))?
+        .map_err(|e| anyhow::anyhow!("the supervisor stopped: {e}"))?;
+    let Err(e) = r else { return Ok(()) };
+    // Every failure is one JSON object a caller can act on (§1).
+    let (code, hint, field, retryable, exit, person) = match e.downcast_ref::<SvError>() {
+        Some(s) => (
+            s.code,
+            s.hint.clone(),
+            s.field,
+            s.retryable,
+            s.exit,
+            s.person.clone(),
+        ),
+        None => ("supervise_failed", String::new(), None, false, 1, None),
+    };
+    let mut v = json!({
+        "ok": false, "code": code, "message": format!("{e:#}"), "hint": hint, "field": field, "retryable": retryable,
+    });
+    if let Some(p) = person {
+        v["person"] = serde_json::to_value(p).unwrap_or(Value::Null);
+    }
+    eprintln!("Error: {e:#}");
+    eprintln!("{v}");
+    std::process::exit(exit);
 }
 
 fn run_blocking(action: SuperviseAction) -> anyhow::Result<()> {
     match action {
         SuperviseAction::Run {
+            projects,
             json: as_json,
             dry_run,
         } => {
-            let ctx = context()?;
-            let r = pass(&ctx, if dry_run { "dry-run" } else { "run" }, dry_run)?;
-            if as_json {
-                println!("{}", serde_json::to_string(&r)?);
+            let multi = projects.len() > 1;
+            let named: Vec<Option<&Path>> = if projects.is_empty() {
+                vec![None]
             } else {
-                print_report(&r);
+                projects.iter().map(|p| Some(p.as_path())).collect()
+            };
+            let mut failed = false;
+            for p in named {
+                let ctx = context_for(p, multi)?;
+                let r = pass(&ctx, if dry_run { "dry-run" } else { "run" }, dry_run)?;
+                if as_json {
+                    println!("{}", serde_json::to_string(&r)?);
+                } else {
+                    print_report(&r);
+                }
+                failed |= r.acted.iter().any(|a| !a.ok);
             }
-            if r.acted.iter().any(|a| !a.ok) {
+            if failed {
                 std::process::exit(2);
             }
             Ok(())
         }
-        SuperviseAction::Serve { max_passes } => serve(max_passes),
+        SuperviseAction::Serve {
+            projects,
+            max_passes,
+        } => serve(&projects, max_passes),
         SuperviseAction::Status { json, unpark } => status(json, unpark),
         SuperviseAction::Wake => wake(),
         SuperviseAction::Install { enable, dry_run } => install(enable, dry_run),

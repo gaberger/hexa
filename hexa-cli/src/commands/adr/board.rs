@@ -97,8 +97,9 @@ pub async fn run(
     }
 
     if as_json {
+        // No wall-clock field: the same tree prints the same board, whoever runs it
+        // and whether or not the supervisor is up (ADR-2611290029, S03).
         let mut v = board_json(&main);
-        v["generated"] = json!(generated);
         v["products"] = json!(others
             .iter()
             .map(|(dir, b)| match b {

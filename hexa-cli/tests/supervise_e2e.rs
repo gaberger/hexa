@@ -625,16 +625,17 @@ fn a_supervisor_drives_each_adr_to_its_end_and_takes_the_delegated_steps() {
             extra: "",
             drivers: true,
             spec: Some(true),
-            edit: Some("notes.txt"),
+            edit: Some("held.txt"),
         },
     ];
     let fx = fixture(&seeds, base_config());
-    // Another agent holds ADR 7.
-    std::fs::write(
-        fx.work.join(".hexa/tasks.json"),
-        json!({"tasks": [{"id": "t1", "name": format!("work on {}", id(7)), "owner": "session-9", "leases": ["notes.txt"], "status": "running"}]}).to_string(),
-    )
-    .unwrap();
+    // Another agent holds ADR 7, claimed through the ledger's own verb.
+    let task = format!("work on {}", id(7));
+    let (ok, out) = fx.hexa(
+        &fx.work,
+        &["agent", "register", "--task", &task, "--lease", "held.txt", "--owner", "session-9", "--json"],
+    );
+    assert!(ok, "register another agent's task: {out}");
 
     let first = fx.pass();
     assert!(

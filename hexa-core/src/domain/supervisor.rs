@@ -53,6 +53,8 @@ pub enum Mode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Delegation {
+    /// The ADR's key for it is `merge_own_prs`.
+    #[serde(alias = "merge_own_prs")]
     pub merge: bool,
     pub complete_adr: bool,
     pub accept_adr: bool,
