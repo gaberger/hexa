@@ -151,14 +151,14 @@ pub fn compare(
     let rows: Vec<Paired> = pairs
         .iter()
         .map(|(name, ra, rb)| {
-            let enough = ra.len() >= 2 && rb.len() >= 2;
+            let enough = sufficient(ra, rb);
             let mut rng = Rng::new(seed ^ fnv(name.as_bytes()));
             let observed = diff(ra, rb);
             // Grown as draws are pushed, never reserved from `resamples` up
             // front: that value is the user's, unbounded, and a failed
             // reservation aborts the process.
             let mut draws: Vec<[Option<f64>; 4]> = Vec::new();
-            if enough {
+            if ra.len() >= 2 && rb.len() >= 2 {
                 for _ in 0..resamples {
                     draws.push(diff(&rng.resample(ra), &rng.resample(rb)));
                 }
@@ -175,15 +175,19 @@ pub fn compare(
     let overall = if pairs.is_empty() {
         None
     } else {
-        let sufficient: Vec<&(&str, &[Run], &[Run])> =
+        let two_a_side: Vec<&(&str, &[Run], &[Run])> =
             pairs.iter().filter(|(_, ra, rb)| ra.len() >= 2 && rb.len() >= 2).collect();
-        let enough = !sufficient.is_empty();
-        let used: Vec<&(&str, &[Run], &[Run])> = if enough { sufficient } else { pairs.iter().collect() };
+        let enough_runs = !two_a_side.is_empty();
+        let used: Vec<&(&str, &[Run], &[Run])> = if enough_runs { two_a_side } else { pairs.iter().collect() };
         let observed = mean_diff(used.iter().map(|(_, ra, rb)| diff(ra, rb)).collect());
+        // A measure is decided overall only when some scenario has 2 runs a
+        // side that report it.
+        let enough: [bool; 4] =
+            std::array::from_fn(|i| enough_runs && used.iter().any(|(_, ra, rb)| sufficient(ra, rb)[i]));
         let mut rng = Rng::new(seed ^ fnv(b"overall"));
         // Grown as pushed, never reserved from `resamples` (see above).
         let mut draws: Vec<[Option<f64>; 4]> = Vec::new();
-        if enough {
+        if enough_runs {
             for _ in 0..resamples {
                 let picked: Vec<[Option<f64>; 4]> = (0..used.len())
                     .map(|_| {
@@ -245,7 +249,14 @@ pub fn seed_of(a: &[u8], b: &[u8]) -> u64 {
 /// each measure's band is the larger absolute end of its interval.
 pub fn noise_floor(aa: &Comparison, binary: &str, model: &str, n: u32, date: &str) -> NoiseFloor {
     fn bands_of(p: &Paired) -> Bands {
-        let end = |m: Measure| p.deltas.get(&m).map(|d| d.low.abs().max(d.high.abs())).unwrap_or(0.0);
+        // An `insufficient` delta has no interval, so it measured no band.
+        let end = |m: Measure| {
+            p.deltas
+                .get(&m)
+                .filter(|d| d.verdict != Verdict::Insufficient)
+                .map(|d| d.low.abs().max(d.high.abs()))
+                .unwrap_or(0.0)
+        };
         Bands {
             pass_rate: end(Measure::PassRate),
             process: end(Measure::Process),
@@ -264,6 +275,19 @@ pub fn noise_floor(aa: &Comparison, binary: &str, model: &str, n: u32, date: &st
 }
 
 // ── the arithmetic ──────────────────────────────────────────────────────────
+
+/// Per measure, whether both sides have at least 2 runs that report it (§5:
+/// an interval from one run is not an interval). Every run reports pass rate
+/// and process; turns and cost count only the runs that carry them, so a
+/// scenario with 3 runs of which one reports turns has one turns sample.
+fn sufficient(a: &[Run], b: &[Run]) -> [bool; 4] {
+    let reporting = |runs: &[Run], i: usize| match i {
+        2 => runs.iter().filter(|r| r.turns.is_some()).count(),
+        3 => runs.iter().filter(|r| r.cost_usd.is_some()).count(),
+        _ => runs.len(),
+    };
+    std::array::from_fn(|i| reporting(a, i) >= 2 && reporting(b, i) >= 2)
+}
 
 /// The four measures of one side's runs. Turns and cost are the means of the
 /// runs that report them, and absent when none does.
@@ -314,7 +338,7 @@ fn mean_diff(ds: Vec<[Option<f64>; 4]>) -> [Option<f64>; 4] {
 fn deltas(
     observed: &[Option<f64>; 4],
     draws: &[[Option<f64>; 4]],
-    enough: bool,
+    enough: [bool; 4],
     band: impl Fn(Measure) -> f64,
 ) -> BTreeMap<Measure, Delta> {
     Measure::ALL
@@ -335,7 +359,9 @@ fn deltas(
             // Better or worse only from a bootstrap interval that excludes
             // zero (§5). With no draws (resamples = 0) no interval was
             // computed, so a point estimate cannot decide: insufficient.
-            let bootstrapped = enough && !draws.is_empty();
+            // The same holds per measure: fewer than 2 runs a side that
+            // report it, or no draw that carried it, is no interval.
+            let bootstrapped = enough[i] && !xs.is_empty();
             let verdict = if bootstrapped { verdict(*m, delta, low, high, band) } else { Verdict::Insufficient };
             Some((*m, Delta { delta, low, high, band, verdict }))
         })
@@ -429,6 +455,38 @@ mod tests {
                 assert!(row.deltas.contains_key(&Measure::Process), "{row:?}");
             }
         }
+    }
+
+    /// `enough` counted runs, but turns and cost are means over only the runs
+    /// that report them. Three runs a side with one reporting turns is one
+    /// turns sample a side: every draw repeats it, the interval collapses to
+    /// the point delta, and it was judged better or worse from one
+    /// observation. It is insufficient, in the row, overall and the floor.
+    #[test]
+    fn a_measure_fewer_than_two_runs_report_is_insufficient() {
+        let bare = |outcome: bool| Run { turns: None, cost_usd: None, ..run(outcome) };
+        let one = |turns: u32, cost: f64| Run { turns: Some(turns), cost_usd: Some(cost), ..run(true) };
+        let a = vec![scenario("s1", vec![one(10, 0.1), bare(true), bare(true)])];
+        let b = vec![scenario("s1", vec![one(30, 0.5), bare(true), bare(true)])];
+        let c = compare(&a, &b, None, 2000, 7);
+        let overall = c.overall.as_ref().expect("overall row");
+        for row in c.rows.iter().chain(std::iter::once(overall)) {
+            for m in [Measure::Turns, Measure::Cost] {
+                assert_eq!(row.deltas[&m].verdict, Verdict::Insufficient, "{m:?} {row:?}");
+            }
+            // Pass rate is reported by every run and is still decided.
+            assert_eq!(row.deltas[&Measure::PassRate].verdict, Verdict::Noise, "{row:?}");
+        }
+        let floor = noise_floor(&c, "bin", "model", 3, "2026-11-29");
+        for bands in std::iter::once(&floor.overall).chain(floor.scenarios.values()) {
+            assert_eq!((bands.turns, bands.cost), (0.0, 0.0), "{floor:?}");
+        }
+
+        // Two reporting runs a side is enough to decide.
+        let a = vec![scenario("s1", vec![one(10, 0.1), one(11, 0.1), bare(true)])];
+        let b = vec![scenario("s1", vec![one(30, 0.5), one(31, 0.5), bare(true)])];
+        let c = compare(&a, &b, None, 2000, 7);
+        assert_eq!(c.rows[0].deltas[&Measure::Turns].verdict, Verdict::Worse, "{c:?}");
     }
 
     /// Two entries with one scenario name (a re-run appended to a result
