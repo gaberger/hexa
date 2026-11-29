@@ -7,7 +7,8 @@ disagree, this file wins, and the contradiction is worth an ADR.
 ## What hexa is
 
 One binary that scaffolds hexagonal projects and keeps checking them. There is no
-daemon, no database, and no background process. Every verb runs in-process and exits.
+database and no daemon that any verb depends on. Every verb runs in-process and exits,
+except `hexa supervise serve`, the opt-in supervisor that systemd runs (proposal 2611282245).
 
 Two gates decide whether generated work counts:
 

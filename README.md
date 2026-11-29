@@ -30,7 +30,7 @@
 hexa is for anyone who uses an AI agent to write code and wants to know that the
 result is still the system they designed. It builds projects in the
 ports-and-adapters style, checks that the boundaries held, and ships in one
-binary with no daemon and no database.
+binary with no database and no daemon anything depends on.
 
 ## The problem
 
@@ -73,9 +73,10 @@ and [`docs/EVIDENCE.md`](docs/EVIDENCE.md) carries the command.
 A gate is executable, so it fails the moment it stops being true. That is the
 whole difference, and it is why a spec in hexa is not prose. A decision record
 is compiled to given/when/then scenarios by a model that sees the decision and
-its ports, never the code. A person reads and accepts them. Each becomes a
-sealed test that must fail before the code exists, and no agent commit may edit
-it:
+its ports, never the code. A person reads and accepts them (or the opt-in
+supervisor does, where the project delegates it). Each becomes a sealed test
+that must fail before the code exists, and no agent commit may edit it except
+through `hexa spec amend`:
 
 ```bash
 hexa spec draft <ADR>                 # scenarios from the ADR and its ports alone

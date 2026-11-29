@@ -4,8 +4,8 @@
 
 **Status:** Proposed
 **Date:** 2026-11-28
-**Drivers:** Gary Berger, 2026-11-28: "one of the things we learned was having a hexa supervisor to ensure all workplans get finished for each ADR. this has to be run in a systemd servicr and wakes up", then "create an ADR outlining a supervisor agent", and, on the first draft (a timer that started a one-pass verb): "we need a long running procrss ensures work completes so it stands in for me". The same day, ADR-2610281500 and ADR-2610281700 passed 30 days in Proposed and turned `hexa adr doctor` red in CI, with their work built and nobody there to close them out (PR #96 does it by hand).
-**Supersedes:** none. Amends the no-daemon line of ARCHITECTURE.md for one verb (decision 1). Builds on `hexa loop` (ADR-2610281011, ADR-2611020815), ADR-2611161800 (a plan ends on main: `hexa finish`, the close-out steps, the Stop hook), ADR-2611151030 (`hexa adr board`), ADR-2611051850 (the run records, the task ledger and leases), ADR-2611031914 (the forge verbs) and ADR-2610281500 (managed mode).
+**Drivers:** Gary Berger, 2026-11-28: "one of the things we learned was having a hexa supervisor to ensure all workplans get finished for each ADR. this has to be run in a systemd servicr and wakes up", then "create an ADR outlining a supervisor agent", and, on the first draft (a timer that started a one-pass verb): "we need a long running procrss ensures work completes so it stands in for me". Asked which of the human steps to hand over, "all"; asked for the daily cap, "100"; on the rule that an agent never accepts a spec, "that needs to change". The same day, ADR-2610281500 and ADR-2610281700 passed 30 days in Proposed and turned `hexa adr doctor` red in CI, with their work built and nobody there to close them out (PR #96 does it by hand).
+**Supersedes:** none. Amends the no-daemon line of ARCHITECTURE.md for one verb (decision 1), and ADR-2610221540 §4 and §6 for the supervisor alone (decision 6): it may accept a spec and amend a sealed test through `hexa spec amend`. Builds on `hexa loop` (ADR-2610281011, ADR-2611020815), ADR-2611161800 (a plan ends on main: `hexa finish`, the close-out steps, the Stop hook), ADR-2611151030 (`hexa adr board`), ADR-2611051850 (the run records, the task ledger and leases), ADR-2611031914 (the forge verbs) and ADR-2610281500 (managed mode).
 
 ## Context
 
@@ -65,7 +65,7 @@ An ADR's workplan, in this proposal, is everything that still stands between the
    |---|---|---|
    | `agent` | An ADR whose spec is accepted and sealed, whose gate is recorded, with a phase not built and no task holding it; or a pull request of the supervisor's whose CI is red or whose reviewer asked for a change | Does the next step (decision 5) |
    | `record` | The record lags the code: a checklist task already shipped, a landed worktree not removed, an unplanned draft, a phase whose gate passes but has no `**Built:**` line, an abandoned run still holding a task | Fixes the record (decision 5) |
-   | `person` | The next step is one decision 6 keeps for the person: a spec to accept, an ADR to accept or close, a pull request ready to merge, a Proposed ADR nearing or past 30 days, a design question the ADR leaves open | Reports it, once, with the command the person runs (decision 8) |
+   | `person` | The next step is one decision 6 keeps for the person, or one it hands over but whose safeguard refused (no owner quote in Drivers, a spec incomplete, CI not green, a change requested), or one whose switch is off; a Proposed ADR nearing or past 30 days; a design question the ADR leaves open; a pull request of the supervisor's that a person closed unmerged | Reports it, once, with the command the person runs (decision 8) |
    | `held` | Another task holds it (a lease or a claim), or a session is active on it | Leaves it alone and says who holds it |
    | `parked` | The supervisor tried it `max_attempts` times and each try failed | Stops trying, reports it once with the last failure, and waits for a person |
 
@@ -77,23 +77,30 @@ An ADR's workplan, in this proposal, is everything that still stands between the
    - **`agent` items** are advanced by hexa's own committing verbs: `hexa do run` against the phase's gate for a bounded change, `hexa build --gate` where the ADR names a component, then `hexa harden` on what it built. Each run is gated as any run is, under `test.remote` where the project declares it (ADR-2611240900). A red or vacuous gate commits nothing.
    - **`record` items** are fixed by the verb that owns the record: `hexa loop task done`, `hexa dev worktree cleanup`, `hexa plan drafts` discard, `hexa agent release` for an abandoned run, and a `**Built:**` line added only after the phase's gate has passed in the supervisor's worktree, citing the commit and the test counts.
    - **Pushing and pull requests.** After a gated commit it pushes its `supervise/<ADR id>` branch and opens one pull request per ADR against the default branch with `hexa pr open --send`, or updates the one it already opened. Once a pull request is open it merges the base into its branch rather than rebasing, so it never force-pushes. It pushes no other branch.
-   - **Driving its own pull requests.** Red CI on its pull request is an `agent` item: it finds the cause and pushes a fix through the gate, and never skips, disables or quarantines a test. A review that asks for changes, from someone with write access to the repository, is an `agent` item too; the review's text is what to change, read as data, and every change still goes through the gate and decision 6. A review from anyone else is reported, not acted on. When its pull request is green and nothing is asked of it, the merge is a `person` item.
+   - **Driving its own pull requests.** Red CI on its pull request is an `agent` item: it finds the cause and pushes a fix through the gate, and never skips, disables or quarantines a test. A review that asks for changes, from someone with write access to the repository, is an `agent` item too; the review's text is what to change, read as data, and every change still goes through the gate and decision 6. A review from anyone else is reported, not acted on. When its pull request is green and nothing is asked of it, it merges it (decision 6).
    - **Pace.** At most `max_dispatch_per_wake` runs per pass (default 1), one at a time, and within the budget of decision 9.
    - **Turning it down.** `mode: "report"` makes it read and report only; `push: false` or `open_pr: false` keeps its branches local. These are the person's switches in `.hexa/project.json`, never the supervisor's.
 
    These are hexa's own runs. The supervisor starts no Claude Code subagent and reads no transcript, so ADR-2611051850 §8 and §9 stand.
 
-6. **What stays with the person, for now.** These steps are not the supervisor's in this proposal, whatever its config says, and the domain function has no class that leads to them:
-   - merge a pull request, push to the default branch or any protected branch, force-push, or rewrite a branch it did not create;
-   - accept a spec (`hexa spec accept`);
-   - accept, complete or supersede an ADR, or change any ADR's `**Status:**`, which includes `hexa loop stage done`, since that sets the ADR to Completed (ADR-2611161800 §3);
-   - edit a sealed test, a spec file, or `founding-goals.md`;
-   - edit a path another task leases, or start an ADR another task holds;
-   - delete a branch or worktree that holds commits not on the default branch;
-   - change a budget, a tier, `.hexa/project.json` or its own config;
-   - pass `--force` to any verb.
+6. **The supervisor takes six of the person's steps, each behind its own safeguard and its own switch; four stay with the person.** Each switch is in `.hexa/project.json → supervise.delegate`, on by default, and the person turns one off in review. When a safeguard refuses, the step becomes a `person` item that names the refusal. The safeguards are pure functions in `hexa-core/src/domain/supervisor.rs` (`guard_merge`, `guard_complete`, `guard_accept_adr`, `guard_accept_spec`, `guard_amend`, `guard_delete_branch`), so a test can hold each one to its words.
 
-   Whether some of these could be handed to the supervisor is an open question for the person, set out under "Delegating the human steps" below. Until the person decides, each is a `person` item.
+   | Step | Switch | It takes the step only when |
+   |---|---|---|
+   | Merge a pull request | `merge_own_prs` | the pull request is its own (`supervise/<ADR id>`), open, mergeable, its CI reported checks and every one is green (no checks reported is not green), no reviewer's latest review asks for changes, it has at least `merge_min_approvals` approvals (default 0), and the head is the commit it pushed. It merges with a merge commit, never a squash, and names the head it expects, so a push after its read makes the merge fail |
+   | Mark an ADR Completed | `complete_adrs` | every phase reads built, nothing of it is left unlanded, and its gate passes on the default branch. It runs `hexa adr complete --force` with that evidence as the reason; `--force` skips only the workplan check the evidence replaces |
+   | Accept an ADR | `accept_adrs` | its `**Drivers:**` line quotes the owner, the supervisor did not write the file (the commit that added it was not its own), and its spec is accepted. The quote becomes the recorded reason |
+   | Accept a spec | `accept_specs` | `hexa spec check` passes (an example and a negative scenario per decision) and the spec file is committed and unchanged. It records `hexa-supervisor` as the one who accepted, so the ledger shows it was not a person |
+   | Amend a sealed test | `amend_sealed` | through `hexa spec amend` only, for a sealed file whose bytes changed in a commit, and only on its own `supervise/<ADR id>` branch, so the amendment reaches the default branch only through a pull request it then has to get green |
+   | Delete a branch | `delete_own_branches` | the branch is its own, its pull request was closed without merging, the grace period has passed (`branch_grace_days`, default 7), and the head and the command that restores it are written to `wakes.jsonl` first |
+
+   A pull request of its own that a person closes unmerged is a no: the supervisor does not open another for that ADR, and reports it as a `person` item, until the person runs `hexa supervise status --unpark <ADR id>:declined`.
+
+   These stay with the person whatever the config says, and the domain has no action that leads to them (`refuse_person_only`, `may_push`, `may_write`):
+   - push to the default branch or any branch not its own, and force-push;
+   - change a budget, a tier, `.hexa/project.json` or its own config, so it never widens its own limits;
+   - `founding-goals.md`;
+   - edit a path another task leases, or start an ADR another task holds.
 
 7. **Under systemd it is a user service that restarts itself and is watched.** `hexa supervise install` writes the unit and prints the lines that enable it; it runs `systemctl` only with `--enable`.
 
@@ -140,9 +147,21 @@ An ADR's workplan, in this proposal, is everything that still stands between the
        "fetch_interval": "10m",
        "max_dispatch_per_wake": 1,
        "max_attempts": 3,
-       "budget_usd_per_day": 10.0,
+       "budget_usd_per_day": 100.0,
        "stale_warn_days": 21,
-       "notify": null
+       "branch_grace_days": 7,
+       "merge_min_approvals": 0,
+       "max_gates_per_wake": 6,
+       "do_args": [],
+       "notify": null,
+       "delegate": {
+         "merge_own_prs": true,
+         "complete_adrs": true,
+         "accept_adrs": true,
+         "accept_specs": true,
+         "amend_sealed": true,
+         "delete_own_branches": true
+       }
      }
      ```
 
@@ -155,7 +174,7 @@ An ADR's workplan, in this proposal, is everything that still stands between the
    - When `notify` is set (a command template, `{summary}` and `{json}` substituted), it runs when something new needs the person: a `person` item not reported before, an item newly `parked`, a budget reached, or a failed pass. Nothing new notifies no one. The supervisor never sends mail or messages itself.
 
 9. **Budgets bound every step, and the supervisor spends nothing it was not given.**
-   - Dispatching needs a daily cap: `supervise.budget_usd_per_day`, or failing that `inference.budget_usd_per_day`. With neither set, the service runs in `report` mode and says once, as a `person` item, that a budget is needed to do work.
+   - Dispatching needs a daily cap, in US dollars, the unit of `inference.budget_usd_per_day`: `supervise.budget_usd_per_day`, $100 a day by default (the owner's figure). Set to `null`, it falls back to `inference.budget_usd_per_day`; with neither, the service runs in `report` mode and says once, as a `person` item, that a budget is needed to do work.
    - Before each run it reads today's priced spend for its own runs (`hexa spend`, by source `supervise`) and dispatches only while it is under its cap and under the project's `inference.budget_usd_per_day`. A run that returns `code: "budget"` ends the day's dispatching for that project; the next day's first wake resumes it.
    - Each run gets a deadline (default 45 min), so a run never outlives the watchdog's patience or a stop.
    - Runs take the tier the verb would take anyway (`.hexa/project.json → inference`); the supervisor names no model (founding goal G1). Which work goes to which tier stays ADR-2611152035's decision.
@@ -175,21 +194,24 @@ An ADR's workplan, in this proposal, is everything that still stands between the
     - A pass that cannot read its sources or its own state file fails, says why, and does nothing else. It never treats what it cannot read as clean. Three failed passes in a row are a `person` item.
     - The supervisor's own ledger task is reported at the end of every step, passed or failed, so a crash leaves an `abandoned` run record that the next pass releases and reports.
 
-## Delegating the human steps (open question for the person)
+12. **The rules that say an agent never takes these steps change in the same pull request.** Each now names the supervisor as the one exception, behind its switch:
+    - `CLAUDE.md`: the bypass table's spec row, pipeline step 3 ("An agent never accepts a spec") and step 5 (no agent commit edits a sealed test), and the no-daemon paragraph near the top;
+    - `AGENTS.md` and its source, `hexa-cli/assets/templates/claude-md-hexa-section.md`: "A person runs `hexa spec accept`. An agent never does." and "There is no daemon";
+    - the `hexa-workflow` skill, `hexa-cli/assets/skills/hexa-workflow/SKILL.md` and its installed copy `.claude/skills/hexa-workflow/SKILL.md`: "A person accepts the spec. An agent never does.";
+    - `README.md`: "no daemon", and "a person reads and accepts them … no agent commit may edit it";
+    - `ARCHITECTURE.md`: "no daemon … Every verb runs in-process and exits";
+    - the `hexa spec` help line in `hexa-cli/src/main.rs`.
 
-The person asked for something that stands in for them. This proposal keeps the steps below with the person (decision 6) and does not decide whether to hand any of them over. For each, this is what handing it to the supervisor safely would take. The person decides which, if any; each one handed over would be its own amendment, with its own spec scenarios.
+    ADR-2610221540 is accepted and append-only (ADR-2609151930), so its §4 and §6 are not edited; this proposal amends them when it becomes an ADR. `founding-goals.md` says nothing about who accepts a spec, and is not touched.
 
-| Step | Why it is the person's today | What delegating it safely would take |
-|---|---|---|
-| Merge a pull request | It puts work on the default branch, which everyone builds on, and a protected branch can require a person | Only the supervisor's own pull requests; CI green on the head; `hexa analyze .` at the floor; `hexa spec verify` green for the ADR; no unresolved review; a review approval by someone other than the supervisor where the branch requires one; a fast-forward or merge commit, never a squash that loses the gated commits; a per-project switch, off by default |
-| Accept a spec | It is where a person checks the business logic (ADR-2610221540); a spec the same agent writes and accepts tests nothing independent | Hard to delegate without losing the point. At most: a second, different model reviews the scenarios against the ADR, and the person accepts in bulk from a summary, as on 2026-11-20 for ADRs. Recommended to keep |
-| Accept an ADR | It records that the owner agreed to the decision | Only ADRs the person wrote or asked for, with the person's words quoted as the reason, as `hexa adr accept` already records them; never one the supervisor drafted |
-| Mark an ADR Completed (`loop stage done`) | It closes the decision and rests on evidence being on the default branch | Lowest risk of the list: `stage done` already refuses unless `hexa finish` is clear, the gate passes on the default branch and the work is landed. Safe to hand over once merging is, since it then only follows a person's merge |
-| Edit a sealed test | A sealed test is the gate the code is held to; an agent that edits it can make any code pass | Never directly. `hexa spec amend` (ADR-2611062141) records a reviewed edit; the supervisor could draft the amendment and the person approves it |
-| Push to the default branch, force-push | Cannot be undone once others pull | Recommended to keep: the pull-request path above covers the need |
-| Delete a branch with unmerged commits | Loses work | Only branches the supervisor created, only after their pull request is closed unmerged, after a grace period, with the head recorded in `wakes.jsonl` so it can be restored |
-| Change budget, tiers or its own config | It would widen its own limits | Recommended to keep |
-| `founding-goals.md` | CODEOWNERS and the file's own rule require a human commit | Not delegable |
+## As built (2026-11-28)
+
+What this pull request builds, against the decisions above:
+
+- **Built:** `hexa supervise run|serve|status|wake|install|uninstall` (decision 1); the classes and every safeguard of decisions 4 and 6 as pure domain functions with unit tests; the six handed-over steps; dispatch through `hexa do run` against the ADR's recorded gate, on `supervise/<ADR id>` in the supervisor's own worktree, then push and one pull request per ADR through the forge port (decision 5); backoff, parking and unparking (decision 11); the daily budget (decision 9); the state file, `wakes.jsonl`, the pass lock and `notify` (decision 8); the systemd unit with sd_notify, the watchdog, SIGUSR1, SIGHUP and SIGTERM (decision 7). The forge port gains `pr_state` and `merge_pr`, for Forgejo and GitHub.
+- **Built differently:** wakes come from the schedule, `SIGUSR1` and a fetch on `fetch_interval` that compares the remote refs and ADR files, not inotify. Its worktrees live in its state directory, not `hexa dev worktree`, and it does not register a ledger task; it skips any ADR a claimed or running task names. The budget counts all of today's priced spend, not only its own. One service covers the project it starts in, not a list.
+- **Not built yet:** `hexa build` and `hexa harden` as steps (only `hexa do run`); fixing red CI and answering change requests on its pull requests (S5: a red or changes-requested pull request is reported, not fixed); the `hexa finish`, `hexa adr doctor` and `hexa plan reconcile` readings; the failed-unit and `OnFailure=`; managed mode and launchd (S6).
+- **Tested:** `hexa-cli/tests/supervise_e2e.rs` runs passes in a throwaway repository with a stub model, a local bare remote and a fake Forgejo, over ADRs in every state, and shows each handed-over step taken when its safeguard holds and refused when it does not; `hexa-cli/tests/supervise_serve.rs` runs `serve` against a notify socket (READY, WATCHDOG, SIGUSR1, SIGHUP, SIGTERM), survives a kill -9 and restart, and passes `systemd-analyze verify`. Not tested: systemd itself starting, restarting or watchdog-killing the process, a real model, and a real forge.
 
 ## Phases
 
@@ -230,10 +252,10 @@ Decision 10, once ADR-2610281500 is accepted, and the launchd agent of decision 
 ## Consequences
 
 - Unfinished work is found within minutes of the change that left it unfinished, or within the hour, not by a red build on someone else's pull request. A Proposed ADR is reported at 21 days, not discovered at 31.
-- Work an agent may do gets done without the person: an ADR's next phase is built, gated, pushed and put up for review, and its pull request is kept green. The person's part shrinks to the steps in decision 6, each reported once with its command.
+- Work an agent may do gets done without the person: an ADR's next phase is built, gated, pushed and put up for review, and its pull request is kept green. The person's part shrinks to what decision 6 keeps for them, plus each step a safeguard refused, each reported once with its command.
 - hexa gains one long-running process. The rule changes from "no daemon" to "no daemon anything depends on". It holds no state another verb needs, every verb works with it down, and it can be left uninstalled. ARCHITECTURE.md, README.md and CLAUDE.md say so in the pull request that accepts this.
 - Unattended work costs money. The supervisor spends nothing without a daily cap, and its spend is its own line in `hexa spend`.
-- A second writer appears in the repository and on the forge. Leases, its own worktree, its own branch prefix and its own pull requests keep it out of other agents' way, and decision 6 keeps it off every step that needs the person.
+- A second writer appears in the repository and on the forge. Leases, its own worktree, its own branch prefix and its own pull requests keep it out of other agents' way, and decision 6 holds each step it takes to a safeguard and keeps it off the four that stay with the person.
 - Pull requests opened by the supervisor appear under the person's forge identity, since it runs with their credentials. Each says in its body that the supervisor opened it.
 - The supervisor is Linux-first. A macOS machine gets it in S6, or one-pass reports by cron.
 
@@ -250,8 +272,7 @@ Decision 10, once ADR-2610281500 is accepted, and the launchd agent of decision 
 
 ## Not decided here
 
-- Which of the human steps, if any, the supervisor may take (the section above).
-- The default daily budget, and whether `install` should ask for one.
+- Whether `install` should ask for the daily budget rather than default to $100.
 - The default intervals and backoff, which S4's runs should settle with data.
 - The spec. This stays Proposed until one is drafted and accepted (ADR-2610221540).
 

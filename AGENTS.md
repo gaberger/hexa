@@ -36,8 +36,9 @@ This section is written by hexa and kept current by `hexa refresh`. Every agent 
 
 ## hexa — how to work in this project
 
-hexa is one binary. There is no daemon, no database, and no dashboard. Nothing
-needs to be started. Every verb below runs in this process and exits.
+hexa is one binary. There is no database, no dashboard, and no daemon that any
+verb depends on. Nothing needs to be started. Every verb below runs in this
+process and exits, except the opt-in supervisor, `hexa supervise serve`.
 
 `hexa --help` lists the verbs. `hexa status` says where the work stands: the
 loop (ADR, gate, stage, checklist), what is in flight in this repo, and the
@@ -160,7 +161,8 @@ step.
   an ADR decides it:
   1. An ADR in `docs/adrs/` (`hexa loop adr ADR-<id>`).
   2. `hexa spec draft ADR-<id>`: scenarios from the decision, never the code.
-  3. **Stop. A person runs `hexa spec accept ADR-<id>`. An agent never does.**
+  3. **Stop. A person runs `hexa spec accept ADR-<id>`. An agent never does,**
+     **except the supervisor where `supervise.delegate.accept_spec` is on.**
   4. `hexa spec tests ADR-<id> --crate <dir>`: sealed tests that fail now.
   5. `hexa loop gate "hexa spec verify ADR-<id>"`, build to it, then
      `hexa harden` and `hexa analyze .`.
