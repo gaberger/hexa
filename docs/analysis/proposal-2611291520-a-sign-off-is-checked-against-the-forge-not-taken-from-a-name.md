@@ -17,7 +17,7 @@
 **Two GitHub facts do separate the person from the agent today.**
 
 1. **The agent's integration cannot dispatch a workflow.** `POST /repos/gaberger/hexa/actions/workflows/ci.yml/dispatches` from the session returned `403 Resource not accessible by integration` (the request named a ref that does not exist, on a workflow with no dispatch trigger, so nothing could have run either way). A `workflow_dispatch` run started by the owner is therefore the owner's own tap, from the GitHub app, the website or the owner's own `gh`.
-2. **What the integration writes carries its app.** Of the 37 comments `gaberger` has made on the repository's issues and pull requests, 12 carry `performed_via_github_app: claude` and 25 carry none. The 31 most recent merge events all carry none. A comment or merge made through the agent's integration says so in the API.
+2. **What the integration writes carries its app.** Of the 37 comments `gaberger` has made on the repository's issues and pull requests, 12 carry `performed_via_github_app: claude` and 25 carry none. A comment made through the agent's integration says so in the API.
 
 Both are properties of how the integration is installed, not of hexa. If the owner ever gives an agent a personal token with `actions: write`, fact 1 stops holding, and nothing on GitHub can tell. The decision states them as the assumptions they are.
 
@@ -70,7 +70,7 @@ Both are properties of how the integration is installed, not of hexa. If the own
 
 6. **The workflow writes what the check reads.** The "Accept a spec" workflow (#99) passes `--via github:${{ github.repository }}:${{ github.run_id }}` to `hexa spec accept`, and after accepting uploads one empty artifact per spec named `signoff-<ADR>-<sha12>`. It gains a second trigger: an `issue_comment` on a pull request whose body starts `/accept ` followed by ADR ids, by a signer, with `github.event.comment.performed_via_github_app` empty; the branch is the pull request's head. In both modes it builds hexa from the default branch, not from the branch it accepts on, so code under review never runs with the job's write token. It reacts to the comment with the result.
 
-7. **A merge to the default branch is checked after it lands.** `hexa spec verify --merged <sha>` finds the pull request that merged `<sha>` and fails if its `merged` event carries `performed_via_github_app`. CI runs it on every push to the default branch. This detects; it cannot prevent. Prevention is the ruleset's, and that is the owner's setting, not hexa's.
+7. **Commits and merges are shared; spec acceptance is not.** The owner and the agents take joint ownership of commits (the owner, 2026-11-29), so hexa does not check who made a commit or a merge. Only the acceptance of a spec, the step ADR-2610221540 §3 reserves for a person, needs the sign-off above.
 
 8. **The assumptions are stated where the rule is.** The rule text in `hexa-cli/src/commands/spec_ledger.rs` and the skill `/hexa-workflow` say that a `workflow_dispatch` sign-off counts only while no agent holds a credential that can dispatch workflows, and an `issue_comment` sign-off only while agents write through an integration that GitHub marks. An agent never runs either action, and never passes `--via` by hand: `--via` is written only by the workflow, and decision 2 rejects a `via` whose run did not upload the matching artifact.
 
@@ -87,4 +87,4 @@ Both are properties of how the integration is installed, not of hexa. If the own
 - **Trust `by`, as now.** Rejected: it is the gap.
 - **Require signed commits from the owner.** The owner has no signing key on the phone, and GitHub web edits are signed by GitHub's own key whoever clicks, including an agent's integration acting as the owner.
 - **A pull request review approval.** Agents open pull requests as the owner, and GitHub does not let an author approve their own pull request.
-- **Remove the Admin bypass from the ruleset.** Worth doing (it stops an agent token pushing to `main` past required checks), but it is the owner's setting, and it does not by itself tell hexa who accepted a spec. The plan that carries this proposal recommends it separately.
+- **Check who made each merge** (a merge made through the agent's integration carries its app in the API). Dropped: the owner and agents take joint ownership of commits and merges.
