@@ -182,7 +182,7 @@ reach, so a tier naming a model nothing serves fails rather than printing the
 config back.
 
 With the hooks installed, a session opens by printing where the work stands,
-a feature-sized edit with no recorded gate is stopped, and a code-writing
+any edit to project source with no recorded gate is stopped, and a code-writing
 subagent must run in its own worktree.
 
 It scaffolds Rust, Go and TypeScript. `hexa --help` lists every verb.
@@ -225,9 +225,9 @@ run in flight, rather than silently overwriting it. The ADR is the durable
 record; the loop file points at it, and `hexa loop stage done` writes the
 evidence command's output into it. `hexa do`, `hexa build` and `hexa harden`
 record their gate as they run. The hooks `hexa init` installs read that
-record: a session opens with it, a feature-sized prompt repeats it, and an
-edit for feature-sized work with no gate recorded is stopped until the gate is
-written.
+record: a session opens with it, a feature-sized prompt repeats it, and any
+edit to project source, of any size, with no gate recorded is stopped until the
+gate is written.
 
 **Design comes before the decision; drift is checked after the docs.**
 `hexa design brainstorm`, `draft`, `review` and `resolve` run the
