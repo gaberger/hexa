@@ -11,6 +11,10 @@
     "§9",
     "§11"
   ],
+  "accepted": {
+    "by": "gary (accepted on gary's order, 2026-11-29: \"Accept on my order\"; run by Claude)",
+    "sha256": "e68d86e0b52d99283e86cab79b5200c1d5268590343f182c99db87b1ccdeb99f"
+  },
   "specs": [
     {
       "id": "S01",
