@@ -68,7 +68,7 @@ pub struct PrRef {
 }
 
 /// What CI's checks on a commit add up to. No check at all is `None`, never
-/// a pass (proposal 2611282245).
+/// a pass (ADR-2611290029).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckRollup {

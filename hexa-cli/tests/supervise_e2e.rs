@@ -1,4 +1,4 @@
-//! `hexa supervise` end to end (proposal 2611282245), in a throwaway project:
+//! `hexa supervise` end to end (ADR-2611290029), in a throwaway project:
 //! a bare repository as the remote, a stub in place of the model, and a fake
 //! Forgejo API that opens, reports on and merges pull requests for real in the
 //! bare repository. Nothing here reaches a network or a real forge.

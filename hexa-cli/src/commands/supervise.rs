@@ -1,4 +1,4 @@
-//! `hexa supervise`: the one long-running process (proposal 2611282245).
+//! `hexa supervise`: the one long-running process (ADR-2611290029).
 //!
 //! A pass reads where every ADR stands on the remote's default branch and on
 //! the supervisor's own `supervise/<ADR>` branches, asks the domain

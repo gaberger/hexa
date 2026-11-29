@@ -1,4 +1,4 @@
-//! What `hexa supervise` is bound by (proposal 2611282245).
+//! What `hexa supervise` is bound by (ADR-2611290029).
 //!
 //! The rules are the domain's (`domain::supervisor`); the adapter reaches them here.
 

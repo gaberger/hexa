@@ -1,4 +1,4 @@
-//! `hexa supervise serve` as systemd runs it (proposal 2611282245): the unit
+//! `hexa supervise serve` as systemd runs it (ADR-2611290029): the unit
 //! it installs passes `systemd-analyze verify`, it says READY and pings the
 //! watchdog over `$NOTIFY_SOCKET`, SIGUSR1 wakes a pass, SIGHUP reloads its
 //! config, SIGTERM stops it cleanly, and a kill -9 followed by a restart keeps

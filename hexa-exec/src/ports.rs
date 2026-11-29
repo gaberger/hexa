@@ -248,7 +248,7 @@ pub trait Forge: Send + Sync {
     fn find_pr(&self, head: &str) -> Result<Option<hexa_core::ports::forge::PrRef>, hexa_core::ports::forge::ForgeError>;
     fn open_pr(&self, d: &hexa_core::ports::forge::PrDraft) -> Result<hexa_core::ports::forge::PrRef, hexa_core::ports::forge::ForgeError>;
     /// One pull request's state: open, merged, checks, reviews, head
-    /// (proposal 2611282245). A forge that cannot say refuses.
+    /// (ADR-2611290029). A forge that cannot say refuses.
     fn pr_state(
         &self,
         number: u64,

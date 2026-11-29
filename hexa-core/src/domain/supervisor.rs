@@ -1,4 +1,4 @@
-//! The supervisor's rules (proposal 2611282245): what each unfinished piece of
+//! The supervisor's rules (ADR-2611290029): what each unfinished piece of
 //! work is, what the supervisor may do about it, and what it must refuse.
 //!
 //! Pure: every input is a reading the adapter took, every output is a value.
