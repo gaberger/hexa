@@ -322,13 +322,23 @@ impl Fx {
     }
 
     fn config(&self, supervise: Value) {
+        self.project(json!({"supervise": supervise, "gate": {"full": OK}}));
+    }
+
+    /// The person commits a whole `.hexa/project.json` to main.
+    fn project(&self, project: Value) {
         std::fs::write(
             self.work.join(".hexa/project.json"),
-            serde_json::to_string_pretty(&json!({"supervise": supervise})).unwrap(),
+            serde_json::to_string_pretty(&project).unwrap(),
         )
         .unwrap();
+        self.commit_main("project settings");
+    }
+
+    /// The person commits whatever changed in the work tree to main and pushes it.
+    fn commit_main(&self, msg: &str) {
         git(&self.work, &["add", "-A"]);
-        git(&self.work, &["commit", "-qm", "config", "--allow-empty"]);
+        git(&self.work, &["commit", "-qm", msg, "--allow-empty"]);
         git(&self.work, &["push", "-q", "origin", "main"]);
     }
 
@@ -463,8 +473,16 @@ fn fixture(seeds: &[Seed], supervise: Value) -> Fx {
             )
             .unwrap();
         }
-        if let Some(f) = s.edit {
-            let wp = json!({"id": format!("wp{}", s.n), "adr": i, "status": "active", "steps": [{"id": "s1", "description": "build it", "files": [f], "status": "pending"}]});
+        // Every ADR has a workplan: open where a step names a file to edit, done otherwise.
+        let wp = match s.edit {
+            Some(f) => {
+                json!({"id": format!("wp{}", s.n), "adr": i, "status": "active", "steps": [{"id": "s1", "description": "build it", "files": [f], "status": "pending"}]})
+            }
+            None => {
+                json!({"id": format!("wp{}", s.n), "adr": i, "status": "completed", "steps": [{"id": "s1", "description": "build it", "status": "done"}]})
+            }
+        };
+        {
             std::fs::write(
                 work.join(format!("docs/workplans/wp{}.json", s.n)),
                 wp.to_string(),
@@ -474,7 +492,8 @@ fn fixture(seeds: &[Seed], supervise: Value) -> Fx {
     }
     std::fs::write(
         work.join(".hexa/project.json"),
-        serde_json::to_string_pretty(&json!({"supervise": supervise})).unwrap(),
+        serde_json::to_string_pretty(&json!({"supervise": supervise, "gate": {"full": OK}}))
+            .unwrap(),
     )
     .unwrap();
     git(&work, &["add", "-A"]);
@@ -831,6 +850,126 @@ fn every_delegated_step_is_refused_when_its_switch_is_off() {
 }
 
 // ── Each delegated step refused when its safeguard is not met ──────────────
+
+#[test]
+fn an_adr_is_completed_only_when_its_workplan_is_complete_and_every_test_passes() {
+    let seeds = [Seed {
+        n: 5,
+        status: "accepted",
+        gate: OK.into(),
+        extra: "**Built:** all on 2026-11-27.\n",
+        drivers: true,
+        spec: Some(true),
+        edit: None,
+    }];
+    let fx = fixture(&seeds, base_config());
+    let key = format!("{}:complete", id(5));
+    let wp = fx.work.join("docs/workplans/wp5.json");
+    let done_plan = std::fs::read_to_string(&wp).unwrap();
+
+    // A step left open in its workplan: refused, the step named.
+    std::fs::write(
+        &wp,
+        json!({"id": "wp5", "adr": id(5), "status": "active", "steps": [
+            {"id": "s1", "description": "build it", "status": "done"},
+            {"id": "s2", "description": "document it", "status": "pending"}]})
+        .to_string(),
+    )
+    .unwrap();
+    fx.commit_main("an open step");
+    let r = fx.pass();
+    assert!(acted(&r, &key).is_none(), "{r}");
+    assert!(
+        why(&r, &key).contains("workplan is not complete: wp5.json: s2"),
+        "{}",
+        why(&r, &key)
+    );
+
+    // No workplan at all: refused.
+    std::fs::remove_file(&wp).unwrap();
+    fx.commit_main("no workplan");
+    let r = fx.pass();
+    assert!(
+        why(&r, &key).contains("no workplan references it"),
+        "{}",
+        why(&r, &key)
+    );
+    std::fs::write(&wp, &done_plan).unwrap();
+    fx.commit_main("workplan done");
+
+    // Any failing test in the full suite: refused, though the ADR's own gate passes.
+    fx.project(json!({"supervise": base_config(), "gate": {"full": "echo 'test result: FAILED. 9 passed; 1 failed'; exit 101"}}));
+    let r = fx.pass();
+    assert!(acted(&r, &key).is_none(), "{r}");
+    assert!(why(&r, &key).contains("does not pass"), "{}", why(&r, &key));
+
+    // A suite that runs no tests is not a pass.
+    fx.project(json!({"supervise": base_config(), "gate": {"full": "echo 'running 0 tests'"}}));
+    let r = fx.pass();
+    assert!(why(&r, &key).contains("does not pass"), "{}", why(&r, &key));
+
+    // No full suite declared: refused, and it says what to declare.
+    fx.project(json!({"supervise": base_config()}));
+    let r = fx.pass();
+    assert!(why(&r, &key).contains("gate.full"), "{}", why(&r, &key));
+    assert!(
+        fx.remote_file("main", &format!("docs/adrs/{}-decision.md", id(5)))
+            .unwrap()
+            .contains("**Status:** Accepted"),
+        "nothing closed it so far"
+    );
+
+    // Both hold: closed, through `hexa adr complete` with no override, and merged.
+    fx.config(base_config());
+    let mut closed = false;
+    for _ in 0..4 {
+        let r = fx.pass();
+        if acted(&r, &key).is_some_and(|a| a["ok"] == true) {
+            closed = true;
+        }
+        if fx
+            .remote_file("main", &format!("docs/adrs/{}-decision.md", id(5)))
+            .unwrap()
+            .contains("Completed")
+        {
+            break;
+        }
+    }
+    assert!(
+        closed,
+        "closed once the workplan is done and every test passes"
+    );
+    assert!(fx
+        .remote_file("main", &format!("docs/adrs/{}-decision.md", id(5)))
+        .unwrap()
+        .contains("Completed"));
+}
+
+#[test]
+fn a_run_marks_its_workplan_step_done_so_the_adr_can_close() {
+    let seeds = [Seed {
+        n: 3,
+        status: "accepted",
+        gate: format!("grep -q world notes.txt && {OK}"),
+        extra: "",
+        drivers: true,
+        spec: Some(true),
+        edit: Some("notes.txt"),
+    }];
+    let fx = fixture(&seeds, base_config());
+    let r = fx.pass();
+    assert!(
+        acted(&r, &format!("{}:dispatch", id(3))).is_some_and(|a| a["ok"] == true),
+        "{r}"
+    );
+    let plan: Value = serde_json::from_str(
+        &fx.remote_file(&format!("supervise/{}", id(3)), "docs/workplans/wp3.json")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(plan["steps"][0]["status"], "done", "{plan}");
+    assert_eq!(plan["status"], "completed", "{plan}");
+}
 
 #[test]
 fn a_merge_waits_for_reported_green_checks_and_no_change_request() {

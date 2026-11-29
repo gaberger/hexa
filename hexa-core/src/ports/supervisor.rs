@@ -7,5 +7,5 @@ pub use crate::domain::supervisor::{
     guard_delete_branch, guard_dispatch, guard_merge, is_own_branch, may_push, may_write, news,
     owner_quote, refuse_person_only, unit_file, Action, AdrReading, Attempts, Ci, Class, Config,
     Delegation, History, Item, Mode, PersonOnly, PrReading, Readings, Refusal, SealDrift,
-    SpecState, BRANCH_PREFIX, DEFAULT_BUDGET_USD_PER_DAY,
+    SpecState, Workplan, BRANCH_PREFIX, DEFAULT_BUDGET_USD_PER_DAY,
 };

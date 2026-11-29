@@ -184,6 +184,29 @@ pub struct AdrReading {
     /// no, which the supervisor does not argue with by pushing again.
     #[serde(default)]
     pub declined: bool,
+    /// Where its workplan stands: an ADR is complete only when it is done.
+    #[serde(default)]
+    pub workplan: Workplan,
+    /// The command that runs every test in the project (`gate.full`), if declared.
+    #[serde(default)]
+    pub suite: Option<String>,
+    /// Whether that suite passed on the default branch this pass; `None` when not run.
+    #[serde(default)]
+    pub suite_passes: Option<bool>,
+}
+
+/// Where an ADR's workplan stands. Every workplan that references the ADR
+/// counts: one left open keeps the ADR open.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", tag = "state", content = "left")]
+pub enum Workplan {
+    /// No workplan references it.
+    #[default]
+    Missing,
+    /// What is left: each open step, or a workplan whose status is not done.
+    Open(Vec<String>),
+    /// Every workplan that references it is done, every step in it too.
+    Done,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -478,7 +501,10 @@ pub fn guard_merge(cfg: &Config, pr: &PrReading) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Mark an ADR Completed: every unit built, the work landed, the gate passing.
+/// Mark an ADR Completed: every unit built, the work landed, its workplan
+/// complete, its gate passing and every test in the project passing. Never
+/// with `--force`: an ADR is not complete until its workplan is complete and
+/// all tests pass (the owner, 2026-11-29).
 pub fn guard_complete(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
     let cmd = format!("hexa loop stage done   # under {}", a.id);
     if !cfg.delegate.complete_adr {
@@ -518,6 +544,47 @@ pub fn guard_complete(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
             "its gate does not pass on the default branch",
             cmd,
         ));
+    }
+    match &a.workplan {
+        Workplan::Missing => {
+            return Err(refusal(
+                "complete_adr",
+                "no workplan references it, and an ADR is complete only when its workplan is",
+                format!("hexa plan draft \"{}\"", a.id),
+            ))
+        }
+        Workplan::Open(left) => {
+            return Err(refusal(
+                "complete_adr",
+                format!("its workplan is not complete: {}", left.join("; ")),
+                format!("finish the workplan for {}", a.id),
+            ))
+        }
+        Workplan::Done => {}
+    }
+    let Some(suite) = &a.suite else {
+        return Err(refusal(
+            "complete_adr",
+            "no full test suite is declared (gate.full in .hexa/project.json), and an ADR is complete only when every test passes",
+            "declare gate.full in .hexa/project.json",
+        ));
+    };
+    match a.suite_passes {
+        Some(true) => {}
+        Some(false) => {
+            return Err(refusal(
+                "complete_adr",
+                format!("the full test suite `{suite}` does not pass on the default branch"),
+                suite.clone(),
+            ))
+        }
+        None => {
+            return Err(refusal(
+                "complete_adr",
+                format!("the full test suite `{suite}` was not run this pass"),
+                suite.clone(),
+            ))
+        }
     }
     Ok(())
 }
@@ -959,9 +1026,12 @@ fn classify_adr(cfg: &Config, r: &Readings, a: &AdrReading) -> Vec<Item> {
             Class::Record,
             Action::CompleteAdr {
                 adr: id.into(),
-                reason: format!("landed on the default branch; gate `{gate}` passed; closed by the supervisor on the owner's delegation"),
+                reason: format!(
+                    "landed on the default branch; workplan complete; gate `{gate}` and the full suite `{}` pass; closed by the supervisor on the owner's delegation",
+                    a.suite.as_deref().unwrap_or("")
+                ),
             },
-            "built, landed and its gate passes",
+            "built, landed, workplan complete, gate and full suite pass",
         ),
         Err(e) => person(format!("{id}:complete"), Some(id), e),
     });
@@ -1150,6 +1220,9 @@ mod tests {
             sealed_drift: vec![],
             unlanded: false,
             declined: false,
+            workplan: Workplan::Done,
+            suite: Some("cargo test --workspace".into()),
+            suite_passes: Some(true),
         }
     }
 
@@ -1255,6 +1328,50 @@ mod tests {
         let it = one(&r);
         assert_eq!(it.class, Class::Person);
         assert!(it.why.contains("not on the default branch"));
+    }
+
+    #[test]
+    fn an_adr_is_completed_only_with_its_workplan_done_and_every_test_passing() {
+        let mut a = adr("ADR-1", "accepted");
+        a.unbuilt.clear();
+        a.gate_passes = Some(true);
+        let cfg = Config::default();
+        assert!(guard_complete(&cfg, &a).is_ok());
+        let mut open = a.clone();
+        open.workplan = Workplan::Open(vec!["wp1.json: s2".into()]);
+        assert!(guard_complete(&cfg, &open)
+            .unwrap_err()
+            .reason
+            .contains("workplan is not complete: wp1.json: s2"));
+        let mut none = a.clone();
+        none.workplan = Workplan::Missing;
+        assert!(guard_complete(&cfg, &none)
+            .unwrap_err()
+            .reason
+            .contains("no workplan"));
+        let mut red = a.clone();
+        red.suite_passes = Some(false);
+        assert!(guard_complete(&cfg, &red)
+            .unwrap_err()
+            .reason
+            .contains("does not pass"));
+        let mut unrun = a.clone();
+        unrun.suite_passes = None;
+        assert!(guard_complete(&cfg, &unrun)
+            .unwrap_err()
+            .reason
+            .contains("was not run"));
+        let mut undeclared = a.clone();
+        undeclared.suite = None;
+        assert!(guard_complete(&cfg, &undeclared)
+            .unwrap_err()
+            .reason
+            .contains("gate.full"));
+        let r = Readings {
+            adrs: vec![red],
+            ..Default::default()
+        };
+        assert_eq!(one(&r).class, Class::Person);
     }
 
     #[test]

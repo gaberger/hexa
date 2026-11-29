@@ -582,6 +582,196 @@ fn workplan_file(dir: &Path, id: &str) -> Option<String> {
     None
 }
 
+fn plan_word_done(s: &str) -> bool {
+    matches!(
+        s.to_ascii_lowercase().as_str(),
+        "done" | "completed" | "complete" | "skipped"
+    )
+}
+
+/// Every workplan JSON that references `id`, the way `hexa adr complete`
+/// finds them: by the ADR id in its text or its file name, drafts included.
+fn workplans_for(dir: &Path, id: &str) -> Vec<(PathBuf, Value)> {
+    let needle = id
+        .trim()
+        .trim_start_matches("ADR-")
+        .trim_start_matches("adr-")
+        .to_lowercase();
+    let mut out = Vec::new();
+    for d in [
+        dir.join("docs/workplans"),
+        dir.join("docs/workplans/drafts"),
+    ] {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        paths.sort();
+        for p in paths {
+            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if !(text.to_lowercase().contains(&needle) || name.contains(&needle)) {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                out.push((p, v));
+            }
+        }
+    }
+    out
+}
+
+/// The steps of a workplan: top-level `steps` and each phase's `tasks`.
+fn plan_steps(v: &Value) -> Vec<&Value> {
+    let mut steps: Vec<&Value> = v
+        .get("steps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    for ph in v
+        .get("phases")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        steps.extend(
+            ph.get("tasks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        );
+    }
+    steps
+}
+
+/// Where the ADR's workplans stand. Done only when every workplan that
+/// references it is done and every step in each is done.
+fn workplan_state(dir: &Path, id: &str) -> sv::Workplan {
+    let plans = workplans_for(dir, id);
+    if plans.is_empty() {
+        return sv::Workplan::Missing;
+    }
+    let mut left = Vec::new();
+    for (p, v) in &plans {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+        let status = v.get("status").and_then(Value::as_str).unwrap_or("");
+        for st in plan_steps(v) {
+            if !st
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(plan_word_done)
+            {
+                let what = st
+                    .get("id")
+                    .or_else(|| st.get("description"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("a step");
+                left.push(format!("{name}: {what}"));
+            }
+        }
+        if !plan_word_done(status) {
+            left.push(format!(
+                "{name}: status {}",
+                if status.is_empty() { "unset" } else { status }
+            ));
+        }
+    }
+    if left.is_empty() {
+        sv::Workplan::Done
+    } else {
+        sv::Workplan::Open(left)
+    }
+}
+
+/// After a run whose gate passed, the step it carried out is done: mark it,
+/// and the workplan completed once no step is left.
+fn mark_step_done(dir: &Path, id: &str, file: &str) -> anyhow::Result<()> {
+    for (p, mut v) in workplans_for(dir, id) {
+        let names = |t: &Value| {
+            t.get("files")
+                .and_then(|f| {
+                    f.as_array()
+                        .and_then(|a| a.first())
+                        .and_then(Value::as_str)
+                        .or_else(|| f.as_str())
+                })
+                .or_else(|| t.get("file").and_then(Value::as_str))
+                == Some(file)
+        };
+        let mut hit = false;
+        let mark = |arr: &mut Vec<Value>, hit: &mut bool| {
+            for t in arr.iter_mut() {
+                if !*hit
+                    && names(t)
+                    && !t
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .is_some_and(plan_word_done)
+                {
+                    t["status"] = Value::from("done");
+                    *hit = true;
+                }
+            }
+        };
+        if let Some(a) = v.get_mut("steps").and_then(Value::as_array_mut) {
+            mark(a, &mut hit);
+        }
+        if let Some(phs) = v.get_mut("phases").and_then(Value::as_array_mut) {
+            for ph in phs {
+                if let Some(a) = ph.get_mut("tasks").and_then(Value::as_array_mut) {
+                    mark(a, &mut hit);
+                }
+            }
+        }
+        if !hit {
+            continue;
+        }
+        if plan_steps(&v).iter().all(|t| {
+            t.get("status")
+                .and_then(Value::as_str)
+                .is_some_and(plan_word_done)
+        }) {
+            v["status"] = Value::from("completed");
+        }
+        std::fs::write(&p, serde_json::to_string_pretty(&v)? + "\n")?;
+        return Ok(());
+    }
+    Ok(())
+}
+
+/// The command that runs every test in the project: `gate.full`.
+fn full_suite(dir: &Path) -> Option<String> {
+    let v: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(".hexa/project.json")).ok()?)
+            .ok()?;
+    v.pointer("/gate/full")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The full suite passes only on exit 0 with tests reported passed and none failed.
+fn suite_passes(ctx: &Ctx, dir: &Path, suite: &str) -> bool {
+    let (ok, out) = gate_passes(ctx, dir, suite);
+    let ran = out.lines().any(|l| {
+        l.split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|w| w[1].starts_with("passed") && w[0].parse::<u64>().is_ok_and(|n| n > 0))
+    });
+    ok && ran
+}
+
 /// Who, other than the supervisor, holds this ADR in the task ledger.
 fn held_by(ctx: &Ctx, id: &str) -> Option<String> {
     let text = std::fs::read_to_string(ctx.root.join(".hexa/tasks.json")).ok()?;
@@ -790,6 +980,9 @@ fn read_adr(
         sealed_drift,
         unlanded: view.own,
         declined: false,
+        workplan: workplan_state(&view.dir, &id),
+        suite: None,
+        suite_passes: None,
     };
     // The gate runs only where a step depends on it: an accepted ADR whose
     // spec is sealed (or legacy), with no sealed test drifting.
@@ -1051,7 +1244,7 @@ fn act(
                         out.lines().last().unwrap_or("")
                     );
                 }
-                Ok(())
+                mark_step_done(wt, adr, file)
             })
         }
         sv::Action::MarkBuilt { adr, units } => on_branch(
@@ -1113,12 +1306,7 @@ fn act(
                 &format!("supervise({adr}): mark it Completed on the owner's delegation"),
                 |wt| {
                     require(
-                        hexa(
-                            ctx,
-                            wt,
-                            &["adr", "complete", adr, "-r", reason, "--force"],
-                            deadline,
-                        ),
+                        hexa(ctx, wt, &["adr", "complete", adr, "-r", reason], deadline),
                         "hexa adr complete",
                     )
                 },
@@ -1330,6 +1518,28 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
                 "{}: {e}",
                 row.get("id").and_then(Value::as_str).unwrap_or("?")
             )),
+        }
+    }
+    // Every test in the project, once per pass, and only when it is all an
+    // ADR's close-out still waits on: it is the costliest reading.
+    let suite = full_suite(&probe);
+    let waits_on_suite = |a: &sv::AdrReading| {
+        a.status == "accepted"
+            && a.unbuilt.is_empty()
+            && !a.unlanded
+            && a.gate_passes == Some(true)
+            && a.workplan == sv::Workplan::Done
+    };
+    let suite_result = match &suite {
+        Some(cmd) if readings.adrs.iter().any(waits_on_suite) => {
+            Some(suite_passes(ctx, &probe, cmd))
+        }
+        _ => None,
+    };
+    for a in readings.adrs.iter_mut() {
+        a.suite = suite.clone();
+        if waits_on_suite(a) {
+            a.suite_passes = suite_result;
         }
     }
     let forge = forge();
