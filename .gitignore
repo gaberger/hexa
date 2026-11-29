@@ -52,6 +52,11 @@ docs/benchmarks/*
 # Each accepted ADR's spec: its decisions as behaviour, with the acceptance
 # and the seal CI verifies (ADR-2610221540). Ignored, CI would see none.
 !docs/specs/
+# Each ADR's workplan: `hexa adr complete` refuses until one referencing the
+# ADR reads done, so an untracked one left the gate unreadable in CI and in
+# every other checkout. Drafts stay local.
+!docs/workplans/
+docs/workplans/drafts/
 !docs/reference/
 !docs/GETTING-STARTED.md
 !docs/INFERENCE.md
