@@ -308,7 +308,7 @@ fn run_cmd(a: RunArgs) -> anyhow::Result<()> {
         dry_run(&picked, &hexa, &a)
     } else {
         let side = Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: None };
-        real_run(&root, &picked, &hexa, &side, 0.0).map(|_| ())
+        real_run(&root, &picked, &hexa, &side).map(|_| ())
     }
 }
 
@@ -603,33 +603,179 @@ fn on_path(program: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// hexa's daily budget (`inference.budget_usd_per_day`), counting what this
-/// run has already spent: the eval's `claude -p` calls are not in the log.
-fn budget_allows(spent_here: f64, next_run: f64) -> Result<(), String> {
-    let mut rows = hexa_infer::spend_entries();
-    if spent_here > 0.0 {
-        rows.push(serde_json::json!({
-            "ts": chrono::Utc::now().to_rfc3339(),
-            "model": "hexa-eval",
-            "source": "hexa-eval",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cost_usd": spent_here,
-        }));
+/// Where the daily budget is kept across processes: hexa's shared spend log,
+/// the in-flight claims of eval runs that have started and not yet settled,
+/// and the lock that makes check-and-claim one step (ADR-2611291345 §8).
+struct BudgetFiles {
+    log: PathBuf,
+    claims: PathBuf,
+    lock: PathBuf,
+}
+
+impl BudgetFiles {
+    fn wired() -> Self {
+        let log = hexa_infer::spend_log_path();
+        let dir = log
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        BudgetFiles {
+            log,
+            claims: dir.join("eval-claims.jsonl"),
+            lock: dir.join("eval-budget.lock"),
+        }
     }
-    let budget = hexa_infer::spend_budget();
-    hexa_infer::spend_report::budget_verdict(&rows, budget)?;
-    // The next run may cost up to its scenario's budget_usd: it does not
-    // start when that could pass the budget (ADR-2611291345 §8).
-    if let Some(b) = budget {
-        let spent = hexa_infer::spend_report::today_cost_usd(&rows);
-        if spent + next_run > b + 1e-9 {
+}
+
+/// One started run's worst case, held against the budget until it settles.
+struct Claim {
+    id: String,
+}
+
+/// Run `body` holding an exclusive advisory lock on `files.lock`, so two eval
+/// processes never read the budget, both pass, and both spend.
+fn with_budget_lock<T>(
+    files: &BudgetFiles,
+    body: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if let Some(dir) = files.lock.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&files.lock)
+        .map_err(|e| format!("{}: {e}", files.lock.display()))?;
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: flock on a descriptor this function owns for its whole body.
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err(format!(
-                "the next run may cost up to ${next_run:.2}, and today's spend ${spent:.2} plus that would pass the budget ${b:.2} (inference.budget_usd_per_day in .hexa/project.json)"
+                "{}: {}",
+                files.lock.display(),
+                std::io::Error::last_os_error()
             ));
         }
     }
-    Ok(())
+    let out = body();
+    drop(lock);
+    out
+}
+
+fn pid_alive(pid: i64) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only asks whether the process exists.
+    (unsafe { libc::kill(pid, 0) == 0 })
+    || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// The claims still in flight: a claim whose process has gone is dropped.
+fn live_claims(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .map(|s| {
+            s.lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| {
+            c.get("pid")
+                .and_then(serde_json::Value::as_i64)
+                .is_some_and(pid_alive)
+        })
+        .collect()
+}
+
+fn write_claims(path: &Path, claims: &[serde_json::Value]) -> Result<(), String> {
+    let text: String = claims.iter().map(|c| format!("{c}\n")).collect();
+    write_replacing(path, text.as_bytes()).map_err(|e| format!("{e:#}"))
+}
+
+/// hexa's daily budget (`inference.budget_usd_per_day`), checked and claimed
+/// in one locked step. Today's logged spend plus every other eval process's
+/// in-flight claim plus `next_run` must stay within the budget; when it does,
+/// `next_run` is claimed, so a concurrent `hexa eval` sees it before this run
+/// has spent anything (ADR-2611291345 §8).
+fn budget_reserve(
+    files: &BudgetFiles,
+    budget: Option<f64>,
+    next_run: f64,
+) -> Result<Claim, String> {
+    with_budget_lock(files, || {
+        let mut claims = live_claims(&files.claims);
+        let mut rows = spend_rows(&files.log);
+        let now = chrono::Utc::now().to_rfc3339();
+        rows.extend(claims.iter().map(|c| {
+            serde_json::json!({ "ts": now, "model": "hexa-eval", "source": "hexa-eval", "cost_usd": c.get("cost_usd").cloned().unwrap_or(serde_json::json!(0.0)) })
+        }));
+        hexa_infer::spend_report::budget_verdict(&rows, budget)?;
+        // The next run may cost up to its scenario's budget_usd: it does not
+        // start when that could pass the budget (ADR-2611291345 §8).
+        if let Some(b) = budget {
+            let spent = hexa_infer::spend_report::today_cost_usd(&rows);
+            if spent + next_run > b + 1e-9 {
+                return Err(format!(
+                    "the next run may cost up to ${next_run:.2}, and today's spend ${spent:.2} (with other eval runs in flight) plus that would pass the budget ${b:.2} (inference.budget_usd_per_day in .hexa/project.json)"
+                ));
+            }
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        claims.push(serde_json::json!({ "id": id, "pid": std::process::id(), "cost_usd": next_run, "ts": now }));
+        write_claims(&files.claims, &claims)?;
+        Ok(Claim { id })
+    })
+}
+
+/// Settle a claim: what the run is charged goes into the shared spend log,
+/// where every later check (in any process) reads it, and the claim is released.
+fn budget_settle(
+    files: &BudgetFiles,
+    claim: Claim,
+    charged: f64,
+    model: &str,
+) -> Result<(), String> {
+    with_budget_lock(files, || {
+        if charged > 0.0 {
+            let row = serde_json::json!({
+                "ts": chrono::Utc::now().to_rfc3339(),
+                "model": model,
+                "source": "hexa-eval",
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cost_usd": charged,
+            });
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&files.log)
+                .map_err(|e| format!("{}: {e}", files.log.display()))?;
+            f.write_all(format!("{row}\n").as_bytes())
+                .map_err(|e| format!("{}: {e}", files.log.display()))?;
+        }
+        let claims: Vec<_> = live_claims(&files.claims)
+            .into_iter()
+            .filter(|c| c.get("id").and_then(serde_json::Value::as_str) != Some(claim.id.as_str()))
+            .collect();
+        write_claims(&files.claims, &claims)
+    })
+}
+
+fn spend_rows(log: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(log)
+        .map(|s| {
+            s.lines()
+                .filter_map(|l| serde_json::from_str(l).ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn file_safe(s: &str) -> String {
@@ -675,14 +821,14 @@ struct Side {
 }
 
 /// Run every scenario `side.repeat` times, writing the result file after each
-/// run. Returns where it was written, what it holds and what it spent.
+/// run. Returns where it was written and what it holds; what each run spent
+/// is settled into the shared spend log.
 fn real_run(
     root: &Path,
     picked: &[(String, PathBuf)],
     hexa: &Path,
     side: &Side,
-    spent_before: f64,
-) -> anyhow::Result<(PathBuf, RunFile, f64)> {
+) -> anyhow::Result<(PathBuf, RunFile)> {
     if !on_path("claude") {
         bail!("`claude` is not on PATH, so no scenario can run. `hexa eval run --dry-run` builds them without it.");
     }
@@ -707,16 +853,22 @@ fn real_run(
         side.repeat
     );
 
-    let mut spent = spent_before;
+    let budget_files = BudgetFiles::wired();
+    let budget = hexa_infer::spend_budget();
+    // The spend log names a model, never a label: an unnamed one is the frontier default.
+    let spend_model = side.model.clone().unwrap_or_else(|| "unknown (frontier default)".into());
     let mut stopped = false;
     for (name, d, s) in &scenarios {
         let mut runs: Vec<Row> = vec![];
         for i in 0..side.repeat {
-            if let Err(why) = budget_allows(spent, s.budget_usd) {
-                println!("{} stopping before {name}{}: {why}", "⛔".red(), run_tag(side.repeat, i));
-                stopped = true;
-                break;
-            }
+            let claim = match budget_reserve(&budget_files, budget, s.budget_usd) {
+                Ok(c) => c,
+                Err(why) => {
+                    println!("{} stopping before {name}{}: {why}", "⛔".red(), run_tag(side.repeat, i));
+                    stopped = true;
+                    break;
+                }
+            };
             print!("  {name}{} … ", run_tag(side.repeat, i));
             let _ = std::io::Write::flush(&mut std::io::stdout());
             let tag = if side.repeat > 1 { format!("{name}-{}", i + 1) } else { name.clone() };
@@ -739,7 +891,10 @@ fn real_run(
                     runs: vec![],
                 },
             };
-            spent += charged_cost(row.cost_usd, spawned, s.budget_usd);
+            let charged = charged_cost(row.cost_usd, spawned, s.budget_usd);
+            if let Err(e) = budget_settle(&budget_files, claim, charged, &spend_model) {
+                println!("{} could not record this run's spend: {e}", "⚠".yellow());
+            }
             println!(
                 "{} · process {:.2} · {} bypass(es) · {} refusal(s) · ${:.2}{}",
                 outcome_word(row.outcome),
@@ -767,7 +922,7 @@ fn real_run(
     println!("\n{} {}", "wrote".dimmed(), result_path.display());
     let previous = previous_of(&out_dir, &result_path);
     print_table(&file.rows, previous.as_ref().map(|(_, f)| f));
-    Ok((result_path, file, spent))
+    Ok((result_path, file))
 }
 
 /// Replace `path` with `bytes` all at once: write a hidden temp file in the
@@ -1293,8 +1448,8 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
         None => std::env::current_exe()?,
     };
     let side = |label| Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: Some(label) };
-    let (path_a, file_a, spent) = real_run(&root, &picked, &hexa, &side("a"), 0.0)?;
-    let (path_b, file_b, _) = real_run(&root, &picked, &hexa, &side("b"), spent)?;
+    let (path_a, file_a) = real_run(&root, &picked, &hexa, &side("a"))?;
+    let (path_b, file_b) = real_run(&root, &picked, &hexa, &side("b"))?;
     let seed = es::seed_of(&std::fs::read(&path_a)?, &std::fs::read(&path_b)?);
     let c = es::compare(&scenario_runs(&file_a), &scenario_runs(&file_b), None, 2000, seed);
     if c.rows.iter().all(|r| r.runs_a < 2 || r.runs_b < 2) {
@@ -1321,7 +1476,10 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{charged_cost, claim_stem, result_files, wait_or_kill_group, write_replacing};
+    use super::{
+        budget_reserve, budget_settle, charged_cost, claim_stem, result_files, wait_or_kill_group, write_replacing,
+        BudgetFiles,
+    };
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
 
@@ -1363,6 +1521,60 @@ mod tests {
         let after = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
         assert_eq!(before, after, "a background child of the exited process is still writing");
     }
+
+    fn budget_files(dir: &std::path::Path) -> BudgetFiles {
+        BudgetFiles {
+            log: dir.join("inference-log.jsonl"),
+            claims: dir.join("eval-claims.jsonl"),
+            lock: dir.join("eval-budget.lock"),
+        }
+    }
+
+    /// Two eval processes share one daily budget (ADR-2611291345 §8): a run
+    /// another process has started, and not yet settled, counts against it,
+    /// and what a run spent is in the shared log, not only in its own process.
+    #[test]
+    fn concurrent_eval_runs_cannot_both_pass_the_daily_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = budget_files(dir.path());
+        // Process A claims a $6 run against a $10 budget.
+        let a = budget_reserve(&files, Some(10.0), 6.0).expect("the first run fits the budget");
+        // Process B, while A's run is in flight, must not start a $6 run.
+        let b = budget_reserve(&files, Some(10.0), 6.0);
+        assert!(b.is_err(), "two in-flight $6 runs passed a $10 budget");
+        // A settles at $5: the spend is in the shared log, and the claim is gone.
+        budget_settle(&files, a, 5.0, "m").unwrap();
+        let log = std::fs::read_to_string(&files.log).unwrap();
+        assert!(
+            log.contains("\"cost_usd\":5.0"),
+            "settled spend missing from the shared log: {log}"
+        );
+        assert!(
+            budget_reserve(&files, Some(10.0), 6.0).is_err(),
+            "$5 logged + $6 passed a $10 budget"
+        );
+        let c = budget_reserve(&files, Some(10.0), 5.0).expect("$5 logged + $5 fits a $10 budget");
+        budget_settle(&files, c, 0.0, "m").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&files.claims).unwrap(),
+            "",
+            "a settled claim was left behind"
+        );
+    }
+
+    /// A claim whose process has gone (killed before it settled) no longer holds budget.
+    #[test]
+    fn a_claim_from_a_dead_process_does_not_hold_the_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = budget_files(dir.path());
+        std::fs::write(
+            &files.claims,
+            "{\"id\":\"x\",\"pid\":999999999,\"cost_usd\":9.0}\n",
+        )
+        .unwrap();
+        assert!(budget_reserve(&files, Some(10.0), 6.0).is_ok());
+    }
+
 
     #[test]
     fn a_run_with_unknown_cost_after_claude_started_is_charged_its_budget() {
