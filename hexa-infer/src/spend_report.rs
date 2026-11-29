@@ -42,7 +42,7 @@ pub fn start_of_today() -> String {
 }
 
 /// Dollars spent today over the rows that reported a cost.
-fn today_cost_usd(rows: &[Value]) -> f64 {
+pub fn today_cost_usd(rows: &[Value]) -> f64 {
     let today = since(rows, &start_of_today());
     today.iter().filter_map(|r| r.get("cost_usd").and_then(Value::as_f64)).sum()
 }

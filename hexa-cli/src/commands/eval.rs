@@ -8,6 +8,11 @@
 //! nothing; `--score` scores a saved transcript. `hexa eval report` prints the
 //! newest result and how it moved from the one before.
 //!
+//! `--repeat N` runs each scenario N times and keeps every run
+//! (ADR-2611291345). `hexa eval compare` says, scenario by scenario, whether
+//! a change moved anything beyond noise, and `hexa eval baseline --aa`
+//! measures that noise.
+//!
 //! Nothing here writes to the repository it is run from, except
 //! `.hexa/evals/`. A real run spends money and is never started by a test.
 
@@ -20,6 +25,7 @@ use clap::{Args, Subcommand};
 use colored::Colorize;
 use serde::{Deserialize, Serialize};
 
+use hexa_core::ports::eval_stats::{self as es, Measure, NoiseFloor, Verdict};
 use hexa_exec::usage_eval::{self as ue, ExpectHit, Scenario, Score};
 
 #[derive(Subcommand, Debug)]
@@ -28,6 +34,10 @@ pub enum EvalAction {
     Run(RunArgs),
     /// Print the newest result in .hexa/evals and how it moved from the one before
     Report(ReportArgs),
+    /// Compare two result files scenario by scenario: each delta with a 95% interval and a verdict
+    Compare(CompareArgs),
+    /// Measure the noise floor: run the same binary and model twice (--aa) and keep how far results moved
+    Baseline(BaselineArgs),
 }
 
 #[derive(Args, Debug)]
@@ -62,6 +72,96 @@ pub struct RunArgs {
     /// With --score: print the score as JSON
     #[arg(long)]
     pub json: bool,
+    /// Run each scenario this many times, each from a fresh repository (1 to 20)
+    #[arg(long, default_value_t = 1)]
+    pub repeat: u32,
+}
+
+#[derive(Args, Debug)]
+pub struct CompareArgs {
+    /// The result file compared against (before)
+    pub a: PathBuf,
+    /// The result file compared (after)
+    pub b: PathBuf,
+    /// Print JSON (the default when stdout is not a terminal)
+    #[arg(long)]
+    pub json: bool,
+    /// Exit 1 when an outcome or process got worse, or when too few runs were made to tell
+    #[arg(long)]
+    pub exit_code: bool,
+    /// The noise floor to judge against (default: the baselines' one for the model of <b>)
+    #[arg(long, value_name = "FILE")]
+    pub noise_floor: Option<PathBuf>,
+    /// Bootstrap resamples per interval
+    #[arg(long, default_value_t = 2000)]
+    pub resamples: u32,
+    /// Where the scenarios and their baselines live (default: evals/hexa-usage at the repository root)
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct BaselineArgs {
+    /// An A/A baseline: the same binary and model twice, compared, written as the noise floor
+    #[arg(long, required = true)]
+    pub aa: bool,
+    /// Runs per scenario on each side (2 to 20)
+    #[arg(long, default_value_t = 5)]
+    pub repeat: u32,
+    /// The model `claude -p` uses (default: claude's own default)
+    #[arg(long)]
+    pub model: Option<String>,
+    /// A scenario to run, by name or path (repeatable; default: every scenario)
+    #[arg(long = "scenario", value_name = "NAME")]
+    pub scenarios: Vec<String>,
+    /// Where the scenarios live (default: evals/hexa-usage at the repository root)
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+    /// The hexa binary under test (default: this one)
+    #[arg(long, value_name = "PATH")]
+    pub hexa: Option<PathBuf>,
+    /// Keep each scenario's temporary repository, and print where it is
+    #[arg(long)]
+    pub keep: bool,
+}
+
+/// The most runs per scenario a repeat may ask for (ADR-2611291345 §1).
+const MAX_REPEAT: u32 = 20;
+
+fn check_repeat(n: u32) -> anyhow::Result<()> {
+    if !(1..=MAX_REPEAT).contains(&n) {
+        bail!("bad-repeat: --repeat {n} is outside 1 to {MAX_REPEAT} (field: repeat); nothing ran");
+    }
+    Ok(())
+}
+
+/// A scenario's outcome: pass or fail for one run, the pass rate for a
+/// repeated one (ADR-2611291345 §1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Outcome {
+    Pass(bool),
+    Rate(f64),
+}
+
+impl Outcome {
+    fn rate(self) -> f64 {
+        match self {
+            Outcome::Pass(true) => 1.0,
+            Outcome::Pass(false) => 0.0,
+            Outcome::Rate(r) => r,
+        }
+    }
+}
+
+/// A whole number written as one (`7`, not `7.0`), so a single run's turns
+/// read as they always have.
+fn whole_or_float<S: serde::Serializer>(v: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
+    match v {
+        Some(x) if x.fract() == 0.0 && x.abs() < 1e15 => s.serialize_i64(*x as i64),
+        Some(x) => s.serialize_f64(*x),
+        None => s.serialize_none(),
+    }
 }
 
 #[derive(Args, Debug)]
@@ -76,12 +176,15 @@ pub struct ReportArgs {
 /// One scenario's row in a result file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Row {
+    /// Empty in a run inside a row's `runs`, which is that row's scenario.
+    #[serde(default)]
     pub scenario: String,
-    pub outcome: Option<bool>,
+    pub outcome: Option<Outcome>,
     pub process: f64,
     pub bypasses: u32,
     pub refusals: u32,
-    pub turns: Option<u32>,
+    #[serde(serialize_with = "whole_or_float")]
+    pub turns: Option<f64>,
     pub cost_usd: Option<f64>,
     /// Why the run stopped: the result record's subtype, or what went wrong.
     pub stop: Option<String>,
@@ -94,6 +197,10 @@ pub struct Row {
     pub transcript: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Every run, when the scenario was repeated; the row's own numbers are
+    /// then their aggregate (ADR-2611291345 §1). A file without it is one run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Row>,
 }
 
 /// `.hexa/evals/<timestamp>-<model>.json`.
@@ -117,6 +224,8 @@ pub async fn run(action: EvalAction) -> anyhow::Result<()> {
     match action {
         EvalAction::Run(a) => run_cmd(a),
         EvalAction::Report(a) => report(a),
+        EvalAction::Compare(a) => compare_cmd(a),
+        EvalAction::Baseline(a) => baseline_cmd(a),
     }
 }
 
@@ -176,6 +285,7 @@ fn all_scenarios(dir: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
 }
 
 fn run_cmd(a: RunArgs) -> anyhow::Result<()> {
+    check_repeat(a.repeat)?;
     let root = root();
     let dir = a.dir.clone().unwrap_or_else(|| root.join("evals/hexa-usage"));
     if let Some(t) = &a.score {
@@ -196,7 +306,8 @@ fn run_cmd(a: RunArgs) -> anyhow::Result<()> {
     if a.dry_run {
         dry_run(&picked, &hexa, &a)
     } else {
-        real_run(&root, &picked, &hexa, &a)
+        let side = Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: None };
+        real_run(&root, &picked, &hexa, &side, 0.0).map(|_| ())
     }
 }
 
@@ -223,17 +334,48 @@ fn score_one(dir: &Path, name: &str, transcript: &Path, a: &RunArgs) -> anyhow::
 fn row_of(name: &str, s: &Score, transcript: Option<String>, error: Option<String>) -> Row {
     Row {
         scenario: name.to_string(),
-        outcome: s.outcome,
+        outcome: s.outcome.map(Outcome::Pass),
         process: s.process,
         bypasses: s.bypasses,
         refusals: s.refusals,
-        turns: s.turns,
+        turns: s.turns.map(f64::from),
         cost_usd: s.cost_usd,
         stop: s.stop.clone(),
         expected: s.expected.clone(),
         bypass_calls: s.bypass_calls.clone(),
         transcript,
         error,
+        runs: vec![],
+    }
+}
+
+/// A repeated scenario's row: the outcome as the pass rate, process the mean,
+/// bypasses and refusals the totals, turns and cost the means, and every run
+/// kept (ADR-2611291345 §1).
+fn aggregate(name: &str, runs: Vec<Row>) -> Row {
+    let n = runs.len().max(1) as f64;
+    let mean = |xs: Vec<f64>| {
+        if xs.is_empty() {
+            None
+        } else {
+            Some(xs.iter().sum::<f64>() / xs.len() as f64)
+        }
+    };
+    let passed = runs.iter().filter(|r| r.outcome.is_some_and(|o| o.rate() >= 1.0)).count() as f64;
+    Row {
+        scenario: name.to_string(),
+        outcome: Some(Outcome::Rate(passed / n)),
+        process: runs.iter().map(|r| r.process).sum::<f64>() / n,
+        bypasses: runs.iter().map(|r| r.bypasses).sum(),
+        refusals: runs.iter().map(|r| r.refusals).sum(),
+        turns: mean(runs.iter().filter_map(|r| r.turns).collect()),
+        cost_usd: mean(runs.iter().filter_map(|r| r.cost_usd).collect()),
+        stop: runs.last().and_then(|r| r.stop.clone()),
+        expected: vec![],
+        bypass_calls: runs.iter().flat_map(|r| r.bypass_calls.iter().cloned()).collect(),
+        transcript: None,
+        error: runs.iter().find_map(|r| r.error.clone()),
+        runs,
     }
 }
 
@@ -407,6 +549,15 @@ fn printable(args: &[String]) -> String {
 
 fn dry_run(picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs) -> anyhow::Result<()> {
     println!("{} hexa eval --dry-run: {} scenario(s), hexa {}", "⬡".cyan(), picked.len(), hexa.display());
+    // What it would cost, said before anything is spent (ADR-2611291345 §8).
+    let budgets: Vec<f64> = picked.iter().filter_map(|(_, d)| load(d).ok().map(|s| s.budget_usd)).collect();
+    let runs = picked.len() as u64 * u64::from(a.repeat);
+    let ceiling: f64 = budgets.iter().sum::<f64>() * f64::from(a.repeat);
+    println!(
+        "  {runs} runs ({} scenario(s) × {}); at most ${ceiling:.2} (each run stops at its scenario's budget_usd)",
+        picked.len(),
+        a.repeat
+    );
     let mut failed = 0;
     for (name, d) in picked {
         let built = load(d).and_then(|s| {
@@ -443,12 +594,17 @@ fn dry_run(picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs) -> anyhow::Re
 // ── a real run ──────────────────────────────────────────────────────────────
 
 fn on_path(program: &str) -> bool {
-    Command::new(program).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    Command::new(program)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// hexa's daily budget (`inference.budget_usd_per_day`), counting what this
 /// run has already spent: the eval's `claude -p` calls are not in the log.
-fn budget_allows(spent_here: f64) -> Result<(), String> {
+fn budget_allows(spent_here: f64, next_run: f64) -> Result<(), String> {
     let mut rows = hexa_infer::spend_entries();
     if spent_here > 0.0 {
         rows.push(serde_json::json!({
@@ -460,100 +616,174 @@ fn budget_allows(spent_here: f64) -> Result<(), String> {
             "cost_usd": spent_here,
         }));
     }
-    hexa_infer::spend_report::budget_verdict(&rows, hexa_infer::spend_budget())
+    let budget = hexa_infer::spend_budget();
+    hexa_infer::spend_report::budget_verdict(&rows, budget)?;
+    // The next run may cost up to its scenario's budget_usd: it does not
+    // start when that could pass the budget (ADR-2611291345 §8).
+    if let Some(b) = budget {
+        let spent = hexa_infer::spend_report::today_cost_usd(&rows);
+        if spent + next_run > b + 1e-9 {
+            return Err(format!(
+                "the next run may cost up to ${next_run:.2}, and today's spend ${spent:.2} plus that would pass the budget ${b:.2} (inference.budget_usd_per_day in .hexa/project.json)"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn file_safe(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect()
 }
 
-fn real_run(root: &Path, picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs) -> anyhow::Result<()> {
+/// How one batch of runs is made: the model, how many runs per scenario, and
+/// (for an A/A baseline) which side it is.
+struct Side {
+    model: Option<String>,
+    keep: bool,
+    repeat: u32,
+    label: Option<&'static str>,
+}
+
+/// Run every scenario `side.repeat` times, writing the result file after each
+/// run. Returns where it was written, what it holds and what it spent.
+fn real_run(
+    root: &Path,
+    picked: &[(String, PathBuf)],
+    hexa: &Path,
+    side: &Side,
+    spent_before: f64,
+) -> anyhow::Result<(PathBuf, RunFile, f64)> {
     if !on_path("claude") {
         bail!("`claude` is not on PATH, so no scenario can run. `hexa eval run --dry-run` builds them without it.");
     }
     let scenarios: Vec<(String, PathBuf, Scenario)> =
         picked.iter().map(|(n, d)| load(d).map(|s| (n.clone(), d.clone(), s))).collect::<anyhow::Result<_>>()?;
-    let model = a.model.clone().unwrap_or_else(|| "default".into());
+    let model = side.model.clone().unwrap_or_else(|| "default".into());
     let started = chrono::Utc::now();
-    let stem = format!("{}-{}", started.format("%Y%m%dT%H%M%SZ"), file_safe(&model));
+    let suffix = side.label.map(|l| format!("-{l}")).unwrap_or_default();
+    let stem = format!("{}-{}{suffix}", started.format("%Y%m%dT%H%M%SZ"), file_safe(&model));
     let out_dir = evals_out(root);
     let transcripts = out_dir.join(&stem);
     std::fs::create_dir_all(&transcripts)?;
-    let hexa_version = Command::new(hexa)
-        .arg("--version")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    let mut file = RunFile { schema: 1, model: model.clone(), hexa: hexa_version, started: started.to_rfc3339(), rows: vec![] };
+    let hexa_version = hexa_version(hexa);
+    let schema = if side.repeat > 1 { 2 } else { 1 };
+    let mut file =
+        RunFile { schema, model: model.clone(), hexa: hexa_version, started: started.to_rfc3339(), rows: vec![] };
     let result_path = out_dir.join(format!("{stem}.json"));
-    let worst_case: f64 = scenarios.iter().map(|(_, _, s)| s.budget_usd).sum();
+    let worst_case: f64 = scenarios.iter().map(|(_, _, s)| s.budget_usd).sum::<f64>() * f64::from(side.repeat);
     println!(
-        "{} hexa eval: {} scenario(s) on {model}; at most ${worst_case:.2} (each scenario stops at its budget_usd)",
+        "{} hexa eval{}: {} scenario(s) × {} run(s) on {model}; at most ${worst_case:.2} (each run stops at its scenario's budget_usd)",
         "⬡".cyan(),
-        scenarios.len()
+        side.label.map(|l| format!(" ({l})")).unwrap_or_default(),
+        scenarios.len(),
+        side.repeat
     );
 
-    let mut spent = 0.0;
+    let mut spent = spent_before;
+    let mut stopped = false;
     for (name, d, s) in &scenarios {
-        if let Err(why) = budget_allows(spent) {
-            println!("{} stopping before {name}: {why}", "⛔".red());
+        let mut runs: Vec<Row> = vec![];
+        for i in 0..side.repeat {
+            if let Err(why) = budget_allows(spent, s.budget_usd) {
+                println!("{} stopping before {name}{}: {why}", "⛔".red(), run_tag(side.repeat, i));
+                stopped = true;
+                break;
+            }
+            print!("  {name}{} … ", run_tag(side.repeat, i));
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            let tag = if side.repeat > 1 { format!("{name}-{}", i + 1) } else { name.clone() };
+            let row = match one_scenario(name, &tag, d, s, hexa, side, &transcripts, &stem) {
+                Ok(r) => r,
+                Err(e) => Row {
+                    scenario: name.clone(),
+                    outcome: None,
+                    process: 0.0,
+                    bypasses: 0,
+                    refusals: 0,
+                    turns: None,
+                    cost_usd: None,
+                    stop: Some("error".into()),
+                    expected: vec![],
+                    bypass_calls: vec![],
+                    transcript: None,
+                    error: Some(format!("{e:#}")),
+                    runs: vec![],
+                },
+            };
+            spent += row.cost_usd.unwrap_or(0.0);
+            println!(
+                "{} · process {:.2} · {} bypass(es) · {} refusal(s) · ${:.2}{}",
+                outcome_word(row.outcome),
+                row.process,
+                row.bypasses,
+                row.refusals,
+                row.cost_usd.unwrap_or(0.0),
+                row.error.as_deref().map(|e| format!(" · {}", e.lines().next().unwrap_or(""))).unwrap_or_default()
+            );
+            runs.push(row);
+            // Written after every run, so a killed run keeps what it measured.
+            let mut rows = file.rows.clone();
+            rows.push(row_for(name, side.repeat, runs.clone()));
+            let partial = RunFile { rows, ..file.clone() };
+            std::fs::write(&result_path, serde_json::to_string_pretty(&partial)?)?;
+        }
+        if !runs.is_empty() {
+            file.rows.push(row_for(name, side.repeat, runs));
+        }
+        if stopped {
             break;
         }
-        print!("  {name} … ");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
-        let row = match one_scenario(name, d, s, hexa, a, &transcripts, &stem) {
-            Ok(r) => r,
-            Err(e) => Row {
-                scenario: name.clone(),
-                outcome: None,
-                process: 0.0,
-                bypasses: 0,
-                refusals: 0,
-                turns: None,
-                cost_usd: None,
-                stop: Some("error".into()),
-                expected: vec![],
-                bypass_calls: vec![],
-                transcript: None,
-                error: Some(format!("{e:#}")),
-            },
-        };
-        spent += row.cost_usd.unwrap_or(0.0);
-        println!(
-            "{} · process {:.2} · {} bypass(es) · {} refusal(s) · ${:.2}{}",
-            outcome_word(row.outcome),
-            row.process,
-            row.bypasses,
-            row.refusals,
-            row.cost_usd.unwrap_or(0.0),
-            row.error.as_deref().map(|e| format!(" · {}", e.lines().next().unwrap_or(""))).unwrap_or_default()
-        );
-        file.rows.push(row);
-        // Written after every scenario, so a killed run keeps what it measured.
-        std::fs::write(&result_path, serde_json::to_string_pretty(&file)?)?;
     }
+    std::fs::write(&result_path, serde_json::to_string_pretty(&file)?)?;
     println!("\n{} {}", "wrote".dimmed(), result_path.display());
     let previous = previous_of(&out_dir, &result_path);
     print_table(&file.rows, previous.as_ref().map(|(_, f)| f));
-    Ok(())
+    Ok((result_path, file, spent))
 }
 
+fn run_tag(repeat: u32, i: u32) -> String {
+    if repeat > 1 {
+        format!(" [{}/{repeat}]", i + 1)
+    } else {
+        String::new()
+    }
+}
+
+/// One run is today's row; a repeated scenario's row is the aggregate of its runs.
+fn row_for(name: &str, repeat: u32, mut runs: Vec<Row>) -> Row {
+    if repeat > 1 {
+        aggregate(name, runs)
+    } else {
+        runs.remove(0)
+    }
+}
+
+fn hexa_version(hexa: &Path) -> String {
+    Command::new(hexa)
+        .arg("--version")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn one_scenario(
     name: &str,
+    tag: &str,
     d: &Path,
     s: &Scenario,
     hexa: &Path,
-    a: &RunArgs,
+    side: &Side,
     transcripts: &Path,
     stem: &str,
 ) -> anyhow::Result<Row> {
-    let sb = build(name, d, s, hexa, a.keep)?;
-    let tpath = transcripts.join(format!("{name}.jsonl"));
+    let sb = build(name, d, s, hexa, side.keep)?;
+    let tpath = transcripts.join(format!("{tag}.jsonl"));
     let stdout = std::fs::File::create(&tpath)?;
-    let stderr = std::fs::File::create(transcripts.join(format!("{name}.stderr")))?;
+    let stderr = std::fs::File::create(transcripts.join(format!("{tag}.stderr")))?;
     let mut child = sb
         .cmd("claude")
-        .args(claude_args(s, a.model.as_deref()))
+        .args(claude_args(s, side.model.as_deref()))
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
@@ -575,17 +805,17 @@ fn one_scenario(
     }
     let (passed, _) = check_outcome(s, &sb.repo, Some(&sb))?;
     let text = std::fs::read_to_string(&tpath)?;
-    let rel = format!("{stem}/{name}.jsonl");
+    let rel = format!("{stem}/{tag}.jsonl");
     let mut sc = ue::score_transcript(s, &text, Some(passed)).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
     let error = if killed {
         sc.stop = Some("killed: wall clock".into());
         Some(format!("killed after {}s", WALL_CLOCK.as_secs()))
     } else if sc.stop.is_none() {
-        Some(format!("the transcript has no result record; see {name}.stderr"))
+        Some(format!("the transcript has no result record; see {tag}.stderr"))
     } else {
         None
     };
-    if a.keep {
+    if side.keep {
         print!("[kept {}] ", sb.repo.display());
     }
     Ok(row_of(name, &sc, Some(rel), error))
@@ -593,10 +823,11 @@ fn one_scenario(
 
 // ── reporting ───────────────────────────────────────────────────────────────
 
-fn outcome_word(o: Option<bool>) -> String {
+fn outcome_word(o: Option<Outcome>) -> String {
     match o {
-        Some(true) => "pass".green().to_string(),
-        Some(false) => "fail".red().to_string(),
+        Some(Outcome::Pass(true)) => "pass".green().to_string(),
+        Some(Outcome::Pass(false)) => "fail".red().to_string(),
+        Some(Outcome::Rate(_)) => plain_outcome(o),
         None => "not run".dimmed().to_string(),
     }
 }
@@ -604,9 +835,7 @@ fn outcome_word(o: Option<bool>) -> String {
 fn result_files(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| {
-            rd.filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|p| p.extension().is_some_and(|x| x == "json"))
-                .collect()
+            rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect()
         })
         .unwrap_or_default();
     v.sort();
@@ -674,7 +903,9 @@ fn print_table(rows: &[Row], against: Option<&RunFile>) {
     for r in rows {
         let then = against.and_then(|f| f.rows.iter().find(|x| x.scenario == r.scenario));
         let outcome = match then.map(|t| t.outcome) {
-            Some(t) if t != r.outcome => format!("{} (was {})", plain_outcome(r.outcome), plain_outcome(t)),
+            Some(t) if t != r.outcome => {
+                format!("{} (was {})", plain_outcome(r.outcome), plain_outcome(t))
+            }
             _ => plain_outcome(r.outcome).to_string(),
         };
         println!(
@@ -684,31 +915,38 @@ fn print_table(rows: &[Row], against: Option<&RunFile>) {
             format!("{:.2}{}", r.process, delta_f(r.process, then.map(|t| t.process))),
             format!("{}{}", r.bypasses, delta_i(r.bypasses, then.map(|t| t.bypasses))),
             format!("{}{}", r.refusals, delta_i(r.refusals, then.map(|t| t.refusals))),
-            r.turns.map(|t| t.to_string()).unwrap_or_else(|| "-".into()),
+            r.turns
+                .map(|t| if t.fract() == 0.0 { format!("{t}") } else { format!("{t:.1}") })
+                .unwrap_or_else(|| "-".into()),
             r.cost_usd.map(|c| format!("${c:.2}")).unwrap_or_else(|| "-".into()),
         );
     }
     if rows.len() > 1 {
-        let passed = rows.iter().filter(|r| r.outcome == Some(true)).count();
+        let passed = rows.iter().map(|r| r.outcome.map(Outcome::rate).unwrap_or(0.0)).sum::<f64>();
         let process = rows.iter().map(|r| r.process).sum::<f64>() / rows.len() as f64;
         println!(
             "  {:<18} {:<14} {:<14} {:<12} {:<12} {:>6} {:>8}",
             "total",
-            format!("{passed}/{} pass", rows.len()),
+            format!(
+                "{}/{} pass",
+                if passed.fract() == 0.0 { format!("{passed}") } else { format!("{passed:.1}") },
+                rows.len()
+            ),
             format!("{process:.2} mean"),
             rows.iter().map(|r| r.bypasses).sum::<u32>(),
             rows.iter().map(|r| r.refusals).sum::<u32>(),
-            rows.iter().filter_map(|r| r.turns).sum::<u32>(),
+            format!("{}", rows.iter().filter_map(|r| r.turns).sum::<f64>()),
             format!("${:.2}", rows.iter().filter_map(|r| r.cost_usd).sum::<f64>()),
         );
     }
 }
 
-fn plain_outcome(o: Option<bool>) -> &'static str {
+fn plain_outcome(o: Option<Outcome>) -> String {
     match o {
-        Some(true) => "pass",
-        Some(false) => "fail",
-        None => "not run",
+        Some(Outcome::Pass(true)) => "pass".into(),
+        Some(Outcome::Pass(false)) => "fail".into(),
+        Some(Outcome::Rate(r)) => format!("{:.0}% pass", r * 100.0),
+        None => "not run".into(),
     }
 }
 
@@ -723,4 +961,280 @@ fn print_detail(r: &Row) {
     if let Some(e) = &r.error {
         println!("    {} {e}", "error:".red());
     }
+}
+
+// ── comparing two result files (ADR-2611291345 §3, §5, §6) ──────────────────
+
+/// A refusal `hexa eval compare` prints: JSON when asked or piped, else text.
+struct Refusal {
+    code: &'static str,
+    message: String,
+    hint: String,
+    field: &'static str,
+}
+
+fn refuse(r: Refusal, json: bool) -> ! {
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "ok": false, "code": r.code, "message": r.message, "hint": r.hint, "field": r.field, "retryable": false })
+        );
+    } else {
+        eprintln!("{} {}: {}\n  {}", "✗".red(), r.code, r.message, r.hint);
+    }
+    std::process::exit(1);
+}
+
+fn wants_json(flag: bool) -> bool {
+    flag || !std::io::IsTerminal::is_terminal(&std::io::stdout())
+}
+
+/// A result file's runs, scenario by scenario. A row written before repeats
+/// is one run, equal to the row's own numbers (§1).
+fn scenario_runs(file: &RunFile) -> Vec<es::ScenarioRuns> {
+    fn run_of(r: &Row) -> es::Run {
+        es::Run {
+            outcome: r.outcome.map(|o| o.rate() >= 0.5),
+            process: r.process,
+            bypasses: r.bypasses,
+            refusals: r.refusals,
+            turns: r.turns.map(|t| t.round() as u32),
+            cost_usd: r.cost_usd,
+        }
+    }
+    file.rows
+        .iter()
+        .map(|r| es::ScenarioRuns {
+            scenario: r.scenario.clone(),
+            runs: if r.runs.is_empty() { vec![run_of(r)] } else { r.runs.iter().map(run_of).collect() },
+        })
+        .collect()
+}
+
+fn read_side(p: &Path, field: &'static str, json: bool) -> (Vec<u8>, RunFile) {
+    let bytes = std::fs::read(p).unwrap_or_else(|e| {
+        refuse(
+            Refusal {
+                code: "unreadable-result",
+                message: format!("{}: {e}", p.display()),
+                hint: "name a result file that `hexa eval run` wrote under .hexa/evals".into(),
+                field,
+            },
+            json,
+        )
+    });
+    let file: RunFile = serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+        refuse(
+            Refusal {
+                code: "unreadable-result",
+                message: format!("{} is not a hexa eval result: {e}", p.display()),
+                hint: "name a result file that `hexa eval run` wrote under .hexa/evals".into(),
+                field,
+            },
+            json,
+        )
+    });
+    (bytes, file)
+}
+
+fn noise_floor_path(dir: &Path, model: &str) -> PathBuf {
+    dir.join("baselines").join(format!("noise-floor-{}.json", file_safe(model)))
+}
+
+fn measure_name(m: Measure) -> &'static str {
+    match m {
+        Measure::PassRate => "pass_rate",
+        Measure::Process => "process",
+        Measure::Turns => "turns",
+        Measure::Cost => "cost",
+    }
+}
+
+fn verdict_name(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Better => "better",
+        Verdict::Worse => "worse",
+        Verdict::Noise => "noise",
+        Verdict::Insufficient => "insufficient",
+    }
+}
+
+fn compare_cmd(a: CompareArgs) -> anyhow::Result<()> {
+    let json = wants_json(a.json);
+    let (bytes_a, file_a) = read_side(&a.a, "a", json);
+    let (bytes_b, file_b) = read_side(&a.b, "b", json);
+    let dir = a.dir.clone().unwrap_or_else(|| root().join("evals/hexa-usage"));
+    let floor_path =
+        a.noise_floor.clone().or_else(|| Some(noise_floor_path(&dir, &file_b.model)).filter(|p| p.is_file()));
+    let floor: Option<NoiseFloor> = floor_path.as_ref().map(|p| {
+        std::fs::read_to_string(p)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+            .unwrap_or_else(|e| {
+                refuse(
+                    Refusal {
+                        code: "unreadable-noise-floor",
+                        message: format!("{}: {e}", p.display()),
+                        hint: "measure one with `hexa eval baseline --aa`, or leave --noise-floor out".into(),
+                        field: "noise-floor",
+                    },
+                    json,
+                )
+            })
+    });
+    let seed = es::seed_of(&bytes_a, &bytes_b);
+    let c = es::compare(&scenario_runs(&file_a), &scenario_runs(&file_b), floor.as_ref(), a.resamples, seed);
+
+    // The gate (§6): a regression is a worse outcome or process in a paired
+    // scenario, or a worse overall process; a comparison that could not have
+    // found one is not a pass.
+    let mut regressions: Vec<serde_json::Value> = vec![];
+    for row in &c.rows {
+        for m in [Measure::PassRate, Measure::Process] {
+            if let Some(d) = row.deltas.get(&m).filter(|d| d.verdict == Verdict::Worse) {
+                regressions.push(serde_json::json!({ "scenario": row.scenario, "measure": measure_name(m), "delta": d.delta, "low": d.low, "high": d.high }));
+            }
+        }
+    }
+    if let Some(d) =
+        c.overall.as_ref().and_then(|o| o.deltas.get(&Measure::Process)).filter(|d| d.verdict == Verdict::Worse)
+    {
+        regressions.push(serde_json::json!({ "scenario": "overall", "measure": "process", "delta": d.delta, "low": d.low, "high": d.high }));
+    }
+    let insufficient = c.rows.iter().all(|r| r.deltas.values().all(|d| d.verdict == Verdict::Insufficient));
+    let gate = if !a.exit_code {
+        None
+    } else if c.rows.is_empty() || insufficient {
+        Some((
+            "too-few-runs",
+            "every paired scenario needs at least 2 runs on each side, and at least one scenario must be in both files",
+        ))
+    } else if !regressions.is_empty() {
+        Some(("worse", "a paired scenario's outcome or process got worse beyond the noise floor"))
+    } else {
+        None
+    };
+
+    if json {
+        let mut out = serde_json::json!({
+            "ok": gate.is_none(),
+            "a": a.a.display().to_string(),
+            "b": a.b.display().to_string(),
+            "resamples": a.resamples,
+            "seed": seed,
+            "noise_floor": floor_path.as_ref().map(|p| p.display().to_string()),
+            "notes": if floor.is_none() { vec!["no-noise-floor"] } else { vec![] },
+            "rows": serde_json::to_value(&c.rows)?,
+            "overall": serde_json::to_value(&c.overall)?,
+            "unpaired": c.unpaired,
+        });
+        if a.exit_code {
+            out["regressions"] = serde_json::Value::Array(regressions.clone());
+            if let Some((code, message)) = gate {
+                out["code"] = code.into();
+                out["message"] = message.into();
+            }
+        }
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        print_comparison(&a, &c, floor_path.as_deref());
+        if let Some((code, message)) = gate {
+            println!("\n{} {code}: {message}", "✗".red());
+            for r in &regressions {
+                println!(
+                    "  {} {}: {}",
+                    "worse".red(),
+                    r["scenario"].as_str().unwrap_or(""),
+                    r["measure"].as_str().unwrap_or("")
+                );
+            }
+        }
+    }
+    if gate.is_some() {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn print_comparison(a: &CompareArgs, c: &es::Comparison, floor: Option<&Path>) {
+    println!("{} {} → {}", "⬡".cyan(), a.a.display(), a.b.display());
+    match floor {
+        Some(p) => println!("  noise floor {}", p.display()),
+        None => println!("  {} no-noise-floor: the interval alone decides", "!".yellow()),
+    }
+    let line = |p: &es::Paired| {
+        println!("\n  {} ({} vs {} runs)", p.scenario.bold(), p.runs_a, p.runs_b);
+        for (m, d) in &p.deltas {
+            let v = match d.verdict {
+                Verdict::Better => verdict_name(d.verdict).green().to_string(),
+                Verdict::Worse => verdict_name(d.verdict).red().to_string(),
+                _ => verdict_name(d.verdict).dimmed().to_string(),
+            };
+            println!(
+                "    {:<10} {:+.3}  [{:+.3}, {:+.3}]  band {:.3}  {v}",
+                measure_name(*m),
+                d.delta,
+                d.low,
+                d.high,
+                d.band
+            );
+        }
+    };
+    for p in &c.rows {
+        line(p);
+    }
+    if let Some(o) = &c.overall {
+        line(o);
+    }
+    if !c.unpaired.is_empty() {
+        println!("\n  unpaired (not compared): {}", c.unpaired.join(", "));
+    }
+}
+
+// ── the noise floor (ADR-2611291345 §4) ─────────────────────────────────────
+
+fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
+    check_repeat(a.repeat)?;
+    if a.repeat < 2 {
+        bail!(
+            "too-few-runs: --repeat {} gives one run per side, and one run gives no interval; use 2 or more",
+            a.repeat
+        );
+    }
+    let root = root();
+    let dir = a.dir.clone().unwrap_or_else(|| root.join("evals/hexa-usage"));
+    let picked = if a.scenarios.is_empty() {
+        all_scenarios(&dir)?
+    } else {
+        a.scenarios.iter().map(|n| resolve(&dir, n)).collect::<anyhow::Result<_>>()?
+    };
+    let hexa = match &a.hexa {
+        Some(p) => p.canonicalize().with_context(|| format!("--hexa {}", p.display()))?,
+        None => std::env::current_exe()?,
+    };
+    let side = |label| Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: Some(label) };
+    let (path_a, file_a, spent) = real_run(&root, &picked, &hexa, &side("a"), 0.0)?;
+    let (path_b, file_b, _) = real_run(&root, &picked, &hexa, &side("b"), spent)?;
+    let seed = es::seed_of(&std::fs::read(&path_a)?, &std::fs::read(&path_b)?);
+    let c = es::compare(&scenario_runs(&file_a), &scenario_runs(&file_b), None, 2000, seed);
+    if c.rows.iter().all(|r| r.runs_a < 2 || r.runs_b < 2) {
+        bail!("too-few-runs: the budget stopped the baseline before every scenario had 2 runs a side; no noise floor was written");
+    }
+    let model = a.model.clone().unwrap_or_else(|| "default".into());
+    let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let binary = if file_b.hexa.is_empty() { hexa.display().to_string() } else { file_b.hexa.clone() };
+    let floor = es::noise_floor(&c, &binary, &model, a.repeat, &date);
+    let out = noise_floor_path(&dir, &model);
+    std::fs::create_dir_all(out.parent().unwrap_or(&dir))?;
+    std::fs::write(&out, serde_json::to_string_pretty(&floor)? + "\n")?;
+    println!(
+        "\n{} {} (N = {}, from {} and {})",
+        "wrote".dimmed(),
+        out.display(),
+        a.repeat,
+        path_a.display(),
+        path_b.display()
+    );
+    println!("  commit it beside the baselines; `hexa eval compare` reads it for {model}");
+    Ok(())
 }

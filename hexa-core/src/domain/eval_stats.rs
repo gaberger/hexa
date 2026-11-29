@@ -113,37 +113,239 @@ pub struct Comparison {
 }
 
 /// Compare `b` against `a`, scenario by scenario (§3, §5, §7).
+///
+/// Scenarios are paired by name; one in only one side is `unpaired`. Each
+/// paired measure gets the delta of the means (b − a) and a 95% bootstrap
+/// interval from `resamples` resamplings of each side's runs with
+/// replacement. The overall row resamples scenarios, then runs. The interval
+/// always holds the observed delta. A scenario with fewer than 2 runs on
+/// either side is `insufficient` for every measure.
 pub fn compare(
-    _a: &[ScenarioRuns],
-    _b: &[ScenarioRuns],
-    _floor: Option<&NoiseFloor>,
-    _resamples: u32,
-    _seed: u64,
+    a: &[ScenarioRuns],
+    b: &[ScenarioRuns],
+    floor: Option<&NoiseFloor>,
+    resamples: u32,
+    seed: u64,
 ) -> Comparison {
-    Comparison { rows: vec![], overall: None, unpaired: vec![], no_noise_floor: false }
+    let side_a: BTreeMap<&str, &[Run]> = a.iter().map(|s| (s.scenario.as_str(), s.runs.as_slice())).collect();
+    let side_b: BTreeMap<&str, &[Run]> = b.iter().map(|s| (s.scenario.as_str(), s.runs.as_slice())).collect();
+    let mut unpaired: Vec<String> = side_a
+        .keys()
+        .filter(|k| !side_b.contains_key(*k))
+        .chain(side_b.keys().filter(|k| !side_a.contains_key(*k)))
+        .map(|k| k.to_string())
+        .collect();
+    unpaired.sort();
+    unpaired.dedup();
+
+    let pairs: Vec<(&str, &[Run], &[Run])> =
+        side_a.iter().filter_map(|(k, ra)| side_b.get(k).map(|rb| (*k, *ra, *rb))).collect();
+    let band = |scenario: Option<&str>, m: Measure| -> f64 {
+        floor.map(|f| scenario.and_then(|s| f.scenarios.get(s)).copied().unwrap_or(f.overall).of(m)).unwrap_or(0.0)
+    };
+
+    let rows: Vec<Paired> = pairs
+        .iter()
+        .map(|(name, ra, rb)| {
+            let enough = ra.len() >= 2 && rb.len() >= 2;
+            let mut rng = Rng::new(seed ^ fnv(name.as_bytes()));
+            let observed = diff(ra, rb);
+            let mut draws: Vec<[Option<f64>; 4]> = Vec::with_capacity(resamples as usize);
+            if enough {
+                for _ in 0..resamples {
+                    draws.push(diff(&rng.resample(ra), &rng.resample(rb)));
+                }
+            }
+            Paired {
+                scenario: name.to_string(),
+                runs_a: ra.len(),
+                runs_b: rb.len(),
+                deltas: deltas(&observed, &draws, enough, |m| band(Some(name), m)),
+            }
+        })
+        .collect();
+
+    let overall = if pairs.is_empty() {
+        None
+    } else {
+        let sufficient: Vec<&(&str, &[Run], &[Run])> =
+            pairs.iter().filter(|(_, ra, rb)| ra.len() >= 2 && rb.len() >= 2).collect();
+        let enough = !sufficient.is_empty();
+        let used: Vec<&(&str, &[Run], &[Run])> = if enough { sufficient } else { pairs.iter().collect() };
+        let observed = mean_diff(used.iter().map(|(_, ra, rb)| diff(ra, rb)).collect());
+        let mut rng = Rng::new(seed ^ fnv(b"overall"));
+        let mut draws: Vec<[Option<f64>; 4]> = Vec::with_capacity(resamples as usize);
+        if enough {
+            for _ in 0..resamples {
+                let picked: Vec<[Option<f64>; 4]> = (0..used.len())
+                    .map(|_| {
+                        let (_, ra, rb) = used[rng.below(used.len())];
+                        diff(&rng.resample(ra), &rng.resample(rb))
+                    })
+                    .collect();
+                draws.push(mean_diff(picked));
+            }
+        }
+        Some(Paired {
+            scenario: "overall".to_string(),
+            runs_a: used.iter().map(|(_, ra, _)| ra.len()).sum(),
+            runs_b: used.iter().map(|(_, _, rb)| rb.len()).sum(),
+            deltas: deltas(&observed, &draws, enough, |m| band(None, m)),
+        })
+    };
+
+    Comparison { rows, overall, unpaired, no_noise_floor: floor.is_none() }
 }
 
 /// The verdict for one delta (§5): `noise` when the interval includes zero or
 /// the delta is inside the band, else `better` or `worse` by the measure's
 /// direction. `insufficient` is decided by the run counts, before this.
-pub fn verdict(_measure: Measure, _delta: f64, _low: f64, _high: f64, _band: f64) -> Verdict {
-    Verdict::Insufficient
+pub fn verdict(measure: Measure, delta: f64, low: f64, high: f64, band: f64) -> Verdict {
+    if (low <= 0.0 && high >= 0.0) || delta.abs() <= band {
+        return Verdict::Noise;
+    }
+    let higher_is_better = matches!(measure, Measure::PassRate | Measure::Process);
+    if (delta > 0.0) == higher_is_better {
+        Verdict::Better
+    } else {
+        Verdict::Worse
+    }
 }
 
 /// The bootstrap seed for two result files, from their contents (§3).
-pub fn seed_of(_a: &[u8], _b: &[u8]) -> u64 {
-    0
+pub fn seed_of(a: &[u8], b: &[u8]) -> u64 {
+    let mut h = FNV_OFFSET;
+    for byte in a.iter().chain(std::iter::once(&0xff)).chain(b.iter()) {
+        h ^= u64::from(*byte);
+        h = h.wrapping_mul(FNV_PRIME);
+    }
+    h
 }
 
 /// The noise floor an A/A comparison measured (§4): per scenario and overall,
 /// each measure's band is the larger absolute end of its interval.
-pub fn noise_floor(_aa: &Comparison, binary: &str, model: &str, n: u32, date: &str) -> NoiseFloor {
+pub fn noise_floor(aa: &Comparison, binary: &str, model: &str, n: u32, date: &str) -> NoiseFloor {
+    fn bands_of(p: &Paired) -> Bands {
+        let end = |m: Measure| p.deltas.get(&m).map(|d| d.low.abs().max(d.high.abs())).unwrap_or(0.0);
+        Bands {
+            pass_rate: end(Measure::PassRate),
+            process: end(Measure::Process),
+            turns: end(Measure::Turns),
+            cost: end(Measure::Cost),
+        }
+    }
     NoiseFloor {
         binary: binary.to_string(),
         model: model.to_string(),
         n,
         date: date.to_string(),
-        overall: Bands::default(),
-        scenarios: BTreeMap::new(),
+        overall: aa.overall.as_ref().map(bands_of).unwrap_or_default(),
+        scenarios: aa.rows.iter().map(|p| (p.scenario.clone(), bands_of(p))).collect(),
+    }
+}
+
+// ── the arithmetic ──────────────────────────────────────────────────────────
+
+/// The four measures of one side's runs. Turns and cost are the means of the
+/// runs that report them, and absent when none does.
+fn stats(runs: &[Run]) -> [Option<f64>; 4] {
+    if runs.is_empty() {
+        return [None; 4];
+    }
+    let n = runs.len() as f64;
+    let passed = runs.iter().filter(|r| r.outcome == Some(true)).count() as f64;
+    let process = runs.iter().map(|r| r.process).sum::<f64>() / n;
+    let mean_of = |xs: Vec<f64>| {
+        if xs.is_empty() {
+            None
+        } else {
+            Some(xs.iter().sum::<f64>() / xs.len() as f64)
+        }
+    };
+    let turns = mean_of(runs.iter().filter_map(|r| r.turns.map(f64::from)).collect());
+    let cost = mean_of(runs.iter().filter_map(|r| r.cost_usd).collect());
+    [Some(passed / n), Some(process), turns, cost]
+}
+
+/// b − a for each measure, absent when either side lacks it.
+fn diff(a: &[Run], b: &[Run]) -> [Option<f64>; 4] {
+    let (x, y) = (stats(a), stats(b));
+    std::array::from_fn(|i| match (x[i], y[i]) {
+        (Some(p), Some(q)) => Some(q - p),
+        _ => None,
+    })
+}
+
+/// The mean of several scenarios' deltas, measure by measure, over the
+/// scenarios that have that measure.
+fn mean_diff(ds: Vec<[Option<f64>; 4]>) -> [Option<f64>; 4] {
+    let mut out = [None; 4];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let xs: Vec<f64> = ds.iter().filter_map(|d| d[i]).collect();
+        if !xs.is_empty() {
+            *slot = Some(xs.iter().sum::<f64>() / xs.len() as f64);
+        }
+    }
+    out
+}
+
+fn deltas(
+    observed: &[Option<f64>; 4],
+    draws: &[[Option<f64>; 4]],
+    enough: bool,
+    band: impl Fn(Measure) -> f64,
+) -> BTreeMap<Measure, Delta> {
+    Measure::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let delta = observed[i].unwrap_or(0.0);
+            let mut xs: Vec<f64> = draws.iter().filter_map(|d| d[i]).collect();
+            xs.sort_by(|p, q| p.total_cmp(q));
+            let (low, high) = if xs.is_empty() {
+                (delta, delta)
+            } else {
+                let last = xs.len() - 1;
+                let at = |p: f64| xs[((p * last as f64).round() as usize).min(last)];
+                (at(0.025).min(delta), at(0.975).max(delta))
+            };
+            let band = band(*m);
+            let verdict = if enough { verdict(*m, delta, low, high, band) } else { Verdict::Insufficient };
+            (*m, Delta { delta, low, high, band, verdict })
+        })
+        .collect()
+}
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(FNV_OFFSET, |h, b| (h ^ u64::from(*b)).wrapping_mul(FNV_PRIME))
+}
+
+/// The module's own small seeded generator (splitmix64): the same seed always
+/// draws the same sequence, and nothing outside the arguments is read.
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Rng {
+        Rng(seed)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A uniform index below `n` (n > 0).
+    fn below(&mut self, n: usize) -> usize {
+        (self.next_u64() % n as u64) as usize
+    }
+
+    fn resample(&mut self, runs: &[Run]) -> Vec<Run> {
+        (0..runs.len()).map(|_| runs[self.below(runs.len())].clone()).collect()
     }
 }
