@@ -29,3 +29,5 @@ pub mod validation;
 pub mod usage_eval;
 // Repeated evals compared against a measured noise floor (ADR-2611291345).
 pub mod eval_stats;
+// What a gate command may reach, and what it ran under (ADR-2611291346).
+pub mod confinement;
