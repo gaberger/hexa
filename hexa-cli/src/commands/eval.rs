@@ -938,7 +938,7 @@ fn real_run(
     }
     write_replacing(&result_path, serde_json::to_string_pretty(&file)?.as_bytes())?;
     println!("\n{} {}", "wrote".dimmed(), result_path.display());
-    let previous = previous_of(&out_dir, &result_path);
+    let previous = previous_of(&result_path);
     print_table(&file.rows, previous.as_ref().map(|(_, f)| f));
     Ok((result_path, file))
 }
@@ -950,7 +950,7 @@ fn real_run(
 /// `result_files` never takes it for a result.
 fn write_replacing(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write as _;
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = dir_of(path);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
     let written = (|| -> std::io::Result<()> {
@@ -1148,9 +1148,19 @@ fn read_run(p: &Path) -> anyhow::Result<RunFile> {
     serde_json::from_str(&text).map_err(|e| anyhow!("{}: not a hexa eval result: {e}", p.display()))
 }
 
-fn previous_of(dir: &Path, current: &Path) -> Option<(PathBuf, RunFile)> {
-    let files = result_files(dir);
-    let i = files.iter().position(|f| f == current)?;
+/// The directory a file sits in: `.` for a bare name, whose `parent()` is
+/// `Some("")`, not `None`, and an empty path names no directory to read.
+fn dir_of(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+/// The result written just before `current`, in `current`'s own directory.
+/// Matched by file name, so a bare name, `./x.json` or an absolute path all
+/// find the same predecessor as the form `read_dir` returns.
+fn previous_of(current: &Path) -> Option<(PathBuf, RunFile)> {
+    let files = result_files(dir_of(current));
+    let name = current.file_name()?;
+    let i = files.iter().position(|f| f.file_name() == Some(name))?;
     let p = files.get(i.checked_sub(1)?)?.clone();
     read_run(&p).ok().map(|f| (p, f))
 }
@@ -1166,7 +1176,7 @@ fn report(a: ReportArgs) -> anyhow::Result<()> {
     let run = read_run(&current)?;
     let against = match a.against {
         Some(p) => Some((p.clone(), read_run(&p)?)),
-        None => previous_of(current.parent().unwrap_or(&dir), &current),
+        None => previous_of(&current),
     };
     println!("{} {} · model {} · {}", "⬡".cyan(), current.display(), run.model, run.hexa);
     if let Some((p, _)) = &against {
@@ -1602,8 +1612,8 @@ fn merge_floor(prior: Option<NoiseFloor>, c: &es::Comparison, fresh: NoiseFloor)
 #[cfg(test)]
 mod tests {
     use super::{
-        budget_reserve, budget_settle, charged_cost, claim_stem, create_output, merge_floor, pick, result_files,
-        score_run, wait_or_kill_group, write_replacing, BudgetFiles,
+        budget_reserve, budget_settle, charged_cost, claim_stem, create_output, dir_of, merge_floor, pick,
+        previous_of, result_files, score_run, wait_or_kill_group, write_replacing, BudgetFiles,
     };
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
@@ -1788,6 +1798,29 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left.len(), 2, "left behind: {left:?}");
         assert_eq!(result_files(dir.path()), vec![result]);
+    }
+
+    /// `hexa eval report <file>` with no `--against` compares with the run
+    /// before it. A bare file name has `parent() == Some("")`, which was
+    /// listed as-is (`read_dir("")` fails, read as no results), and the match
+    /// was by exact path, so a file named in another form than `read_dir`
+    /// returns found no predecessor either. Both printed no comparison and no
+    /// error.
+    #[test]
+    fn a_bare_file_name_is_listed_in_the_current_directory() {
+        use std::path::Path;
+        // The bare name end to end is `tests/eval_report_bare_name.rs`.
+        assert_eq!(dir_of(Path::new("20261129T000000Z-1-m.json")), Path::new("."));
+        let dir = tempfile::tempdir().unwrap();
+        let body = |m: &str| format!(r#"{{"schema":1,"model":"{m}","hexa":"h","started":"s","rows":[]}}"#);
+        std::fs::write(dir.path().join("20261128T000000Z-1-m.json"), body("old")).unwrap();
+        std::fs::write(dir.path().join("20261129T000000Z-1-m.json"), body("new")).unwrap();
+        let current = dir.path().join("20261129T000000Z-1-m.json");
+        let (p, f) = previous_of(&current).expect("the run before it");
+        assert_eq!(p.file_name().unwrap(), "20261128T000000Z-1-m.json");
+        assert_eq!(f.model, "old");
+        // The first run has no predecessor.
+        assert!(previous_of(&dir.path().join("20261128T000000Z-1-m.json")).is_none());
     }
 
     /// A baseline of a subset, or one the budget stopped partway, lays its
