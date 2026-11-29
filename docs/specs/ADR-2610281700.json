@@ -1,7 +1,13 @@
 {
   "adr": "ADR-2610281700",
-  "feature": "do-apply",
-  "description": "`hexa do apply`: a gated change from a unified diff, with no model",
+  "feature": "hexa do apply",
+  "description": "Apply a known unified diff with no model, gate it on an evidence command, commit only the listed files on green and restore the tree exactly on red.",
+  "universal": [
+    "§1",
+    "§2",
+    "§3",
+    "§4"
+  ],
   "specs": [
     {
       "id": "S01",
@@ -9,142 +15,252 @@
         "§1"
       ],
       "kind": "example",
-      "description": "A diff on stdin is applied, the evidence passes, and nothing calls a model",
-      "given": "a clean repository with a committed file F and a unified diff that changes one line of F",
-      "when": "`hexa do apply \"fix\" --file F --evidence \"<cmd that exits 0>\"` reads the diff from stdin",
-      "then": "the change is in F, a commit holds it, and no inference request of any kind was made"
+      "description": "A patch file is applied without any model and committed when the evidence passes",
+      "given": "a fresh git repository with a committed file src/lib.rs, and a file fix.patch holding a unified diff that modifies src/lib.rs",
+      "when": "the user runs `hexa do apply \"move helper\" --file src/lib.rs --evidence \"true\" --patch fix.patch`",
+      "then": "src/lib.rs holds the patched content, a new commit exists, the exit status is 0, and no model or delegate was invoked"
     },
     {
       "id": "S02",
       "decision": [
         "§1"
       ],
-      "kind": "negative",
-      "description": "No inference is consulted, even when one is configured",
-      "given": "a completion command configured to record every call and fail, and a diff to F read from `--patch P`",
-      "when": "`hexa do apply --patch P --file F` runs with passing evidence",
-      "then": "the change from P is committed, and the completion command was never called"
+      "kind": "example",
+      "description": "The diff is read from stdin when --patch is absent",
+      "given": "a fresh git repository with a committed file src/lib.rs, and a valid unified diff modifying src/lib.rs",
+      "when": "the user pipes the diff on stdin to `hexa do apply \"add alias\" --file src/lib.rs --evidence \"true\"` with no --patch",
+      "then": "the diff from stdin is applied, the change is committed, and the exit status is 0"
     },
     {
       "id": "S03",
       "decision": [
-        "§2"
+        "§1"
       ],
-      "kind": "example",
-      "description": "A diff that touches F and a listed --also G is accepted",
-      "given": "a diff that modifies F and creates G",
-      "when": "`hexa do apply` runs with `--file F --also G` and passing evidence",
-      "then": "both F and G are in the one commit"
+      "kind": "negative",
+      "description": "apply never calls a model, even when the diff is refused or the evidence fails",
+      "given": "a fresh git repository and an environment where any model or delegate call would be detected and fail the test",
+      "when": "`hexa do apply` is run once with a diff that applies and passing evidence, once with failing evidence, and once with a diff that does not apply",
+      "then": "no model or delegate call is made in any of the three runs"
     },
     {
       "id": "S04",
       "decision": [
-        "§2"
+        "§1"
       ],
       "kind": "negative",
-      "description": "A diff that touches an unlisted path is refused before anything changes",
-      "given": "a diff that modifies F and also modifies H, with only `--file F` given",
-      "when": "`hexa do apply` runs",
-      "then": "it exits 2, the message names H, no evidence runs, and no file changes"
+      "description": "apply does not infer or rewrite a change beyond the diff it was given",
+      "given": "a committed file src/lib.rs and a diff that changes exactly one line of it",
+      "when": "the user runs `hexa do apply` with that diff and passing evidence",
+      "then": "the committed content of src/lib.rs differs from its previous content by exactly that diff and nothing else"
     },
     {
       "id": "S05",
       "decision": [
-        "§3"
+        "§1"
       ],
-      "kind": "example",
-      "description": "A diff that passes `git apply --check` is applied whole",
-      "given": "a diff of several hunks that all apply",
-      "when": "`hexa do apply` runs with passing evidence",
-      "then": "every hunk is in the committed file"
+      "kind": "property",
+      "description": "For any diff and evidence, apply makes zero model calls",
+      "given": "any repository state, any diff (applicable or not, in scope or not) and any evidence command",
+      "when": "`hexa do apply` is run",
+      "then": "the number of model or delegate calls is zero"
     },
     {
       "id": "S06",
       "decision": [
-        "§3"
+        "§2"
       ],
-      "kind": "negative",
-      "description": "A diff that does not apply changes nothing",
-      "given": "a diff whose context does not match F",
-      "when": "`hexa do apply` runs",
-      "then": "it exits 2, no evidence runs, and F is byte-identical to before"
+      "kind": "example",
+      "description": "A diff touching --file and an --also file is accepted",
+      "given": "a fresh repository with committed files src/a.rs and src/b.rs, and a diff that modifies both",
+      "when": "the user runs `hexa do apply \"edit both\" --file src/a.rs --also src/b.rs --evidence \"true\"` with that diff",
+      "then": "both files are changed and committed and the exit status is 0"
     },
     {
       "id": "S07",
       "decision": [
-        "§3"
+        "§2"
       ],
       "kind": "negative",
-      "description": "A listed file with uncommitted changes is refused",
-      "given": "F has an uncommitted edit by the user, and a diff that applies to F",
-      "when": "`hexa do apply --file F` runs",
-      "then": "it exits 2, no evidence runs, and the user's uncommitted edit is still there"
+      "description": "A diff that modifies an unlisted path is refused before anything changes",
+      "given": "a fresh repository with committed files src/a.rs and src/c.rs, and a diff that modifies both",
+      "when": "the user runs `hexa do apply \"edit\" --file src/a.rs --evidence \"touch ran\"` with that diff",
+      "then": "the exit status is 2, the output names src/c.rs, neither file has changed, the evidence did not run (no file named ran exists) and no commit was made"
     },
     {
       "id": "S08",
       "decision": [
-        "§4"
+        "§2"
       ],
-      "kind": "example",
-      "description": "On red, a touched file is restored and a created file is deleted",
-      "given": "a diff that modifies F and creates G, listed as `--file F --also G`",
-      "when": "the evidence exits non-zero",
-      "then": "F has its committed content, G does not exist, there is no new commit, and the exit status is 1"
+      "kind": "negative",
+      "description": "A diff that creates or deletes an unlisted path is refused",
+      "given": "a fresh repository with committed files src/a.rs and src/old.rs, and one diff that creates src/new.rs and another that deletes src/old.rs, each alongside a change to src/a.rs",
+      "when": "each diff is applied with `hexa do apply \"x\" --file src/a.rs --evidence \"true\"`",
+      "then": "each run exits with status 2 and names the unlisted path (src/new.rs or src/old.rs), src/new.rs does not exist, src/old.rs still exists, and no commit was made"
     },
     {
       "id": "S09",
       "decision": [
-        "§4"
+        "§2"
       ],
-      "kind": "negative",
-      "description": "A red run leaves no partial change behind",
-      "given": "a diff touching F, and evidence that fails",
-      "when": "`hexa do apply` runs",
-      "then": "`git status` shows no change to F or any other file the diff named"
+      "kind": "property",
+      "description": "Any diff touching a path outside the listed set is refused with exit 2 and changes nothing",
+      "given": "any repository and any diff whose set of created, modified or deleted paths is not a subset of the --file and --also paths",
+      "when": "`hexa do apply` is run with that diff",
+      "then": "the exit status is 2, the output names an unlisted path, the working tree and HEAD are identical to before, and the evidence did not run"
     },
     {
       "id": "S10",
       "decision": [
-        "§5"
+        "§3"
       ],
       "kind": "example",
-      "description": "On green, the commit message and record follow the do run conventions",
-      "given": "a diff to F and passing evidence",
-      "when": "`hexa do apply \"move the helper\"` runs",
-      "then": "the new commit's message is `feat(apply): move the helper`, it holds only the listed files, the exit status is 0, and `hexa do runs` lists the run with model `none`"
+      "description": "A diff that applies cleanly across several files is applied in full",
+      "given": "a fresh repository with committed files src/a.rs and src/b.rs, and a diff with hunks in both that applies cleanly",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --also src/b.rs --evidence \"true\"` with that diff",
+      "then": "every hunk in both files is applied and committed and the exit status is 0"
     },
     {
       "id": "S11",
       "decision": [
-        "§5"
+        "§3"
       ],
       "kind": "negative",
-      "description": "On green, an unlisted file in the tree is not committed",
-      "given": "an unrelated untracked file U in the tree, a diff to F, passing evidence",
-      "when": "`hexa do apply --file F` runs",
-      "then": "the commit holds F and not U, and U is still untracked"
+      "description": "A diff that does not apply is refused whole, before any evidence runs",
+      "given": "a fresh repository with committed files src/a.rs and src/b.rs, and a diff whose hunk for src/a.rs applies but whose hunk for src/b.rs does not",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --also src/b.rs --evidence \"touch ran\"` with that diff",
+      "then": "the exit status is 2, src/a.rs and src/b.rs are unchanged, no file named ran exists, and no commit was made"
     },
     {
       "id": "S12",
       "decision": [
-        "§6"
+        "§3"
       ],
-      "kind": "example",
-      "description": "--json prints one result object for a green run",
-      "given": "a diff to F and passing evidence",
-      "when": "`hexa do apply --json` runs",
-      "then": "stdout is one JSON object with ok true, the commit's sha, attempts 1, code null and a message"
+      "kind": "negative",
+      "description": "A listed file with uncommitted changes is refused so user work is neither mixed in nor reverted",
+      "given": "a fresh repository with committed file src/a.rs that the user has edited without committing, and a diff that would apply to src/a.rs",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --evidence \"touch ran\"` with that diff",
+      "then": "the exit status is 2, src/a.rs still holds exactly the user's uncommitted edit, no file named ran exists, and no commit was made"
     },
     {
       "id": "S13",
       "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "Whenever the diff fails `git apply --check` or a listed file is dirty, the run changes nothing",
+      "given": "any repository and any diff such that `git apply --check` fails, or any listed file has uncommitted changes",
+      "when": "`hexa do apply` is run",
+      "then": "the exit status is 2, the working tree, index and HEAD are byte-identical to before, and the evidence did not run"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "Failing evidence restores modified files and deletes created ones",
+      "given": "a fresh repository with committed file src/a.rs, and a diff that modifies src/a.rs and creates src/new.rs",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --also src/new.rs --evidence \"false\"` with that diff",
+      "then": "src/a.rs holds its committed content, src/new.rs does not exist, no commit was made, and the exit status is 1"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "Failing evidence restores a file the diff deleted",
+      "given": "a fresh repository with committed file src/old.rs, and a diff that deletes src/old.rs",
+      "when": "the user runs `hexa do apply \"x\" --file src/old.rs --evidence \"false\"` with that diff",
+      "then": "src/old.rs exists again with its committed content, and the exit status is 1"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "A red run never leaves a partial change or commits anything",
+      "given": "a fresh repository with committed file src/a.rs and a diff that applies to it",
+      "when": "the user runs `hexa do apply` with that diff and evidence that exits with status 3",
+      "then": "HEAD is unchanged, `git status` shows a clean tree, and the exit status is 1 rather than 0 or 3"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "For any applicable in-scope diff and any failing evidence, the tree ends as it began",
+      "given": "any clean repository, any in-scope diff that passes `git apply --check`, and any evidence command that exits non-zero",
+      "when": "`hexa do apply` is run",
+      "then": "the working tree and HEAD are identical to before the run, with every created file absent and every modified or deleted file at its committed content, and the exit status is 1"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "A green run commits the listed files with the apply message and records the run",
+      "given": "a fresh repository with committed file src/a.rs and a diff that modifies it",
+      "when": "the user runs `hexa do apply \"add alias\" --file src/a.rs --evidence \"true\"` and then `hexa do runs`",
+      "then": "the exit status is 0, HEAD's message is `feat(apply): add alias`, HEAD uses the same author identity as a `do run` commit, and `hexa do runs` lists the run with model `none`"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "The commit is path-limited and does not sweep in other changes",
+      "given": "a fresh repository with committed files src/a.rs and notes.txt, notes.txt edited but uncommitted and also staged in the index, and a diff modifying only src/a.rs",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --evidence \"true\"` with that diff",
+      "then": "the new commit contains only src/a.rs, and notes.txt still has its uncommitted edit outside the commit"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "A refused run is not committed",
+      "given": "a fresh repository and a diff that touches an unlisted path",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --evidence \"true\"` with that diff",
+      "then": "no commit with message `feat(apply): x` exists and the exit status is not 0"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "--json on green prints the do run result object",
+      "given": "a fresh repository with committed file src/a.rs and a diff that modifies it",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --evidence \"true\" --json` with that diff",
+      "then": "stdout is exactly one JSON object with keys ok, commit, attempts, code and message, where ok is true, commit is the new HEAD hash, and attempts is 1"
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "--json on red reports gate_failed",
+      "given": "a fresh repository with committed file src/a.rs and a diff that modifies it",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --evidence \"false\" --json` with that diff",
+      "then": "stdout is one JSON object with ok false, attempts 1 and code `gate_failed`, and the exit status is 1"
+    },
+    {
+      "id": "S23",
+      "decision": [
         "§6"
       ],
       "kind": "negative",
-      "description": "--json reports a red run and a refusal by their codes",
-      "given": "one run whose evidence fails, and one whose diff touches an unlisted path",
-      "when": "each runs with `--json`",
-      "then": "the red run prints ok false and code `gate_failed`; the refusal prints ok false and code `config`; neither prints anything else on stdout"
+      "description": "--json on a refusal reports config, never gate_failed",
+      "given": "a fresh repository and a diff that touches an unlisted path",
+      "when": "the user runs `hexa do apply \"x\" --file src/a.rs --evidence \"true\" --json` with that diff",
+      "then": "stdout is one JSON object with ok false and code `config` (not `gate_failed`), and the exit status is 2"
     }
   ]
 }

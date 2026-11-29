@@ -1,12 +1,12 @@
 ---
 id: ADR-2610281500
-status: completed
+status: accepted
 date: 2026-10-28
 ---
 # ADR-2610281500: managed mode, hexa driven by a harness that owns every model call
 
-**Status:** Completed
-> 2026-11-28 Completed: Built on main: hexa-infer/src/managed.rs and the --json result on hexa do run. Its three gates pass at d37894d: adr_2610281500_spec (hexa-infer, 14 tests), adr_2610281500_wiring_spec (1), and adr_2610281500_spec (hexa-cli, 6).
+**Status:** Accepted
+> 2026-11-29 Accepted: Accepted at the maintainer's instruction (2026-11-29). Built and its named gates pass; Completed waits on its workplan and every spec scenario bound to a passing test.
 **Date:** 2026-10-28
 **Drivers:** gary/hexa#13. parley drives hexa as its coding agent (parley D21, D22) inside a sandbox whose only network is parley's metered model proxy (parley design 0003 §4.4, §4.5). Today hexa decides for itself where a model call goes: the registry, `.hexa/project.json`, `ANTHROPIC_*`, `HEXA_OLLAMA_*` and a tool-use path that goes straight to Ollama. It writes its state into the repository's `.hexa/`. Its evidence commands inherit its whole environment. `hexa do run` prints coloured lines rather than a result a caller can parse. Under a harness, each of these is a leak: of budget, of the token, or of the repository's cleanliness.
 
