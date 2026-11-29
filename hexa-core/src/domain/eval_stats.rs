@@ -94,7 +94,8 @@ pub struct Delta {
     pub verdict: Verdict,
 }
 
-/// One paired scenario, or the overall row.
+/// One paired scenario, or the overall row. `deltas` holds only the
+/// measures both sides report; one either side lacks is absent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Paired {
     pub scenario: String,
@@ -290,6 +291,9 @@ fn mean_diff(ds: Vec<[Option<f64>; 4]>) -> [Option<f64>; 4] {
     out
 }
 
+/// One delta per measure both sides report. A measure either side lacks
+/// (`observed` is `None`) was never compared, so it has no entry: it is
+/// absent, never a measured 0.0 judged `noise`.
 fn deltas(
     observed: &[Option<f64>; 4],
     draws: &[[Option<f64>; 4]],
@@ -299,8 +303,8 @@ fn deltas(
     Measure::ALL
         .iter()
         .enumerate()
-        .map(|(i, m)| {
-            let delta = observed[i].unwrap_or(0.0);
+        .filter_map(|(i, m)| {
+            let delta = observed[i]?;
             let mut xs: Vec<f64> = draws.iter().filter_map(|d| d[i]).collect();
             xs.sort_by(|p, q| p.total_cmp(q));
             let (low, high) = if xs.is_empty() {
@@ -316,7 +320,7 @@ fn deltas(
             // computed, so a point estimate cannot decide: insufficient.
             let bootstrapped = enough && !draws.is_empty();
             let verdict = if bootstrapped { verdict(*m, delta, low, high, band) } else { Verdict::Insufficient };
-            (*m, Delta { delta, low, high, band, verdict })
+            Some((*m, Delta { delta, low, high, band, verdict }))
         })
         .collect()
 }
@@ -386,5 +390,27 @@ mod tests {
         // The same data with a real bootstrap still decides.
         let c = compare(&a, &b, None, 2000, 7);
         assert_ne!(c.rows[0].deltas[&Measure::PassRate].verdict, Verdict::Insufficient, "{c:?}");
+    }
+
+    /// A measure one side never reports (turns and cost missing from every
+    /// run, as in errored runs or old files) was never compared: it is absent
+    /// from the scenario row, the overall row and the noise floor's input,
+    /// never a delta of 0.0 judged noise.
+    #[test]
+    fn a_measure_one_side_never_reports_is_absent_not_noise() {
+        let bare = |outcome: bool| Run { turns: None, cost_usd: None, ..run(outcome) };
+        let a = vec![scenario("s1", vec![bare(true), bare(true), bare(false)])];
+        let b = vec![scenario("s1", vec![run(true), run(true), run(false)])];
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let c = compare(x, y, None, 2000, 7);
+            let overall = c.overall.as_ref().expect("overall row");
+            for row in c.rows.iter().chain(std::iter::once(overall)) {
+                assert!(!row.deltas.contains_key(&Measure::Turns), "{row:?}");
+                assert!(!row.deltas.contains_key(&Measure::Cost), "{row:?}");
+                // The measures both sides report are still compared.
+                assert_eq!(row.deltas[&Measure::PassRate].verdict, Verdict::Noise, "{row:?}");
+                assert!(row.deltas.contains_key(&Measure::Process), "{row:?}");
+            }
+        }
     }
 }
