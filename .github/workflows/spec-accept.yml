@@ -1,0 +1,160 @@
+name: Accept a spec
+
+# A person's sign-off on a spec, from a phone. `hexa spec accept` is the one
+# step an agent never takes (ADR-2610221540 §3): the repository owner taps
+# Run workflow in the GitHub app, and that tap is the acceptance. The run
+# accepts the named ADRs' specs on the named branch, records the owner as
+# the one who accepted, commits the spec files to that branch and pushes.
+#
+# It refuses to run for anyone but the repository owner, refuses the default
+# branch, never force-pushes, and builds hexa from the branch it accepts on,
+# so the content hash it records is the one that branch's `hexa spec check`
+# computes.
+#
+# GitHub lists a workflow_dispatch workflow only once this file is on the
+# default branch. A push made with GITHUB_TOKEN does not start other
+# workflows, so a pull request's checks do not rerun on the acceptance
+# commit by themselves; the next push to the branch reruns them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      adr:
+        description: 'ADR id to accept, e.g. ADR-2610281500. Several may be given, separated by spaces.'
+        required: true
+        type: string
+      branch:
+        description: 'Branch that holds the spec. Never the default branch.'
+        required: true
+        type: string
+
+# One acceptance at a time per branch: two runs on one branch would race to push.
+concurrency:
+  group: spec-accept-${{ inputs.branch }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  accept:
+    runs-on: ubuntu-24.04
+    # Write access is needed to push the acceptance commit to the branch.
+    permissions:
+      contents: write
+    steps:
+      # Refuse before anything is checked out or built. `actor` started the
+      # run; `triggering_actor` is who re-ran it, if anyone did. Both must be
+      # the owner, so a re-run by someone else cannot reuse the owner's tap.
+      - name: Only the repository owner may accept
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then
+            echo "::error::Refused: only $OWNER may accept a spec. This run was started by $ACTOR (triggered by $TRIGGERING_ACTOR)."
+            exit 1
+          fi
+          echo "Started by $ACTOR, the repository owner."
+
+      # Inputs reach the shell only through env, never interpolated into the
+      # script, and are checked before they are used.
+      - name: Check the inputs
+        id: inputs
+        env:
+          ADR_INPUT: ${{ inputs.adr }}
+          BRANCH: ${{ inputs.branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          adrs=$(printf '%s' "$ADR_INPUT" | tr ',' ' ' | xargs -n1 | tr '[:lower:]' '[:upper:]' | sort -u | xargs)
+          if [ -z "$adrs" ]; then
+            echo "::error::No ADR id given."
+            exit 1
+          fi
+          for a in $adrs; do
+            if ! printf '%s' "$a" | grep -Eq '^ADR-[0-9]+$'; then
+              echo "::error::'$a' is not an ADR id (expected ADR- and digits, e.g. ADR-2610281500)."
+              exit 1
+            fi
+          done
+          if ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
+            echo "::error::'$BRANCH' is not a valid branch name."
+            exit 1
+          fi
+          if [ "$BRANCH" = "$DEFAULT_BRANCH" ] || [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
+            echo "::error::Refused: specs are accepted on a work branch, never on $BRANCH."
+            exit 1
+          fi
+          echo "adrs=$adrs" >> "$GITHUB_OUTPUT"
+
+      # Full history: accept compares against the spec as last accepted in
+      # history, not only HEAD (ADR-2610281628 §1).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build hexa from this branch
+        run: cargo build -p hexa-cli --profile ci --locked
+
+      - name: Accept
+        env:
+          ADRS: ${{ steps.inputs.outputs.adrs }}
+          BRANCH: ${{ inputs.branch }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          hexa="$GITHUB_WORKSPACE/target/ci/hexa"
+          by="$ACTOR (Run workflow on GitHub, run $RUN_ID)"
+          for a in $ADRS; do
+            echo "::group::hexa spec accept $a"
+            "$hexa" spec accept "$a" --by "$by"
+            echo "::endgroup::"
+          done
+
+          # accept refuses an untracked spec, so a tracked file's diff is all it can change.
+          changed=$(git diff --name-only)
+          if [ -z "$changed" ]; then
+            echo "Nothing changed: every spec named was already accepted as it stands."
+            echo "Nothing changed on \`$BRANCH\`: every spec named was already accepted as it stands." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for f in $changed; do
+            case "$f" in
+              docs/specs/*.json|.hexa/specs/*.json|docs/adr/*.spec.json) ;;
+              *) echo "::error::Refused: accept changed $f, which is not a spec file. Nothing was committed."; exit 1 ;;
+            esac
+          done
+
+          {
+            echo "## Accepted on \`$BRANCH\` by $ACTOR"
+            echo
+            echo "| ADR | sha256 | file |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for f in $changed; do
+            adr=$(jq -r '.adr' "$f")
+            sha=$(jq -r '.accepted.sha256' "$f")
+            echo "Accepted $adr sha256 $sha ($f)"
+            echo "| $adr | \`$sha\` | \`$f\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+          git config user.name "$ACTOR"
+          git config user.email "$ACTOR_ID+$ACTOR@users.noreply.github.com"
+          git add -- $changed
+          git commit -m "spec: accept $ADRS" -m "Accepted by $ACTOR, who started $RUN_URL" -q
+          # A plain push: if the branch moved since checkout, it fails rather than overwrite.
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "Pushed $(git rev-parse --short HEAD) to $BRANCH."
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "Pushed \`$(git rev-parse --short HEAD)\` to \`$BRANCH\`." >> "$GITHUB_STEP_SUMMARY"
