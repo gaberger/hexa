@@ -125,7 +125,15 @@
   "adr": {
     "unbuilt": {
       "ADR-2610161730": "the delegate_scope test its gate names was never written; the delegate allowlist is not built",
-      "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet"
+      "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet",
+      "ADR-2611291345": "repeated evals are decided and not built; the gate is the spec, which is not accepted yet",
+      "ADR-2611291346": "gate confinement is decided and not built; the gate is the spec, which is not accepted yet",
+      "ADR-2611291404": "failure handoff and parallel samples are decided and not built; the gate is the spec, which is not accepted yet",
+      "ADR-2611291405": "hook event recording are decided and not built; the gate is the spec, which is not accepted yet",
+      "ADR-2611291406": "symbol reads from the graph are decided and not built; the gate is the spec, which is not accepted yet",
+      "ADR-2611291407": "decision nodes in the graph are decided and not built; the gate is the spec, which is not accepted yet",
+      "ADR-2611291408": "the inference canary are decided and not built; the gate is the spec, which is not accepted yet",
+      "ADR-2611291409": "unsure routing are decided and not built; the gate is the spec, which is not accepted yet"
     }
   }
 }
