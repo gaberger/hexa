@@ -20,8 +20,9 @@ name: Accept a spec
 # anyone but the owner, refuses the default branch and branches from forks,
 # never force-pushes, and builds hexa from the branch it accepts on, so the
 # content hash it records is the one that branch's `hexa spec check`
-# computes. The write token is used only by the final push step, after the
-# build: the checkout keeps no credentials.
+# computes. The branch's code is built and run only in a job with a
+# read-only token and no cache writes; the job that pushes runs no code from
+# the branch, only git, and pushes nothing but spec files.
 #
 # GitHub runs this file from the default branch for both triggers. A push
 # made with GITHUB_TOKEN does not start other workflows, so a pull request's
@@ -54,7 +55,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  accept:
+  # Who asked, and for what. No checkout, nothing built.
+  check:
     # Every comment on the repository starts this workflow; only an `/accept`
     # comment on a pull request runs the job. Others show as skipped.
     if: >-
@@ -62,14 +64,16 @@ jobs:
       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/accept'))
     runs-on: ubuntu-24.04
     permissions:
-      contents: write       # push the acceptance commit to the branch
       issues: write         # react to the /accept comment
       pull-requests: read   # read the pull request's head branch
+    outputs:
+      adrs: ${{ steps.inputs.outputs.adrs }}
+      branch: ${{ steps.inputs.outputs.branch }}
     steps:
-      # Refuse before anything is checked out or built. `actor` started the
-      # run; `triggering_actor` is who re-ran it, if anyone did. Both must be
-      # the owner, so a re-run by someone else cannot reuse the owner's act.
-      # A comment must also carry no app: an agent's comments always do.
+      # `actor` started the run; `triggering_actor` is who re-ran it, if
+      # anyone did. Both must be the owner, so a re-run by someone else cannot
+      # reuse the owner's act. A comment must also carry no app: an agent's
+      # comments always do.
       - name: Only the repository owner may accept
         env:
           ACTOR: ${{ github.actor }}
@@ -156,19 +160,29 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
         run: gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=eyes >/dev/null
 
+  # Build hexa from the branch and accept. This job runs the branch's code,
+  # so it holds a read-only token and writes no cache: the run executes in the
+  # default branch's context, and a saved cache would reach main's CI.
+  accept:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.accept.outputs.commit }}
+      base: ${{ steps.accept.outputs.base }}
+    steps:
       # Full history: accept compares against the spec as last accepted in
-      # history, not only HEAD (ADR-2610281628 §1). No stored credentials:
-      # the build runs the branch's build scripts, and only the push step
-      # below is handed the token.
+      # history, not only HEAD (ADR-2610281628 §1).
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.inputs.outputs.branch }}
+          ref: ${{ needs.check.outputs.branch }}
           fetch-depth: 0
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@v2
         with:
-          cache-on-failure: true
+          save-if: false
 
       - name: Build hexa from this branch
         run: cargo build -p hexa-cli --profile ci --locked
@@ -176,8 +190,8 @@ jobs:
       - name: Accept
         id: accept
         env:
-          ADRS: ${{ steps.inputs.outputs.adrs }}
-          BRANCH: ${{ steps.inputs.outputs.branch }}
+          ADRS: ${{ needs.check.outputs.adrs }}
+          BRANCH: ${{ needs.check.outputs.branch }}
           EVENT: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
           ACTOR_ID: ${{ github.actor_id }}
@@ -185,6 +199,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           hexa="$GITHUB_WORKSPACE/target/ci/hexa"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = "issue_comment" ]; then how="/accept comment"; else how="Run workflow"; fi
           by="$ACTOR ($how on GitHub, run $RUN_ID)"
           for a in $ADRS; do
@@ -226,29 +241,79 @@ jobs:
           git add -- $changed
           git commit -m "spec: accept $ADRS" -m "Accepted by $ACTOR, who started $RUN_URL" -q
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/acceptance"
+          git format-patch -1 --stdout HEAD > "$RUNNER_TEMP/acceptance/accept.patch"
 
-      # The only step that holds the write token, and it runs only git.
-      # A plain push: if the branch moved since checkout, it fails rather than overwrite.
-      - name: Push
+      - uses: actions/upload-artifact@v4
         if: steps.accept.outputs.commit != ''
+        with:
+          name: acceptance
+          path: ${{ runner.temp }}/acceptance/accept.patch
+          retention-days: 7
+
+  # Push the acceptance. Runs no code from the branch: it checks out the
+  # branch at the commit the accept job started from, applies the patch only
+  # if it touches nothing but spec files, and pushes. A plain push: if the
+  # branch moved since, it fails rather than overwrite.
+  push:
+    needs: [check, accept]
+    if: needs.accept.outputs.commit != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.accept.outputs.base }}
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: acceptance
+          path: ${{ runner.temp }}/acceptance
+
+      - name: Push
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BRANCH: ${{ steps.inputs.outputs.branch }}
+          BRANCH: ${{ needs.check.outputs.branch }}
         run: |
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            push "https://github.com/$REPO" "HEAD:refs/heads/$BRANCH"
+          patch="$RUNNER_TEMP/acceptance/accept.patch"
+          files=$(git apply --numstat "$patch" | cut -f3)
+          if [ -z "$files" ]; then
+            echo "::error::The acceptance patch changes nothing."
+            exit 1
+          fi
+          for f in $files; do
+            case "$f" in
+              docs/specs/*.json|.hexa/specs/*.json|docs/adr/*.spec.json) ;;
+              *) echo "::error::Refused: the acceptance patch changes $f, which is not a spec file. Nothing was pushed."; exit 1 ;;
+            esac
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git am --committer-date-is-author-date "$patch"
+          git push origin "HEAD:refs/heads/$BRANCH"
           echo "Pushed $(git rev-parse --short HEAD) to $BRANCH."
-          echo >> "$GITHUB_STEP_SUMMARY"
           echo "Pushed \`$(git rev-parse --short HEAD)\` to \`$BRANCH\`." >> "$GITHUB_STEP_SUMMARY"
 
+  report:
+    needs: [check, accept, push]
+    if: always() && github.event_name == 'issue_comment' && needs.check.result != 'skipped'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
       - name: Report on the comment
-        if: always() && github.event_name == 'issue_comment' && steps.inputs.outcome != 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           COMMENT_ID: ${{ github.event.comment.id }}
-          JOB_STATUS: ${{ job.status }}
+          CHECK: ${{ needs.check.result }}
+          ACCEPT: ${{ needs.accept.result }}
+          PUSH: ${{ needs.push.result }}
         run: |
-          if [ "$JOB_STATUS" = "success" ]; then content='+1'; else content='-1'; fi
+          if [ "$CHECK" = success ] && [ "$ACCEPT" = success ] && { [ "$PUSH" = success ] || [ "$PUSH" = skipped ]; }; then
+            content='+1'
+          else
+            content='-1'
+          fi
           gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content="$content" >/dev/null
