@@ -63,8 +63,10 @@ jobs:
       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/accept'))
     runs-on: ubuntu-24.04
     permissions:
-      issues: write         # react to the /accept comment
-      pull-requests: read   # read the pull request's head branch
+      issues: write         # react to an /accept comment on an issue
+      pull-requests: write  # read the pull request's head branch, and react
+                            # to a comment on it (a pull request's comments
+                            # need this, not issues: write)
     outputs:
       adrs: ${{ steps.inputs.outputs.adrs }}
       branch: ${{ steps.inputs.outputs.branch }}
@@ -151,8 +153,10 @@ jobs:
           echo "adrs=$adrs" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
+      # A reaction is a courtesy: if it fails, the acceptance still runs.
       - name: Acknowledge the comment
         if: github.event_name == 'issue_comment'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -310,6 +314,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       issues: write
+      pull-requests: write
     steps:
       - name: Report on the comment
         env:
