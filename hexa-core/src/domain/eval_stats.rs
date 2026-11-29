@@ -129,8 +129,10 @@ pub fn compare(
     resamples: u32,
     seed: u64,
 ) -> Comparison {
-    let side_a: BTreeMap<&str, &[Run]> = a.iter().map(|s| (s.scenario.as_str(), s.runs.as_slice())).collect();
-    let side_b: BTreeMap<&str, &[Run]> = b.iter().map(|s| (s.scenario.as_str(), s.runs.as_slice())).collect();
+    let merged_a = by_scenario(a);
+    let merged_b = by_scenario(b);
+    let side_a: BTreeMap<&str, &[Run]> = merged_a.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+    let side_b: BTreeMap<&str, &[Run]> = merged_b.iter().map(|(k, v)| (*k, v.as_slice())).collect();
     let mut unpaired: Vec<String> = side_a
         .keys()
         .filter(|k| !side_b.contains_key(*k))
@@ -197,6 +199,17 @@ pub fn compare(
     };
 
     Comparison { rows, overall, unpaired, no_noise_floor: floor.is_none() }
+}
+
+/// Every run of each scenario name, in order. A name that appears in more
+/// than one entry (a re-run appended to a result file) has its runs merged,
+/// never overwritten by the later entry.
+fn by_scenario(side: &[ScenarioRuns]) -> BTreeMap<&str, Vec<Run>> {
+    let mut merged: BTreeMap<&str, Vec<Run>> = BTreeMap::new();
+    for s in side {
+        merged.entry(s.scenario.as_str()).or_default().extend(s.runs.iter().cloned());
+    }
+    merged
 }
 
 /// The verdict for one delta (§5): `noise` when the interval includes zero or
@@ -412,5 +425,24 @@ mod tests {
                 assert!(row.deltas.contains_key(&Measure::Process), "{row:?}");
             }
         }
+    }
+
+    /// Two entries with one scenario name (a re-run appended to a result
+    /// file) are one scenario: their runs are merged on either side, never
+    /// overwritten by the later entry, and the name is not unpaired.
+    #[test]
+    fn duplicate_scenario_entries_merge_their_runs() {
+        let a = vec![scenario("s1", vec![run(true), run(true), run(true)]), scenario("s1", vec![run(false)])];
+        let b = vec![scenario("s1", vec![run(true)]), scenario("s1", vec![run(true), run(true)])];
+        let c = compare(&a, &b, None, 2000, 7);
+        assert!(c.unpaired.is_empty(), "{c:?}");
+        assert_eq!(c.rows.len(), 1, "{c:?}");
+        let row = &c.rows[0];
+        assert_eq!((row.runs_a, row.runs_b), (4, 3), "{row:?}");
+        let pass = &row.deltas[&Measure::PassRate];
+        assert!((pass.delta - 0.25).abs() < 1e-9, "{row:?}");
+        assert_ne!(pass.verdict, Verdict::Insufficient, "{row:?}");
+        let overall = c.overall.as_ref().expect("overall row");
+        assert_eq!((overall.runs_a, overall.runs_b), (4, 3), "{overall:?}");
     }
 }
