@@ -1029,6 +1029,20 @@ fn wait_or_kill_group(child: &mut std::process::Child, deadline: Duration, poll:
     Ok(killed)
 }
 
+/// Open a run's transcript or stderr file, refusing one that already exists.
+/// Two runs with the same tag would otherwise truncate the first run's paid
+/// transcript and leave two rows pointing at the second's: the collision fails
+/// here, before `claude` is spawned, whatever produced it.
+fn create_output(path: &Path) -> anyhow::Result<std::fs::File> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow!("{} already holds another run's output; refusing to overwrite it", path.display())
+        } else {
+            anyhow!("{}: {e}", path.display())
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn one_scenario(
     name: &str,
@@ -1041,10 +1055,10 @@ fn one_scenario(
     stem: &str,
     spawned: &mut bool,
 ) -> anyhow::Result<Row> {
-    let sb = build(name, d, s, hexa, side.keep)?;
     let tpath = transcripts.join(format!("{tag}.jsonl"));
-    let stdout = std::fs::File::create(&tpath)?;
-    let stderr = std::fs::File::create(transcripts.join(format!("{tag}.stderr")))?;
+    let stdout = create_output(&tpath)?;
+    let stderr = create_output(&transcripts.join(format!("{tag}.stderr")))?;
+    let sb = build(name, d, s, hexa, side.keep)?;
     let mut child = sb
         .cmd("claude")
         .args(claude_args(s, side.model.as_deref()))
@@ -1584,8 +1598,8 @@ fn merge_floor(prior: Option<NoiseFloor>, c: &es::Comparison, fresh: NoiseFloor)
 #[cfg(test)]
 mod tests {
     use super::{
-        budget_reserve, budget_settle, charged_cost, claim_stem, merge_floor, pick, result_files, score_run,
-        wait_or_kill_group, write_replacing, BudgetFiles,
+        budget_reserve, budget_settle, charged_cost, claim_stem, create_output, merge_floor, pick, result_files,
+        score_run, wait_or_kill_group, write_replacing, BudgetFiles,
     };
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
@@ -1604,9 +1618,21 @@ mod tests {
         assert!(err.to_string().contains("\"fix-bug\""), "{err}");
         // The same scenario named twice writes one transcript twice, too.
         assert!(pick(dir.path(), &[p("b/other"), p("b/other")]).is_err());
+        // By bare name, as `--scenario other --scenario other`, too.
+        assert!(pick(&dir.path().join("b"), &["other".into(), "other".into()]).is_err());
         // Distinct names still run.
         let ok = pick(dir.path(), &[p("a/fix-bug"), p("b/other")]).unwrap();
         assert_eq!(ok.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["fix-bug", "other"]);
+    }
+
+    #[test]
+    fn a_second_run_with_the_same_tag_never_overwrites_the_first_runs_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = dir.path().join("foo.jsonl");
+        std::io::Write::write_all(&mut create_output(&t).unwrap(), b"first run, paid for\n").unwrap();
+        let err = create_output(&t).expect_err("a second foo.jsonl would truncate the first");
+        assert!(err.to_string().contains("refusing to overwrite"), "{err}");
+        assert_eq!(std::fs::read_to_string(&t).unwrap(), "first run, paid for\n");
     }
 
     #[test]
