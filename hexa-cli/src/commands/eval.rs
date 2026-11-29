@@ -285,6 +285,28 @@ fn all_scenarios(dir: &Path) -> anyhow::Result<Vec<(String, PathBuf)>> {
     Ok(out)
 }
 
+/// The scenarios to run: every one under `dir`, or the named ones. A scenario's
+/// name tags its transcript, its stderr and its row, so two picks with the same
+/// name would write one file twice and lose the first run: refused before
+/// anything is spent.
+fn pick(dir: &Path, names: &[String]) -> anyhow::Result<Vec<(String, PathBuf)>> {
+    if names.is_empty() {
+        return all_scenarios(dir);
+    }
+    let picked: Vec<(String, PathBuf)> = names.iter().map(|n| resolve(dir, n)).collect::<anyhow::Result<_>>()?;
+    for (i, (n, d)) in picked.iter().enumerate() {
+        if let Some((_, first)) = picked[..i].iter().find(|(m, _)| m == n) {
+            bail!(
+                "two scenarios are named {n:?} ({} and {}): each run's transcript is named for its scenario, \
+                 so one would overwrite the other; rename one folder or run them separately",
+                first.display(),
+                d.display()
+            );
+        }
+    }
+    Ok(picked)
+}
+
 fn run_cmd(a: RunArgs) -> anyhow::Result<()> {
     check_repeat(a.repeat)?;
     let root = root();
@@ -295,11 +317,7 @@ fn run_cmd(a: RunArgs) -> anyhow::Result<()> {
         };
         return score_one(&dir, name, t, &a);
     }
-    let picked = if a.scenarios.is_empty() {
-        all_scenarios(&dir)?
-    } else {
-        a.scenarios.iter().map(|n| resolve(&dir, n)).collect::<anyhow::Result<_>>()?
-    };
+    let picked = pick(&dir, &a.scenarios)?;
     let hexa = match &a.hexa {
         Some(p) => p.canonicalize().with_context(|| format!("--hexa {}", p.display()))?,
         None => std::env::current_exe()?,
@@ -1468,11 +1486,7 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
     }
     let root = root();
     let dir = a.dir.clone().unwrap_or_else(|| root.join("evals/hexa-usage"));
-    let picked = if a.scenarios.is_empty() {
-        all_scenarios(&dir)?
-    } else {
-        a.scenarios.iter().map(|n| resolve(&dir, n)).collect::<anyhow::Result<_>>()?
-    };
+    let picked = pick(&dir, &a.scenarios)?;
     let hexa = match &a.hexa {
         Some(p) => p.canonicalize().with_context(|| format!("--hexa {}", p.display()))?,
         None => std::env::current_exe()?,
@@ -1570,11 +1584,30 @@ fn merge_floor(prior: Option<NoiseFloor>, c: &es::Comparison, fresh: NoiseFloor)
 #[cfg(test)]
 mod tests {
     use super::{
-        budget_reserve, budget_settle, charged_cost, claim_stem, merge_floor, result_files, score_run,
+        budget_reserve, budget_settle, charged_cost, claim_stem, merge_floor, pick, result_files, score_run,
         wait_or_kill_group, write_replacing, BudgetFiles,
     };
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
+
+    #[test]
+    fn two_scenarios_with_the_same_folder_name_are_refused_before_either_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["a/fix-bug", "b/fix-bug", "b/other"] {
+            let d = dir.path().join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("scenario.toml"), "").unwrap();
+        }
+        let p = |s: &str| dir.path().join(s).to_string_lossy().into_owned();
+        let err = pick(dir.path(), &[p("a/fix-bug"), p("b/fix-bug")])
+            .expect_err("two picks named fix-bug would share fix-bug.jsonl");
+        assert!(err.to_string().contains("\"fix-bug\""), "{err}");
+        // The same scenario named twice writes one transcript twice, too.
+        assert!(pick(dir.path(), &[p("b/other"), p("b/other")]).is_err());
+        // Distinct names still run.
+        let ok = pick(dir.path(), &[p("a/fix-bug"), p("b/other")]).unwrap();
+        assert_eq!(ok.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["fix-bug", "other"]);
+    }
 
     #[test]
     fn a_wall_clock_kill_stops_what_claude_started_too() {
