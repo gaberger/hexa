@@ -119,7 +119,8 @@ pub struct Comparison {
 /// interval from `resamples` resamplings of each side's runs with
 /// replacement. The overall row resamples scenarios, then runs. The interval
 /// always holds the observed delta. A scenario with fewer than 2 runs on
-/// either side is `insufficient` for every measure.
+/// either side, or any comparison with `resamples` = 0, is `insufficient`
+/// for every measure.
 pub fn compare(
     a: &[ScenarioRuns],
     b: &[ScenarioRuns],
@@ -310,7 +311,11 @@ fn deltas(
                 (at(0.025).min(delta), at(0.975).max(delta))
             };
             let band = band(*m);
-            let verdict = if enough { verdict(*m, delta, low, high, band) } else { Verdict::Insufficient };
+            // Better or worse only from a bootstrap interval that excludes
+            // zero (§5). With no draws (resamples = 0) no interval was
+            // computed, so a point estimate cannot decide: insufficient.
+            let bootstrapped = enough && !draws.is_empty();
+            let verdict = if bootstrapped { verdict(*m, delta, low, high, band) } else { Verdict::Insufficient };
             (*m, Delta { delta, low, high, band, verdict })
         })
         .collect()
@@ -347,5 +352,39 @@ impl Rng {
 
     fn resample(&mut self, runs: &[Run]) -> Vec<Run> {
         (0..runs.len()).map(|_| runs[self.below(runs.len())].clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(outcome: bool) -> Run {
+        Run { outcome: Some(outcome), process: 0.5, bypasses: 0, refusals: 0, turns: Some(10), cost_usd: Some(0.1) }
+    }
+
+    fn scenario(name: &str, runs: Vec<Run>) -> ScenarioRuns {
+        ScenarioRuns { scenario: name.to_string(), runs }
+    }
+
+    /// With resamples = 0 no bootstrap interval exists, so no scenario row
+    /// and no overall row may be better or worse from the point estimate.
+    #[test]
+    fn zero_resamples_is_insufficient_never_better_or_worse() {
+        let a = vec![scenario("s1", vec![run(true), run(true)])];
+        let b = vec![scenario("s1", vec![run(true), run(false)])];
+        let c = compare(&a, &b, None, 0, 7);
+        let overall = c.overall.as_ref().expect("overall row");
+        for row in c.rows.iter().chain(std::iter::once(overall)) {
+            let pass = &row.deltas[&Measure::PassRate];
+            assert!((pass.delta + 0.5).abs() < 1e-9, "{row:?}");
+            for d in row.deltas.values() {
+                assert_eq!(d.verdict, Verdict::Insufficient, "{row:?}");
+            }
+        }
+
+        // The same data with a real bootstrap still decides.
+        let c = compare(&a, &b, None, 2000, 7);
+        assert_ne!(c.rows[0].deltas[&Measure::PassRate].verdict, Verdict::Insufficient, "{c:?}");
     }
 }
