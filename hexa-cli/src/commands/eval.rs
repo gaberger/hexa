@@ -1012,21 +1012,25 @@ fn hexa_version(hexa: &Path) -> String {
 fn wait_or_kill_group(child: &mut std::process::Child, deadline: Duration, poll: Duration) -> std::io::Result<bool> {
     let group = -(child.id() as libc::pid_t);
     let t0 = Instant::now();
-    let killed = loop {
-        if child.try_wait()?.is_some() {
-            break false;
+    let waited = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break Ok(false),
+            Ok(None) => {}
+            // The group is killed on an error too: returning here would leave
+            // `claude` running, and spending, after its run was settled.
+            Err(e) => break Err(e),
         }
         if t0.elapsed() > deadline {
-            break true;
+            break Ok(true);
         }
         std::thread::sleep(poll);
     };
     // SAFETY: kill(2) on the process group this run created; no memory is touched.
     unsafe { libc::kill(group, libc::SIGKILL) };
-    if killed {
+    if !matches!(waited, Ok(false)) {
         let _ = child.wait();
     }
-    Ok(killed)
+    waited
 }
 
 /// Open a run's transcript or stderr file, refusing one that already exists.
@@ -1672,6 +1676,28 @@ mod tests {
         std::thread::sleep(Duration::from_millis(400));
         let after = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
         assert_eq!(before, after, "a background child of the exited process is still writing");
+    }
+
+    #[test]
+    fn a_failed_wait_still_kills_the_whole_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let script = format!("(while :; do echo x >> '{}'; sleep 0.05; done) & sleep 0.1", log.display());
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        // Reap the leader behind std's back, so try_wait fails with ECHILD.
+        let pid = child.id() as libc::pid_t;
+        // SAFETY: waitpid on a child this test spawned.
+        assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) }, pid);
+        assert!(wait_or_kill_group(&mut child, Duration::from_secs(30), Duration::from_millis(20)).is_err());
+        std::thread::sleep(Duration::from_millis(200));
+        let before = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        std::thread::sleep(Duration::from_millis(400));
+        let after = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(before, after, "a failed wait left the run's process group running");
     }
 
     fn budget_files(dir: &std::path::Path) -> BudgetFiles {
