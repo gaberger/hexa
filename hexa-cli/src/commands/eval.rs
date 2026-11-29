@@ -692,7 +692,8 @@ fn real_run(
             print!("  {name}{} … ", run_tag(side.repeat, i));
             let _ = std::io::Write::flush(&mut std::io::stdout());
             let tag = if side.repeat > 1 { format!("{name}-{}", i + 1) } else { name.clone() };
-            let row = match one_scenario(name, &tag, d, s, hexa, side, &transcripts, &stem) {
+            let mut spawned = false;
+            let row = match one_scenario(name, &tag, d, s, hexa, side, &transcripts, &stem, &mut spawned) {
                 Ok(r) => r,
                 Err(e) => Row {
                     scenario: name.clone(),
@@ -710,7 +711,7 @@ fn real_run(
                     runs: vec![],
                 },
             };
-            spent += row.cost_usd.unwrap_or(0.0);
+            spent += charged_cost(row.cost_usd, spawned, s.budget_usd);
             println!(
                 "{} · process {:.2} · {} bypass(es) · {} refusal(s) · ${:.2}{}",
                 outcome_word(row.outcome),
@@ -739,6 +740,19 @@ fn real_run(
     let previous = previous_of(&out_dir, &result_path);
     print_table(&file.rows, previous.as_ref().map(|(_, f)| f));
     Ok((result_path, file, spent))
+}
+
+/// What one run counts against the daily budget (ADR-2611291345 §8). A run
+/// whose cost is unknown after `claude` was started (killed at the wall clock,
+/// no result record, or an error after the spawn) may have spent up to its
+/// scenario's `budget_usd`, so it is charged that; a run that never started
+/// `claude` spent nothing.
+fn charged_cost(cost_usd: Option<f64>, spawned: bool, budget_usd: f64) -> f64 {
+    match cost_usd {
+        Some(c) => c,
+        None if spawned => budget_usd,
+        None => 0.0,
+    }
 }
 
 fn run_tag(repeat: u32, i: u32) -> String {
@@ -776,6 +790,7 @@ fn one_scenario(
     side: &Side,
     transcripts: &Path,
     stem: &str,
+    spawned: &mut bool,
 ) -> anyhow::Result<Row> {
     let sb = build(name, d, s, hexa, side.keep)?;
     let tpath = transcripts.join(format!("{tag}.jsonl"));
@@ -789,6 +804,7 @@ fn one_scenario(
         .stderr(stderr)
         .spawn()
         .context("starting claude")?;
+    *spawned = true;
     let t0 = Instant::now();
     let mut killed = false;
     loop {
@@ -1237,4 +1253,19 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
     );
     println!("  commit it beside the baselines; `hexa eval compare` reads it for {model}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::charged_cost;
+
+    #[test]
+    fn a_run_with_unknown_cost_after_claude_started_is_charged_its_budget() {
+        // Killed at the wall clock, no result record, or an error after the spawn.
+        assert_eq!(charged_cost(None, true, 2.5), 2.5);
+        // A known cost is charged as reported.
+        assert_eq!(charged_cost(Some(0.4), true, 2.5), 0.4);
+        // A run that failed before claude started spent nothing.
+        assert_eq!(charged_cost(None, false, 2.5), 0.0);
+    }
 }
