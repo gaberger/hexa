@@ -1524,8 +1524,12 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
     let (path_b, file_b) = real_run(&root, &picked, &hexa, &side("b"))?;
     let seed = es::seed_of(&std::fs::read(&path_a)?, &std::fs::read(&path_b)?);
     let c = es::compare(&scenario_runs(&file_a), &scenario_runs(&file_b), None, 2000, seed);
-    if c.rows.iter().all(|r| r.runs_a < 2 || r.runs_b < 2) {
-        bail!("too-few-runs: the budget stopped the baseline before every scenario had 2 runs a side; no noise floor was written");
+    let short = short_of_two(&c, &picked);
+    if !short.is_empty() {
+        bail!(
+            "too-few-runs: the budget stopped the baseline before every scenario had 2 runs a side ({} short); no noise floor was written",
+            short.join(", ")
+        );
     }
     let model = a.model.clone().unwrap_or_else(|| "default".into());
     let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
@@ -1554,10 +1558,22 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The picked scenarios a baseline did not run at least twice on each side:
+/// one short on either side, one only one side reached, and one neither did.
+/// A floor written from such a run would claim N runs it never made (§4).
+fn short_of_two(c: &es::Comparison, picked: &[(String, PathBuf)]) -> Vec<String> {
+    picked
+        .iter()
+        .map(|(name, _)| name)
+        .filter(|name| !c.rows.iter().any(|r| &r.scenario == *name && r.runs_a >= 2 && r.runs_b >= 2))
+        .cloned()
+        .collect()
+}
+
 /// The floor to write after a baseline run (§4): what this run measured,
-/// laid over the committed floor. A run of a subset (`--scenario`) or one the
-/// budget stopped partway must not delete or zero the bands it did not
-/// measure. Per scenario and measure, only a delta with an interval replaces
+/// laid over the committed floor. A run of a subset (`--scenario`), or one
+/// where a measure such as turns had too few runs report it, must not delete
+/// or zero the bands it did not measure. Per scenario and measure, only a delta with an interval replaces
 /// the stored band; an `insufficient` one keeps it, and a scenario with no
 /// stored band and nothing measured stays absent, so `compare` falls back to
 /// the overall band instead of judging it against 0. The overall bands are
@@ -1612,10 +1628,11 @@ fn merge_floor(prior: Option<NoiseFloor>, c: &es::Comparison, fresh: NoiseFloor)
 #[cfg(test)]
 mod tests {
     use super::{
-        budget_reserve, budget_settle, charged_cost, claim_stem, create_output, dir_of, merge_floor, pick,
+        budget_reserve, budget_settle, charged_cost, claim_stem, create_output, dir_of, merge_floor, pick, short_of_two,
         previous_of, result_files, score_run, wait_or_kill_group, write_replacing, BudgetFiles,
     };
     use std::os::unix::process::CommandExt;
+    use std::path::PathBuf;
     use std::time::Duration;
 
     #[test]
@@ -1868,6 +1885,33 @@ mod tests {
         let first = merge_floor(None, &c, fresh.clone());
         assert!(!first.scenarios.contains_key("s2"), "{first:?}");
         assert_eq!(first.scenarios["s1"], fresh.scenarios["s1"]);
+    }
+
+    /// A baseline the budget stopped partway writes no floor: every picked
+    /// scenario needs 2 runs a side, not just one of them.
+    #[test]
+    fn a_baseline_stopped_short_on_any_scenario_writes_no_floor() {
+        use hexa_core::ports::eval_stats as es;
+        let run = || es::Run {
+            outcome: Some(true),
+            process: 0.5,
+            bypasses: 0,
+            refusals: 0,
+            turns: Some(3),
+            cost_usd: Some(1.0),
+        };
+        let sr = |s: &str, n: usize| es::ScenarioRuns { scenario: s.into(), runs: (0..n).map(|_| run()).collect() };
+        let picked: Vec<(String, PathBuf)> =
+            ["s1", "s2", "s3", "s4"].iter().map(|s| (s.to_string(), PathBuf::from(s))).collect();
+        // s1 full; s2 stopped after 1 run on b; s3 never reached on b; s4 never reached.
+        let a = vec![sr("s1", 2), sr("s2", 2), sr("s3", 2)];
+        let b = vec![sr("s1", 2), sr("s2", 1)];
+        let c = es::compare(&a, &b, None, 200, 7);
+        assert_eq!(short_of_two(&c, &picked), vec!["s2", "s3", "s4"]);
+        // Every scenario run twice a side: nothing short.
+        let full = vec![sr("s1", 2), sr("s2", 2), sr("s3", 2), sr("s4", 3)];
+        let c = es::compare(&full, &full, None, 200, 7);
+        assert!(short_of_two(&c, &picked).is_empty());
     }
 
     #[test]
