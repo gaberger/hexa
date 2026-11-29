@@ -346,7 +346,7 @@ async fn run_remote_full(
 ) -> Result<(Vec<(bool, String)>, String), String> {
     let n = run_tag();
     let full = remote_command(template, commit, &batch_script_for(&n, commit, &cmds))?;
-    let (_, out) = crate::direct_exec::run_evidence(&full, dir).await;
+    let (_, out) = crate::direct_exec::run_runner_template(&full, dir).await;
     if !runner_ran(&out, commit) {
         return Err(format!(
             "runner failure: the remote runner's output does not name commit {commit}, so it is not known to have run it \
@@ -714,7 +714,7 @@ pub async fn gate_patch_remote(
         let tree = git_ok(root, &["write-tree"], &env)?;
         let adr = if expect == Expect::Red { "ADR-2611231400 §4" } else { "ADR-2611221610 §7" };
         let msg = format!(
-            "{}\n\nGate: {evidence} ({}; remote: test.remote; hexa do gate, {adr})",
+            "{}\n\nGate: {evidence} ({}; remote: test.remote; confined: remote; hexa do gate, {adr})",
             message.trim(),
             crate::direct_exec::gate_how(uncounted, expect)
         );

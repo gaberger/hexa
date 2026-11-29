@@ -442,6 +442,7 @@ async fn execute_intent(kind: &str, payload: &str) -> (bool, String) {
         "workplan" => {
             tokio::process::Command::new(&me).args(["plan", "execute", payload]).output().await
         }
+        // confinement: not a gate (the person's own shell line, routed from their words)
         "shell" => tokio::process::Command::new("sh").arg("-c").arg(payload).output().await,
         other => return (false, format!("unknown intent kind '{other}'")),
     };

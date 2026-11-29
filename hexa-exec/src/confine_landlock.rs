@@ -1,0 +1,891 @@
+//! The `landlock` adapter (ADR-2611291346 §3): Linux confinement with no
+//! root, no daemon and no service.
+//!
+//! The command hexa starts is hexa itself, as a launcher
+//! (`hexa __hexa-confine run <spec>`), which lives exactly as long as the
+//! gate:
+//!
+//! 1. The launcher binds a unix socket in the run's control directory and
+//!    answers it as an egress proxy: `CONNECT host:port` (or an absolute
+//!    `http://` request) goes out only when `sandbox.allow_hosts` names the
+//!    host; anything else is refused with 403.
+//! 2. It starts the inside process in a new user and network namespace, with
+//!    loopback up and nothing else: no route out but the socket.
+//! 3. The inside process forwards `127.0.0.1:<port>` in its namespace to that
+//!    socket, builds the Landlock rules (read everything but `deny_read`,
+//!    write only the worktree, the caches, the run's `TMPDIR` and
+//!    `write_allow`), and runs `bash -c` under them with `HTTP(S)_PROXY`
+//!    pointing at the forwarder. Its exit is the gate's.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ports::{Availability, Confinement, ConfinementError, ConfinementPolicy, GateCommand};
+
+/// The hidden verb the launcher answers to.
+pub const VERB: &str = "__hexa-confine";
+
+pub struct Landlock {
+    /// The hexa binary the launcher is: the one running now.
+    pub launcher: Option<PathBuf>,
+}
+
+/// What the launcher needs, written to the control directory by `wrap`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Spec {
+    pub shell: String,
+    pub dir: PathBuf,
+    pub tmp: PathBuf,
+    pub writable: Vec<PathBuf>,
+    pub deny_read: Vec<PathBuf>,
+    pub allow_hosts: Vec<String>,
+    pub sock: PathBuf,
+    /// hexa's own proxy, if it reaches the network through one.
+    pub upstream: Option<String>,
+    /// The hosts hexa itself reaches without that proxy (its `NO_PROXY`).
+    #[serde(default)]
+    pub direct: Vec<String>,
+}
+
+/// hexa's own `NO_PROXY`, as hosts and `.suffix`es.
+fn no_proxy() -> Vec<String> {
+    ["NO_PROXY", "no_proxy"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .flat_map(|v| {
+            v.split(',')
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| !h.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn err(code: &str, reason: String) -> ConfinementError {
+    ConfinementError {
+        code: code.into(),
+        reason,
+        setting: "sandbox.adapter".into(),
+    }
+}
+
+/// The proxy hexa itself goes through, from its own environment: the
+/// confined command never sees it, the launcher's egress proxy uses it.
+fn upstream_proxy() -> Option<String> {
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+}
+
+impl Confinement for Landlock {
+    fn name(&self) -> &'static str {
+        "landlock"
+    }
+
+    fn probe(&self) -> Availability {
+        static PROBE: OnceLock<Availability> = OnceLock::new();
+        let Some(launcher) = &self.launcher else {
+            return Availability::Unavailable(
+                "this process is not the hexa binary, so nothing can launch the confinement".into(),
+            );
+        };
+        if !launcher.is_file() {
+            return Availability::Unavailable(format!("{} is not a file", launcher.display()));
+        }
+        PROBE.get_or_init(sys::probe).clone()
+    }
+
+    fn wrap(
+        &self,
+        cmd: GateCommand,
+        policy: &ConfinementPolicy,
+    ) -> Result<tokio::process::Command, ConfinementError> {
+        let launcher = self
+            .launcher
+            .clone()
+            .ok_or_else(|| err("confinement-unavailable", "no launcher binary".into()))?;
+        let ctl = cmd.ctl();
+        let mut writable = policy.writable.clone();
+        writable.push(cmd.tmp.clone());
+        let spec = Spec {
+            shell: cmd.shell.clone(),
+            dir: cmd.dir.clone(),
+            tmp: cmd.tmp.clone(),
+            writable,
+            deny_read: policy.deny_read.clone(),
+            allow_hosts: policy.allow_hosts.clone(),
+            sock: ctl.join("proxy.sock"),
+            upstream: upstream_proxy(),
+            direct: no_proxy(),
+        };
+        let path = ctl.join("spec.json");
+        let text =
+            serde_json::to_string(&spec).map_err(|e| err("confinement-setup", e.to_string()))?;
+        std::fs::write(&path, text)
+            .map_err(|e| err("confinement-setup", format!("{}: {e}", path.display())))?;
+        let mut c = tokio::process::Command::new(launcher);
+        c.arg(VERB)
+            .arg("run")
+            .arg(&path)
+            .current_dir(&cmd.dir)
+            .env_clear();
+        for (k, v) in &cmd.env {
+            c.env(k, v);
+        }
+        Ok(c)
+    }
+}
+
+/// The launcher's entry: `run <spec>` outside, `inside <spec>` in the namespaces.
+/// Returns the exit code.
+pub fn main(args: &[String]) -> i32 {
+    let (mode, spec) = match args {
+        [m, s, ..] => (m.as_str(), Path::new(s)),
+        _ => {
+            eprintln!("hexa: {VERB} needs a mode and a spec");
+            return 125;
+        }
+    };
+    let spec: Spec = match std::fs::read_to_string(spec)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("hexa: confinement spec {}: {e}", spec.display());
+            return 125;
+        }
+    };
+    match mode {
+        "run" => sys::run(&spec, &args[1]),
+        "inside" => sys::inside(&spec),
+        other => {
+            eprintln!("hexa: {VERB}: unknown mode {other}");
+            125
+        }
+    }
+}
+
+// ── the egress proxy (outside the namespace) ─────────────────────────────────
+
+/// The request line and headers of one proxied request, as read.
+struct Head {
+    raw: Vec<u8>,
+    method: String,
+    target: String,
+}
+
+fn read_head<R: std::io::Read>(r: &mut R) -> std::io::Result<Head> {
+    let mut raw = Vec::new();
+    let mut byte = [0u8; 1];
+    while !raw.ends_with(b"\r\n\r\n") {
+        if r.read(&mut byte)? == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "closed before the request ended",
+            ));
+        }
+        raw.push(byte[0]);
+        if raw.len() > 64 * 1024 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "request head too large",
+            ));
+        }
+    }
+    let first = String::from_utf8_lossy(&raw)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let target = parts.next().unwrap_or_default().to_string();
+    Ok(Head {
+        raw,
+        method,
+        target,
+    })
+}
+
+/// `host` and `port` of a CONNECT target or an absolute `http://` URL.
+fn host_port(method: &str, target: &str) -> Option<(String, u16)> {
+    let authority = if method.eq_ignore_ascii_case("CONNECT") {
+        target.to_string()
+    } else {
+        let rest = target.strip_prefix("http://")?;
+        rest.split('/').next()?.to_string()
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => match p.parse::<u16>() {
+            Ok(p) => (h.to_string(), p),
+            Err(_) => (authority.clone(), 80),
+        },
+        _ => (
+            authority.clone(),
+            if method.eq_ignore_ascii_case("CONNECT") {
+                443
+            } else {
+                80
+            },
+        ),
+    };
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    (!host.is_empty()).then_some((host, port))
+}
+
+fn allowed(spec: &Spec, host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    spec.allow_hosts.iter().any(|a| a.eq_ignore_ascii_case(&h))
+}
+
+/// Whether hexa reaches `host` without its own proxy: loopback always, and
+/// what its `NO_PROXY` names (a name, a `.suffix`, or `*`).
+fn goes_direct(spec: &Spec, host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    if h == "localhost" || h == "::1" || h.starts_with("127.") {
+        return true;
+    }
+    spec.direct.iter().any(|d| {
+        let d = d.trim_start_matches('*');
+        d.is_empty() || h == d.trim_start_matches('.') || (d.starts_with('.') && h.ends_with(d))
+    })
+}
+
+/// A TCP connection to `host:port`, through hexa's own proxy when it has one.
+fn dial(spec: &Spec, host: &str, port: u16) -> std::io::Result<std::net::TcpStream> {
+    use std::io::Write;
+    let Some(up) = spec.upstream.as_ref().filter(|_| !goes_direct(spec, host)) else {
+        return std::net::TcpStream::connect((host, port));
+    };
+    let addr = up
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/');
+    let addr = addr.rsplit_once('@').map(|(_, a)| a).unwrap_or(addr);
+    let mut s = std::net::TcpStream::connect(addr)?;
+    write!(
+        s,
+        "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n"
+    )?;
+    let head = read_head(&mut s)?;
+    let status = String::from_utf8_lossy(&head.raw)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    if status.split_whitespace().nth(1) != Some("200") {
+        return Err(std::io::Error::other(format!(
+            "upstream proxy refused: {status}"
+        )));
+    }
+    Ok(s)
+}
+
+fn splice<A, B>(a: A, b: B)
+where
+    A: std::io::Read + std::io::Write + Send + 'static + TryCloneStream,
+    B: std::io::Read + std::io::Write + Send + 'static + TryCloneStream,
+{
+    let (Ok(mut a2), Ok(mut b2)) = (a.try_clone_stream(), b.try_clone_stream()) else {
+        return;
+    };
+    let (mut a, mut b) = (a, b);
+    let t = std::thread::spawn(move || {
+        let _ = std::io::copy(&mut a2, &mut b2);
+        b2.shutdown_write();
+    });
+    let _ = std::io::copy(&mut b, &mut a);
+    a.shutdown_write();
+    let _ = t.join();
+}
+
+/// A stream that can be cloned and half-closed, so a splice can run both ways.
+pub trait TryCloneStream: Sized {
+    fn try_clone_stream(&self) -> std::io::Result<Self>;
+    fn shutdown_write(&self);
+}
+
+impl TryCloneStream for std::net::TcpStream {
+    fn try_clone_stream(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn shutdown_write(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+}
+
+#[cfg(unix)]
+impl TryCloneStream for std::os::unix::net::UnixStream {
+    fn try_clone_stream(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn shutdown_write(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+}
+
+/// Answer one connection from inside: let it out to an allowed host, or refuse it.
+#[cfg(unix)]
+fn proxy_one(spec: &Spec, mut client: std::os::unix::net::UnixStream) {
+    use std::io::Write;
+    let Ok(head) = read_head(&mut client) else {
+        return;
+    };
+    let Some((host, port)) = host_port(&head.method, &head.target) else {
+        let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        return;
+    };
+    if !allowed(spec, &host) {
+        let body = format!("hexa: {host} is not in sandbox.allow_hosts (ADR-2611291346)\n");
+        let _ = write!(
+            client,
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        return;
+    }
+    let mut upstream = match dial(spec, &host, port) {
+        Ok(s) => s,
+        Err(e) => {
+            let body = format!("hexa: cannot reach {host}:{port}: {e}\n");
+            let _ = write!(
+                client,
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            return;
+        }
+    };
+    if head.method.eq_ignore_ascii_case("CONNECT") {
+        if client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .is_err()
+        {
+            return;
+        }
+    } else if upstream.write_all(&head.raw).is_err() {
+        return;
+    }
+    splice(client, upstream);
+}
+
+// ── the kernel parts ─────────────────────────────────────────────────────────
+
+#[cfg(target_os = "linux")]
+mod sys {
+    use super::*;
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    const SYS_CREATE_RULESET: libc::c_long = 444;
+    const SYS_ADD_RULE: libc::c_long = 445;
+    const SYS_RESTRICT_SELF: libc::c_long = 446;
+    const CREATE_RULESET_VERSION: u32 = 1;
+    const RULE_PATH_BENEATH: u32 = 1;
+
+    const EXECUTE: u64 = 1 << 0;
+    const WRITE_FILE: u64 = 1 << 1;
+    const READ_FILE: u64 = 1 << 2;
+    const READ_DIR: u64 = 1 << 3;
+    const REMOVE_DIR: u64 = 1 << 4;
+    const REMOVE_FILE: u64 = 1 << 5;
+    const MAKE_CHAR: u64 = 1 << 6;
+    const MAKE_DIR: u64 = 1 << 7;
+    const MAKE_REG: u64 = 1 << 8;
+    const MAKE_SOCK: u64 = 1 << 9;
+    const MAKE_FIFO: u64 = 1 << 10;
+    const MAKE_BLOCK: u64 = 1 << 11;
+    const MAKE_SYM: u64 = 1 << 12;
+    const REFER: u64 = 1 << 13;
+    const TRUNCATE: u64 = 1 << 14;
+    const IOCTL_DEV: u64 = 1 << 15;
+    const FILE_ONLY: u64 = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV;
+    const SCOPE_ABSTRACT_UNIX: u64 = 1 << 0;
+    const SCOPE_SIGNAL: u64 = 1 << 1;
+
+    #[repr(C)]
+    struct RulesetAttr {
+        handled_access_fs: u64,
+        handled_access_net: u64,
+        scoped: u64,
+    }
+
+    #[repr(C, packed)]
+    struct PathBeneath {
+        allowed_access: u64,
+        parent_fd: i32,
+    }
+
+    fn abi() -> i64 {
+        // SAFETY: the version query takes no attribute and no size.
+        unsafe {
+            libc::syscall(
+                SYS_CREATE_RULESET,
+                std::ptr::null::<RulesetAttr>(),
+                0usize,
+                CREATE_RULESET_VERSION,
+            ) as i64
+        }
+    }
+
+    fn handled(abi: i64) -> u64 {
+        let mut fs = EXECUTE
+            | WRITE_FILE
+            | READ_FILE
+            | READ_DIR
+            | REMOVE_DIR
+            | REMOVE_FILE
+            | MAKE_CHAR
+            | MAKE_DIR
+            | MAKE_REG
+            | MAKE_SOCK
+            | MAKE_FIFO
+            | MAKE_BLOCK
+            | MAKE_SYM;
+        if abi >= 2 {
+            fs |= REFER;
+        }
+        if abi >= 3 {
+            fs |= TRUNCATE;
+        }
+        if abi >= 5 {
+            fs |= IOCTL_DEV;
+        }
+        fs
+    }
+
+    /// Whether this kernel has Landlock and lets an unprivileged process make
+    /// a user and network namespace.
+    pub fn probe() -> Availability {
+        let v = abi();
+        if v < 1 {
+            return Availability::Unavailable(format!(
+                "no Landlock in the kernel ({})",
+                std::io::Error::last_os_error()
+            ));
+        }
+        // The probe takes every step the run takes, map writes included: a
+        // gate already inside a confinement can unshare but not write its
+        // maps, and a probe that stopped at unshare called that available.
+        let mut c = std::process::Command::new("true");
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        in_new_namespaces(&mut c);
+        match c.status() {
+            Ok(s) if s.success() => Availability::Available,
+            Ok(s) => Availability::Unavailable(format!("a probe in new namespaces exited {s}")),
+            Err(e) => {
+                Availability::Unavailable(format!("cannot start a process in new namespaces: {e}"))
+            }
+        }
+    }
+
+    fn code_of(s: std::process::ExitStatus) -> i32 {
+        s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+    }
+
+    /// Outside: serve the egress proxy, start the inside process in new
+    /// namespaces, and exit as it does.
+    pub fn run(spec: &Spec, spec_path: &str) -> i32 {
+        let _ = std::fs::remove_file(&spec.sock);
+        let listener = match std::os::unix::net::UnixListener::bind(&spec.sock) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("hexa: confinement proxy {}: {e}", spec.sock.display());
+                return 125;
+            }
+        };
+        let served = spec.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(conn) = conn else { continue };
+                let spec = served.clone();
+                std::thread::spawn(move || proxy_one(&spec, conn));
+            }
+        });
+        let exe = match std::env::current_exe() {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("hexa: confinement launcher: {e}");
+                return 125;
+            }
+        };
+        let mut c = std::process::Command::new(exe);
+        c.arg(VERB).arg("inside").arg(spec_path);
+        in_new_namespaces(&mut c);
+        match c.status() {
+            Ok(s) => code_of(s),
+            Err(e) => {
+                eprintln!("hexa: confinement: cannot start the gate in new namespaces: {e}");
+                125
+            }
+        }
+    }
+
+    /// Start `c` in a new user and network namespace, mapped to this user,
+    /// with loopback up.
+    fn in_new_namespaces(c: &mut std::process::Command) {
+        // Built before the fork: the child writes them with raw syscalls only.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let uid_map = format!("{uid} {uid} 1\n").into_bytes();
+        let gid_map = format!("{gid} {gid} 1\n").into_bytes();
+        let paths = [
+            c"/proc/self/setgroups",
+            c"/proc/self/uid_map",
+            c"/proc/self/gid_map",
+        ];
+        // SAFETY: only async-signal-safe calls (prctl, unshare, open, write,
+        // close, socket, ioctl) run between fork and exec.
+        unsafe {
+            c.pre_exec(move || {
+                libc::prctl(
+                    libc::PR_SET_PDEATHSIG,
+                    libc::SIGKILL as libc::c_ulong,
+                    0,
+                    0,
+                    0,
+                );
+                if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                for (p, body) in
+                    paths
+                        .iter()
+                        .zip([b"deny".as_slice(), uid_map.as_slice(), gid_map.as_slice()])
+                {
+                    let fd = libc::open(p.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                    if fd < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let n = libc::write(fd, body.as_ptr() as *const libc::c_void, body.len());
+                    libc::close(fd);
+                    if n < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                lo_up()
+            });
+        }
+    }
+
+    /// Bring loopback up in this network namespace.
+    unsafe fn lo_up() -> std::io::Result<()> {
+        let s = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
+        if s < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut req: libc::ifreq = std::mem::zeroed();
+        for (i, b) in b"lo".iter().enumerate() {
+            req.ifr_name[i] = *b as libc::c_char;
+        }
+        req.ifr_ifru.ifru_flags =
+            (libc::IFF_UP | libc::IFF_LOOPBACK | libc::IFF_RUNNING) as libc::c_short;
+        let r = libc::ioctl(s, libc::SIOCSIFFLAGS as _, &req);
+        libc::close(s);
+        if r != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn open_path(p: &Path, follow: bool) -> Option<i32> {
+        let c = CString::new(p.as_os_str().as_bytes()).ok()?;
+        let flags = libc::O_PATH | libc::O_CLOEXEC | if follow { 0 } else { libc::O_NOFOLLOW };
+        // SAFETY: a valid NUL-terminated path.
+        let fd = unsafe { libc::open(c.as_ptr(), flags) };
+        (fd >= 0).then_some(fd)
+    }
+
+    fn add_rule(ruleset: i32, path: &Path, access: u64, follow: bool) {
+        let Ok(meta) = (if follow {
+            std::fs::metadata(path)
+        } else {
+            std::fs::symlink_metadata(path)
+        }) else {
+            return;
+        };
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        let access = if meta.is_dir() {
+            access
+        } else {
+            access & FILE_ONLY
+        };
+        if access == 0 {
+            return;
+        }
+        let Some(fd) = open_path(path, follow) else {
+            return;
+        };
+        let rule = PathBeneath {
+            allowed_access: access,
+            parent_fd: fd,
+        };
+        // SAFETY: the rule outlives the call; the fd is ours.
+        unsafe {
+            libc::syscall(
+                SYS_ADD_RULE,
+                ruleset,
+                RULE_PATH_BENEATH,
+                &rule as *const PathBeneath,
+                0u32,
+            );
+            libc::close(fd);
+        }
+    }
+
+    /// Read rules for everything under `dir` except the denied paths:
+    /// where nothing below is denied, one rule; otherwise one per entry,
+    /// leaving the denied ones out. Symlinks get no rule of their own: what
+    /// they point to is governed by its own.
+    fn add_reads(ruleset: i32, dir: &Path, deny: &[PathBuf], read: u64, follow: bool) {
+        if deny.iter().any(|d| d == dir) {
+            return;
+        }
+        let below: Vec<PathBuf> = deny
+            .iter()
+            .filter(|d| d.starts_with(dir) && *d != dir)
+            .cloned()
+            .collect();
+        if below.is_empty() {
+            add_rule(ruleset, dir, read, follow);
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                add_reads(ruleset, &p, &below, read, false);
+            } else if !below.contains(&p) {
+                add_rule(ruleset, &p, read, false);
+            }
+        }
+    }
+
+    fn ruleset(spec: &Spec) -> std::io::Result<i32> {
+        let v = abi();
+        let fs = handled(v);
+        let attr = RulesetAttr {
+            handled_access_fs: fs,
+            handled_access_net: 0,
+            scoped: if v >= 6 {
+                SCOPE_ABSTRACT_UNIX | SCOPE_SIGNAL
+            } else {
+                0
+            },
+        };
+        let size = if v >= 6 {
+            24
+        } else if v >= 4 {
+            16
+        } else {
+            8
+        };
+        // SAFETY: attr is valid for `size` bytes.
+        let rs = unsafe {
+            libc::syscall(
+                SYS_CREATE_RULESET,
+                &attr as *const RulesetAttr,
+                size as usize,
+                0u32,
+            )
+        } as i32;
+        if rs < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let read = (EXECUTE | READ_FILE | READ_DIR) & fs;
+        let deny: Vec<PathBuf> = spec
+            .deny_read
+            .iter()
+            .filter_map(|d| std::fs::canonicalize(d).ok())
+            .collect();
+        add_reads(rs, Path::new("/"), &deny, read, true);
+        for w in &spec.writable {
+            let Ok(w) = std::fs::canonicalize(w) else {
+                continue;
+            };
+            if deny.iter().any(|d| w.starts_with(d)) {
+                continue;
+            }
+            add_rule(rs, &w, fs, true);
+        }
+        for dev in [
+            "/dev/null",
+            "/dev/zero",
+            "/dev/full",
+            "/dev/random",
+            "/dev/urandom",
+            "/dev/tty",
+            "/dev/ptmx",
+            "/dev/pts",
+        ] {
+            add_rule(
+                rs,
+                Path::new(dev),
+                (READ_FILE | WRITE_FILE | TRUNCATE | IOCTL_DEV | READ_DIR) & fs,
+                true,
+            );
+        }
+        Ok(rs)
+    }
+
+    /// Inside the namespaces: forward loopback to the proxy socket, then run
+    /// the gate under Landlock.
+    pub fn inside(spec: &Spec) -> i32 {
+        let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("hexa: confinement forwarder: {e}");
+                return 125;
+            }
+        };
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        let sock = spec.sock.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(conn) = conn else { continue };
+                let sock = sock.clone();
+                std::thread::spawn(move || {
+                    if let Ok(up) = std::os::unix::net::UnixStream::connect(&sock) {
+                        splice(conn, up);
+                    }
+                });
+            }
+        });
+        let rs = match ruleset(spec) {
+            Ok(rs) => rs,
+            Err(e) => {
+                eprintln!("hexa: confinement: Landlock rules: {e}");
+                return 125;
+            }
+        };
+        let proxy = format!("http://127.0.0.1:{port}");
+        let mut c = std::process::Command::new("bash");
+        c.arg("-c")
+            .arg(format!("set -o pipefail; {}", spec.shell))
+            .current_dir(&spec.dir);
+        for k in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ] {
+            c.env(k, &proxy);
+        }
+        c.env("NO_PROXY", "localhost").env("no_proxy", "localhost");
+        // SAFETY: prctl and landlock_restrict_self are async-signal-safe syscalls.
+        unsafe {
+            c.pre_exec(move || {
+                libc::prctl(
+                    libc::PR_SET_PDEATHSIG,
+                    libc::SIGKILL as libc::c_ulong,
+                    0,
+                    0,
+                    0,
+                );
+                if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::syscall(SYS_RESTRICT_SELF, rs, 0u32) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let status = c.status();
+        // SAFETY: our own descriptor.
+        unsafe { libc::close(rs) };
+        match status {
+            Ok(s) => code_of(s),
+            Err(e) => {
+                eprintln!("hexa: confinement: cannot start bash under Landlock: {e}");
+                126
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod sys {
+    use super::*;
+
+    pub fn probe() -> Availability {
+        Availability::Unavailable("Landlock is Linux's".into())
+    }
+
+    pub fn run(_spec: &Spec, _spec_path: &str) -> i32 {
+        eprintln!("hexa: the landlock adapter runs only on Linux");
+        125
+    }
+
+    pub fn inside(_spec: &Spec) -> i32 {
+        125
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connect_target_and_an_absolute_url_name_their_host_and_port() {
+        assert_eq!(
+            host_port("CONNECT", "crates.io:443"),
+            Some(("crates.io".into(), 443))
+        );
+        assert_eq!(
+            host_port("GET", "http://127.0.0.1:8080/x"),
+            Some(("127.0.0.1".into(), 8080))
+        );
+        assert_eq!(
+            host_port("GET", "http://example.org/x"),
+            Some(("example.org".into(), 80))
+        );
+        assert_eq!(host_port("CONNECT", "[::1]:443"), Some(("::1".into(), 443)));
+        assert_eq!(host_port("GET", "/relative"), None);
+    }
+
+    #[test]
+    fn only_a_named_host_goes_out() {
+        let spec = Spec {
+            shell: String::new(),
+            dir: PathBuf::new(),
+            tmp: PathBuf::new(),
+            writable: vec![],
+            deny_read: vec![],
+            allow_hosts: vec!["crates.io".into()],
+            sock: PathBuf::new(),
+            upstream: None,
+            direct: vec![".internal".into()],
+        };
+        assert!(allowed(&spec, "crates.io"));
+        assert!(allowed(&spec, "CRATES.IO."));
+        assert!(!allowed(&spec, "static.crates.io"));
+        assert!(
+            !allowed(&spec, "127.0.0.1"),
+            "the host's loopback is not the confinement's"
+        );
+        assert!(
+            goes_direct(&spec, "127.0.0.1")
+                && goes_direct(&spec, "a.internal")
+                && !goes_direct(&spec, "crates.io")
+        );
+    }
+}

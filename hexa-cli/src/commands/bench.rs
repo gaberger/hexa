@@ -231,8 +231,20 @@ async fn run_one(fx: &Fixture, arm: &str, model: Option<&str>) -> ArmResult {
     let r = hexa_exec::execute_direct(task).await;
     let wall_ms = t0.elapsed().as_millis();
 
+    // The fixture's oracle, run by the bench itself on the tree the run left,
+    // confined like every gate (ADR-2611291346): the verdict is the oracle's,
+    // whether or not the loop reached its own evidence step. With no worktree
+    // left behind, the run changed nothing, and the oracle reads the checkout.
+    let outcome_tree = auto_branches()
+        .difference(&auto_before)
+        .find_map(|b| worktree_path_for(b))
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let (oracle_ok, _) = hexa_exec::direct_exec::run_evidence(&fx.oracle.command, &outcome_tree).await;
+
     let ok = r.ok;
-    let ev = r.evidence_passed;
+    let ev = oracle_ok;
     let attempts = r.attempts as u64;
     let err = r.error.as_deref().unwrap_or("");
     let (did_edit, reason) = classify(ok, ev, err);

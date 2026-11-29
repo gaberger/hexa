@@ -106,12 +106,27 @@ pub struct ConfinementPolicy {
     pub container: Option<ContainerSpec>,
 }
 
-/// One command to start: the shell text, where, and its run's temporary directory.
+/// One command to start: the shell text, where, its run's temporary
+/// directory, and the whole environment it starts with: the caller's
+/// variables the policy keeps, and the ones hexa sets on this command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateCommand {
     pub shell: String,
     pub dir: PathBuf,
     pub tmp: PathBuf,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+}
+
+impl GateCommand {
+    /// The run's control directory, beside `tmp`: the adapter's own, never
+    /// writable to the command.
+    pub fn ctl(&self) -> PathBuf {
+        self.tmp
+            .parent()
+            .map(|p| p.join("ctl"))
+            .unwrap_or_else(|| self.tmp.join("ctl"))
+    }
 }
 
 /// Whether an adapter can confine on this machine now.
@@ -131,7 +146,11 @@ pub struct ConfinementError {
 
 impl std::fmt::Display for ConfinementError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {} (setting: {})", self.code, self.reason, self.setting)
+        write!(
+            f,
+            "{}: {} (setting: {})",
+            self.code, self.reason, self.setting
+        )
     }
 }
 
@@ -176,81 +195,282 @@ pub enum Confined {
 }
 
 impl Confined {
+    /// Whether hexa confined the run itself, with a kernel or container adapter.
     pub fn is_confined(&self) -> bool {
-        false
+        matches!(self, Confined::By(_))
     }
+}
+
+/// `~` and `~/…` under `home`; anything else as written.
+fn expand_home(p: &str, home: &Path) -> PathBuf {
+    if p == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = p.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(p)
+    }
+}
+
+fn push_unique<T: PartialEq>(v: &mut Vec<T>, x: T) {
+    if !v.contains(&x) {
+        v.push(x);
+    }
+}
+
+/// Whether `name` matches `pattern`, where a trailing `*` matches a prefix.
+fn env_matches(pattern: &str, name: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => pattern == name,
+    }
+}
+
+/// Whether `host` is loopback: `localhost`, `127.0.0.0/8` or `::1`.
+fn is_loopback(host: &str) -> bool {
+    let h = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    h == "localhost"
+        || h == "::1"
+        || h.split('.').next() == Some("127") && h.split('.').count() == 4
 }
 
 /// The policy for `config`, with the defaults of decision 2 and the default
 /// adapter of decision 9.
-pub fn resolve_policy(config: &SandboxConfig, worktree: &Path, caches: &[PathBuf], home: &Path) -> ConfinementPolicy {
-    let _ = (config, worktree, caches, home);
+pub fn resolve_policy(
+    config: &SandboxConfig,
+    worktree: &Path,
+    caches: &[PathBuf],
+    home: &Path,
+) -> ConfinementPolicy {
+    let named = config
+        .adapter
+        .as_deref()
+        .is_some_and(|a| !a.trim().is_empty());
+    let adapter = if named {
+        config
+            .adapter
+            .clone()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    } else {
+        "auto".to_string()
+    };
+    let env = if config.env_allow.iter().any(|e| e.trim() == "*") {
+        EnvPolicy::Inherited
+    } else {
+        let mut names: Vec<String> = DEFAULT_ENV.iter().map(|s| s.to_string()).collect();
+        for e in &config.env_allow {
+            push_unique(&mut names, e.trim().to_string());
+        }
+        EnvPolicy::Allow(names)
+    };
+    let mut allow_hosts = Vec::new();
+    for h in &config.allow_hosts {
+        let h = h.trim().to_ascii_lowercase();
+        if !h.is_empty() {
+            push_unique(&mut allow_hosts, h);
+        }
+    }
+    let mut writable = vec![worktree.to_path_buf()];
+    for c in caches {
+        push_unique(&mut writable, c.clone());
+    }
+    for w in &config.write_allow {
+        push_unique(&mut writable, expand_home(w.trim(), home));
+    }
+    let mut deny_read: Vec<PathBuf> = DEFAULT_DENY_READ
+        .iter()
+        .map(|p| expand_home(p, home))
+        .collect();
+    for d in &config.deny_read {
+        push_unique(&mut deny_read, expand_home(d.trim(), home));
+    }
     ConfinementPolicy {
-        adapter: String::new(),
-        named: false,
-        env: EnvPolicy::Allow(Vec::new()),
-        allow_hosts: Vec::new(),
-        writable: Vec::new(),
-        deny_read: Vec::new(),
-        container: None,
+        adapter,
+        named,
+        env,
+        allow_hosts,
+        writable,
+        deny_read,
+        container: config.container.clone(),
     }
 }
 
 impl ConfinementPolicy {
     /// Whether the variable `name` reaches the command.
     pub fn keeps(&self, name: &str) -> bool {
-        let _ = name;
-        true
+        match &self.env {
+            EnvPolicy::Inherited => true,
+            EnvPolicy::Allow(names) => names.iter().any(|p| env_matches(p, name)),
+        }
     }
 
     /// The variables of `vars` that reach the command.
-    pub fn env_from<I: IntoIterator<Item = (String, String)>>(&self, vars: I) -> Vec<(String, String)> {
-        vars.into_iter().collect()
+    pub fn env_from<I: IntoIterator<Item = (String, String)>>(
+        &self,
+        vars: I,
+    ) -> Vec<(String, String)> {
+        vars.into_iter().filter(|(k, _)| self.keeps(k)).collect()
     }
 
     pub fn env_inherited(&self) -> bool {
-        false
+        self.env == EnvPolicy::Inherited
     }
 
-    /// Whether a connection to `host` is let through (loopback always is).
+    /// Whether a connection to `host` is let through: loopback inside the
+    /// confinement always is, any other host only when `allow_hosts` names it.
     pub fn allows_host(&self, host: &str) -> bool {
-        let _ = host;
-        true
+        is_loopback(host) || self.proxy_allows(host)
+    }
+
+    /// Whether the egress proxy lets a connection to `host` out. Only
+    /// `allow_hosts` counts: the host's loopback is not the confinement's.
+    pub fn proxy_allows(&self, host: &str) -> bool {
+        let h = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        self.allow_hosts.contains(&h)
     }
 
     /// This policy with `hosts` added to `allow_hosts`, for one process alone (decision 6).
     pub fn with_hosts(&self, hosts: &[String]) -> ConfinementPolicy {
-        let _ = hosts;
-        self.clone()
+        let mut p = self.clone();
+        for h in hosts {
+            let h = h.trim().to_ascii_lowercase();
+            if !h.is_empty() {
+                push_unique(&mut p.allow_hosts, h);
+            }
+        }
+        p
+    }
+
+    /// This policy with `vars` added to the environment allowlist, for one
+    /// process alone: names hexa itself sets on the command.
+    pub fn with_env(&self, vars: &[&str]) -> ConfinementPolicy {
+        let mut p = self.clone();
+        if let EnvPolicy::Allow(names) = &mut p.env {
+            for v in vars {
+                push_unique(names, v.to_string());
+            }
+        }
+        p
     }
 
     /// What a run under this policy and `resolution` records.
     pub fn confined_as(&self, resolution: &Resolution) -> ConfinedAs {
-        ConfinedAs { confined: resolution.confined.clone(), env_inherited: false, note: None }
+        ConfinedAs {
+            confined: resolution.confined.clone(),
+            env_inherited: self.env_inherited(),
+            note: resolution.note.clone(),
+        }
+    }
+}
+
+/// The adapter `auto` tries on `platform`, if any.
+fn platform_adapter(platform: Platform) -> Option<&'static str> {
+    match platform {
+        Platform::Linux => Some("landlock"),
+        Platform::MacOs => Some("sandbox-exec"),
+        Platform::Other => None,
     }
 }
 
 /// The adapter for `policy` on `platform`, given each adapter's probe
-/// (decisions 3, 4 and 8).
+/// (decisions 3, 4 and 8). Under managed mode with no adapter named, hexa
+/// wraps with none and records that the harness confines.
 pub fn resolve_adapter(
     policy: &ConfinementPolicy,
     platform: Platform,
     managed: bool,
     probe: &dyn Fn(&str) -> Availability,
 ) -> Result<Resolution, ConfinementError> {
-    let _ = (policy, platform, managed, probe);
-    Ok(Resolution { adapter: "none".into(), confined: String::new(), note: None })
+    let name = policy.adapter.as_str();
+    if !ADAPTER_NAMES.contains(&name) {
+        return Err(ConfinementError {
+            code: "unknown-adapter".into(),
+            reason: format!(
+                "`{name}` is not an adapter; the accepted names are {}",
+                ADAPTER_NAMES.join(", ")
+            ),
+            setting: "sandbox.adapter".into(),
+        });
+    }
+    if managed && !policy.named {
+        return Ok(Resolution {
+            adapter: "none".into(),
+            confined: HARNESS.into(),
+            note: None,
+        });
+    }
+    match name {
+        "none" => Ok(Resolution {
+            adapter: "none".into(),
+            confined: "none".into(),
+            note: None,
+        }),
+        "auto" => {
+            let Some(a) = platform_adapter(platform) else {
+                return Ok(Resolution {
+                    adapter: "none".into(),
+                    confined: "none".into(),
+                    note: Some("confinement: none (auto: no adapter for this platform)".into()),
+                });
+            };
+            match probe(a) {
+                Availability::Available => Ok(Resolution {
+                    adapter: a.into(),
+                    confined: a.into(),
+                    note: None,
+                }),
+                Availability::Unavailable(reason) => Ok(Resolution {
+                    adapter: "none".into(),
+                    confined: "none".into(),
+                    note: Some(format!(
+                        "confinement: none (auto: {a} unavailable: {reason})"
+                    )),
+                }),
+            }
+        }
+        named => match probe(named) {
+            Availability::Available => Ok(Resolution {
+                adapter: named.into(),
+                confined: named.into(),
+                note: None,
+            }),
+            Availability::Unavailable(reason) => Err(ConfinementError {
+                code: "confinement-unavailable".into(),
+                reason: format!("{named} cannot confine here: {reason}"),
+                setting: "sandbox.adapter".into(),
+            }),
+        },
+    }
 }
 
 impl ConfinedAs {
-    /// What follows `Gate: <evidence> (` in a commit's trailer.
+    /// What a commit's `Gate:` trailer and a run's result say: `confined: <adapter>`,
+    /// and `; env: inherited` when the whole environment was handed over.
     pub fn trailer(&self) -> String {
-        String::new()
+        if self.env_inherited {
+            format!("confined: {}; env: inherited", self.confined)
+        } else {
+            format!("confined: {}", self.confined)
+        }
     }
 }
 
 /// A record's `confined` value, read; a missing or unknown one is [`Confined::Unknown`].
 pub fn read_confined(value: Option<&str>) -> Confined {
-    let _ = value;
-    Confined::By(String::new())
+    match value.map(str::trim) {
+        Some("none") => Confined::Unconfined,
+        Some(REMOTE) => Confined::Remote,
+        Some(HARNESS) => Confined::Harness,
+        Some(a @ ("landlock" | "container" | "sandbox-exec")) => Confined::By(a.to_string()),
+        _ => Confined::Unknown,
+    }
 }

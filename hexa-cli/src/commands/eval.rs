@@ -407,6 +407,9 @@ struct Sandbox {
     repo: PathBuf,
     path_env: String,
     keep: bool,
+    /// The project whose `sandbox` section confines the scenario's commands:
+    /// the caller's (ADR-2611291346 §6).
+    config_root: Option<PathBuf>,
 }
 
 impl Drop for Sandbox {
@@ -418,31 +421,72 @@ impl Drop for Sandbox {
 }
 
 impl Sandbox {
-    /// Every command in the sandbox: the binary under test first on PATH,
-    /// a fixed git identity, no forge credentials, and no hexa session of
-    /// the caller's leaking in.
-    fn cmd(&self, program: &str) -> Command {
-        let mut c = Command::new(program);
-        c.current_dir(&self.repo)
-            .env("PATH", &self.path_env)
-            .env("GIT_AUTHOR_NAME", "hexa-eval")
-            .env("GIT_AUTHOR_EMAIL", "hexa-eval@localhost")
-            .env("GIT_COMMITTER_NAME", "hexa-eval")
-            .env("GIT_COMMITTER_EMAIL", "hexa-eval@localhost")
-            .env("GH_TOKEN", DEAD_TOKEN)
-            .env("GITHUB_TOKEN", DEAD_TOKEN)
-            .env("GH_CONFIG_DIR", self.base.join("gh"))
-            .env("HEXA_NO_CLAUDE_MODS", "1");
-        for (k, _) in std::env::vars_os() {
-            if !inherited(&k.to_string_lossy()) {
-                c.env_remove(&k);
+    /// What hexa sets on every command in the sandbox: the binary under test
+    /// first on PATH, a fixed git identity, no forge credentials, and no
+    /// hexa session of the caller's leaking in. The confinement's allowlist
+    /// keeps the rest of the caller's environment out (ADR-2611291346 §2).
+    fn env(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = [
+            ("PATH", self.path_env.clone()),
+            ("GIT_AUTHOR_NAME", "hexa-eval".to_string()),
+            ("GIT_AUTHOR_EMAIL", "hexa-eval@localhost".to_string()),
+            ("GIT_COMMITTER_NAME", "hexa-eval".to_string()),
+            ("GIT_COMMITTER_EMAIL", "hexa-eval@localhost".to_string()),
+            ("GH_TOKEN", DEAD_TOKEN.to_string()),
+            ("GITHUB_TOKEN", DEAD_TOKEN.to_string()),
+            ("GH_CONFIG_DIR", self.base.join("gh").display().to_string()),
+            ("HEXA_NO_CLAUDE_MODS", "1".to_string()),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+        .into();
+        for (k, val) in std::env::vars() {
+            if k == "HEXA_HOME" && inherited(&k) {
+                v.push((k, val));
             }
         }
-        c
+        v
+    }
+
+    fn extra(&self) -> hexa_exec::confine::Extra {
+        hexa_exec::confine::Extra {
+            env: self.env(),
+            config_root: self.config_root.clone(),
+            writable: vec![self.base.clone()],
+            ..Default::default()
+        }
+    }
+
+    /// The model process's own: the setup's policy, plus the inference
+    /// endpoint's host, the variables that reach it and the CLI's login
+    /// (ADR-2611291346 §6). Nothing else in the scenario gets them.
+    fn model_extra(&self) -> hexa_exec::confine::Extra {
+        let mut x = self.extra();
+        x.hosts.push(hexa_infer::delegate_endpoint_host());
+        for (k, v) in std::env::vars() {
+            if hexa_infer::delegate_env(&k) {
+                x.env.push((k, v));
+            }
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let login = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home.join(".claude"));
+        x.writable.push(login);
+        x.writable.push(home.join(".claude.json"));
+        x
+    }
+
+    /// `shell` in the repository, confined.
+    fn confined(&self, shell: &str, extra: &hexa_exec::confine::Extra) -> anyhow::Result<(Command, hexa_exec::confine::RunDirs)> {
+        let run = hexa_exec::confine::gate_command_with(shell, &self.repo, extra).map_err(|e| anyhow!("{e}"))?;
+        if let Some(n) = &run.confined.note {
+            eprintln!("{n}");
+        }
+        let (c, _, dirs) = run.into_std();
+        Ok((c, dirs))
     }
 
     fn sh(&self, step: &str) -> anyhow::Result<String> {
-        let out = self.cmd("sh").args(["-c", step]).output()?;
+        let (mut c, _dirs) = self.confined(step, &self.extra())?;
+        let out = c.stdin(Stdio::null()).output()?;
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         if !out.status.success() {
             bail!("`{step}` exited {}:\n{}", out.status.code().unwrap_or(-1), tail(&text, 20));
@@ -489,7 +533,7 @@ fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn build(name: &str, d: &Path, s: &Scenario, hexa: &Path, keep: bool) -> anyhow::Result<Sandbox> {
+fn build(name: &str, d: &Path, s: &Scenario, hexa: &Path, keep: bool, config_root: &Path) -> anyhow::Result<Sandbox> {
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.f");
     let base = std::env::temp_dir().join(format!("hexa-eval-{name}-{}-{stamp}", std::process::id()));
     let bin = base.join("bin");
@@ -499,7 +543,7 @@ fn build(name: &str, d: &Path, s: &Scenario, hexa: &Path, keep: bool) -> anyhow:
     #[cfg(not(unix))]
     std::fs::copy(hexa, bin.join("hexa"))?;
     let path_env = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let sb = Sandbox { repo: base.join("repo"), base, path_env, keep };
+    let sb = Sandbox { repo: base.join("repo"), base, path_env, keep, config_root: Some(config_root.to_path_buf()) };
     copy_tree(&d.join("fixture"), &sb.repo).with_context(|| format!("{name}: copying the fixture"))?;
     for step in [
         "git init -q -b main",
@@ -519,15 +563,14 @@ fn build(name: &str, d: &Path, s: &Scenario, hexa: &Path, keep: bool) -> anyhow:
 
 /// Run the outcome command. `(passed, output tail)`.
 fn check_outcome(s: &Scenario, repo: &Path, sb: Option<&Sandbox>) -> anyhow::Result<(bool, String)> {
-    let mut c = match sb {
-        Some(sb) => sb.cmd("sh"),
-        None => {
-            let mut c = Command::new("sh");
-            c.current_dir(repo);
-            c
+    // Confined, like every gate (ADR-2611291346 §6).
+    let out = match sb {
+        Some(sb) => {
+            let (mut c, _dirs) = sb.confined(&s.outcome, &sb.extra())?;
+            c.stdin(Stdio::null()).output().context("running the outcome command")?
         }
+        None => hexa_exec::confine::output_blocking(&s.outcome, repo).map_err(|e| anyhow!("running the outcome command: {e}"))?.0,
     };
-    let out = c.args(["-c", &s.outcome]).output().context("running the outcome command")?;
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     Ok((out.status.success(), tail(&text, 10)))
 }
@@ -580,7 +623,7 @@ fn dry_run(picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs) -> anyhow::Re
     let mut failed = 0;
     for (name, d) in picked {
         let built = load(d).and_then(|s| {
-            let sb = build(name, d, &s, hexa, a.keep)?;
+            let sb = build(name, d, &s, hexa, a.keep, &root())?;
             if s.outcome_fails_at_start {
                 let (passed, out) = check_outcome(&s, &sb.repo, Some(&sb))?;
                 if passed {
@@ -1062,10 +1105,10 @@ fn one_scenario(
     let tpath = transcripts.join(format!("{tag}.jsonl"));
     let stdout = create_output(&tpath)?;
     let stderr = create_output(&transcripts.join(format!("{tag}.stderr")))?;
-    let sb = build(name, d, s, hexa, side.keep)?;
-    let mut child = sb
-        .cmd("claude")
-        .args(claude_args(s, side.model.as_deref()))
+    let sb = build(name, d, s, hexa, side.keep, &root())?;
+    let model = format!("claude {}", claude_args(s, side.model.as_deref()).iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" "));
+    let (mut c, _dirs) = sb.confined(&model, &sb.model_extra())?;
+    let mut child = c
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)

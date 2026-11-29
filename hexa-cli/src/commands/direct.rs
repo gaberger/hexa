@@ -637,6 +637,38 @@ async fn gate(
         };
     }
 
+    // What the gate runs under, decided before anything runs (ADR-2611291346
+    // §4, §8): a named adapter that cannot confine refuses here; auto's note,
+    // when it found nothing, is the first line the run prints.
+    let confined = match &remote {
+        Some(_) => hexa_exec::confine::remote(),
+        None => match hexa_exec::confine::confined_as(&root) {
+            Ok(c) => c,
+            Err(e) => {
+                let field = match e.setting.as_str() {
+                    "sandbox.allow_hosts" => "sandbox.allow_hosts",
+                    "sandbox" => "sandbox",
+                    _ => "sandbox.adapter",
+                };
+                let code = match e.code.as_str() {
+                    "unknown-adapter" => "unknown-adapter",
+                    "bad-sandbox" => "bad-sandbox",
+                    "confinement-unsupported" => "confinement-unsupported",
+                    _ => "confinement-unavailable",
+                };
+                let hint = format!("fix {} in .hexa/project.json, or name an adapter that can confine here; nothing was run", e.setting);
+                return gate_failed(base, *GateFailure::new(code, e.to_string(), hint, Some(field), false), uncounted, false);
+            }
+        },
+    };
+    if let Some(note) = &confined.note {
+        println!("{note}");
+    }
+    base["confined"] = json!(confined.confined);
+    if confined.env_inherited {
+        base["env"] = json!("inherited");
+    }
+
     crate::commands::loop_cmd::note_run_gate(&evidence, "build", None);
     if uncounted {
         crate::commands::loop_cmd::note_gate_uncounted(&evidence);
@@ -674,6 +706,7 @@ async fn gate(
         &logged,
         started_at,
         u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
+        Some(&confined),
     );
     crate::commands::events::step_end("gate");
     let done = match outcome {
