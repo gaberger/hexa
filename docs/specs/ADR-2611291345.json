@@ -7,7 +7,7 @@
     "sha256": "35f94c9b20f2757abf40819ccd937774d71cdbb0cba487c68e1dd3bbe205bb08"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2611291345_spec.rs": "ea0f919e13c5322877ee052e72b9e4ff6cfb68ab1f1da68dc8e88718e9edefef",
+    "hexa-cli/tests/adr_2611291345_spec.rs": "74e343ccc937aec8312dcf7f8617688560a26e0537711b74ff5c860661ba6c80",
     "hexa-core/tests/adr_2611291345_spec.rs": "aaef68c18bd125175cf96d47ebae9a5cb6c9f46a61df364aaf8043ca926e0687"
   },
   "specs": [
@@ -296,6 +296,17 @@
       "then": "it stops after the run that brings the spend to $0.90 or before the one that would pass $1.00, records the runs it made, and says the budget stopped it; no run starts once the budget is reached",
       "test": "hexa-cli/tests/adr_2611291345_spec.rs::s22_a_real_run_stops_at_the_daily_budget_checked_before_every_run",
       "red": "80c6f6b"
+    }
+  ],
+  "amendments": [
+    {
+      "at": "2026-11-29T23:56:15.783230870+00:00",
+      "base_commit": "80c6f6b968698009aa3f0845146da921724b60e5",
+      "by": "G",
+      "file": "hexa-cli/tests/adr_2611291345_spec.rs",
+      "from": "ea0f919e13c5322877ee052e72b9e4ff6cfb68ab1f1da68dc8e88718e9edefef",
+      "reason": "A gate now runs the model confined (ADR-2611291346 §6): the stand-in claude's run log moves into the login directory (CLAUDE_CONFIG_DIR), the one place outside the scenario's repository the model may write. Every scenario and assertion is unchanged.",
+      "to": "74e343ccc937aec8312dcf7f8617688560a26e0537711b74ff5c860661ba6c80"
     }
   ]
 }

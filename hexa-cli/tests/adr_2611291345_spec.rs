@@ -122,14 +122,24 @@ fn transcript(dir: &Path, cost: f64) -> PathBuf {
 }
 
 /// A stand-in `claude`. Each run appends its working directory to `log`;
-/// odd-numbered runs make the outcome pass by creating `done`.
+/// odd-numbered runs make the outcome pass by creating `done`. The log is
+/// in `login`, the directory hexa is told holds claude's login
+/// (`CLAUDE_CONFIG_DIR`): the one place outside the scenario's repository a
+/// confined model may write (ADR-2611291346 §6).
 struct Stub {
     _bin: tempfile::TempDir,
     path: String,
+    login: PathBuf,
     log: PathBuf,
 }
 
 impl Stub {
+    /// What a run of hexa needs to find this stub: `PATH`, and the login
+    /// directory its log is in.
+    fn env(&self) -> Vec<(&'static str, String)> {
+        vec![("PATH", self.path.clone()), ("CLAUDE_CONFIG_DIR", self.login.display().to_string())]
+    }
+
     fn runs(&self) -> Vec<String> {
         std::fs::read_to_string(&self.log).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default()
     }
@@ -138,7 +148,9 @@ impl Stub {
 fn stub_claude(cost: f64) -> Stub {
     let bin = tempfile::tempdir().unwrap();
     let t = transcript(bin.path(), cost);
-    let log = bin.path().join("runs.log");
+    let login = bin.path().join("login");
+    std::fs::create_dir_all(&login).unwrap();
+    let log = login.join("runs.log");
     let p = bin.path().join("claude");
     std::fs::write(
         &p,
@@ -155,7 +167,7 @@ fn stub_claude(cost: f64) -> Stub {
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default());
-    Stub { _bin: bin, path, log }
+    Stub { _bin: bin, path, login, log }
 }
 
 fn parse(stdout: &str) -> Value {
@@ -186,7 +198,7 @@ fn s01_repeat_runs_each_scenario_n_times_from_a_fresh_repository_and_keeps_every
     write_scenario(&h.scenarios(), "s1", 0.5);
     write_scenario(&h.scenarios(), "s2", 0.5);
     let stub = stub_claude(0.25);
-    let o = h.hexa(&["eval", "run", "--repeat", "3", "--model", "stand-in"], &[("PATH", stub.path.clone())]);
+    let o = h.hexa(&["eval", "run", "--repeat", "3", "--model", "stand-in"], &stub.env());
     assert_eq!(o.code, 0, "{}", o.all);
 
     let runs = stub.runs();
@@ -235,7 +247,7 @@ fn s02_a_repeat_outside_1_to_20_is_refused_before_anything_runs() {
     write_scenario(&h.scenarios(), "s2", 0.5);
     let stub = stub_claude(0.25);
     for n in ["0", "21"] {
-        let o = h.hexa(&["eval", "run", "--repeat", n, "--model", "stand-in"], &[("PATH", stub.path.clone())]);
+        let o = h.hexa(&["eval", "run", "--repeat", n, "--model", "stand-in"], &stub.env());
         assert_ne!(o.code, 0, "--repeat {n}: {}", o.all);
         assert!(o.all.contains("bad-repeat"), "--repeat {n}: {}", o.all);
         assert!(o.all.contains("repeat"), "--repeat {n} names the field: {}", o.all);
@@ -536,7 +548,7 @@ fn s10_an_aa_baseline_writes_a_noise_floor_naming_what_it_measured() {
     write_scenario(&h.scenarios(), "s1", 0.5);
     write_scenario(&h.scenarios(), "s2", 0.5);
     let stub = stub_claude(0.25);
-    let o = h.hexa(&["eval", "baseline", "--aa", "--repeat", "3", "--model", "stand-in"], &[("PATH", stub.path.clone())]);
+    let o = h.hexa(&["eval", "baseline", "--aa", "--repeat", "3", "--model", "stand-in"], &stub.env());
     assert_eq!(o.code, 0, "{}", o.all);
     assert_eq!(stub.runs().len(), 12, "two sides × two scenarios × 3 runs: {:?}", stub.runs());
 
@@ -571,7 +583,7 @@ fn s11_an_aa_baseline_refuses_to_run_with_one_run_per_side() {
     write_scenario(&h.scenarios(), "s1", 0.5);
     write_scenario(&h.scenarios(), "s2", 0.5);
     let stub = stub_claude(0.25);
-    let o = h.hexa(&["eval", "baseline", "--aa", "--repeat", "1", "--model", "stand-in"], &[("PATH", stub.path.clone())]);
+    let o = h.hexa(&["eval", "baseline", "--aa", "--repeat", "1", "--model", "stand-in"], &stub.env());
     assert_ne!(o.code, 0, "{}", o.all);
     assert!(o.all.contains("too-few-runs"), "{}", o.all);
     assert!(!h.scenarios().join("baselines/noise-floor-stand-in.json").exists());
@@ -614,7 +626,7 @@ fn s21_dry_run_prints_the_number_of_runs_and_the_cost_ceiling_and_spends_nothing
         write_scenario(&h.scenarios(), s, 0.5);
     }
     let stub = stub_claude(0.25);
-    let o = h.hexa(&["eval", "run", "--repeat", "5", "--dry-run"], &[("PATH", stub.path.clone())]);
+    let o = h.hexa(&["eval", "run", "--repeat", "5", "--dry-run"], &stub.env());
     assert_eq!(o.code, 0, "{}", o.all);
     assert!(o.all.contains("20 runs"), "{}", o.all);
     assert!(o.all.contains("$10.00"), "{}", o.all);
@@ -628,7 +640,7 @@ fn s22_a_real_run_stops_at_the_daily_budget_checked_before_every_run() {
     write_scenario(&h.scenarios(), "s1", 0.3);
     write_scenario(&h.scenarios(), "s2", 0.3);
     let stub = stub_claude(0.30);
-    let o = h.hexa(&["eval", "run", "--repeat", "5", "--model", "stand-in"], &[("PATH", stub.path.clone())]);
+    let o = h.hexa(&["eval", "run", "--repeat", "5", "--model", "stand-in"], &stub.env());
     assert_eq!(stub.runs().len(), 3, "three runs reach $0.90; a fourth would pass $1.00: {}", o.all);
     assert!(o.all.contains("budget"), "says the budget stopped it: {}", o.all);
     let files = h.result_files();
