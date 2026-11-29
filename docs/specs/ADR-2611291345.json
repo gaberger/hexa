@@ -2,6 +2,10 @@
   "adr": "ADR-2611291345",
   "feature": "repeated-evals",
   "description": "Repeated evals measure a change against its noise floor",
+  "accepted": {
+    "by": "G (recorded by an agent on G's order, 2026-11-29)",
+    "sha256": "35f94c9b20f2757abf40819ccd937774d71cdbb0cba487c68e1dd3bbe205bb08"
+  },
   "specs": [
     {
       "id": "S01",
