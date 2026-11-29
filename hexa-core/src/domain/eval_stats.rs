@@ -489,6 +489,31 @@ mod tests {
         assert_eq!(c.rows[0].deltas[&Measure::Turns].verdict, Verdict::Worse, "{c:?}");
     }
 
+    /// An A/A baseline taken with `--repeat 1` has one run a side: every
+    /// delta is insufficient and its "interval" is the observed delta itself.
+    /// Pass rate there is 0.0 or 1.0, and a band of 1.0 would silence every
+    /// later verdict for the scenario (§5: an interval from one run is not an
+    /// interval). Such a row, and an overall row built only from such rows,
+    /// measures no band. A scenario short of runs beside a sufficient one
+    /// measures none either, and does not leak into the overall band.
+    #[test]
+    fn an_insufficient_row_measures_no_band() {
+        let a = vec![scenario("s1", vec![run(true)])];
+        let b = vec![scenario("s1", vec![run(false)])];
+        let c = compare(&a, &b, None, 2000, 7);
+        assert!((c.rows[0].deltas[&Measure::PassRate].delta + 1.0).abs() < 1e-9, "{c:?}");
+        let floor = noise_floor(&c, "bin", "model", 1, "2026-11-29");
+        assert_eq!(floor.overall, Bands::default(), "{floor:?}");
+        assert_eq!(floor.scenarios["s1"], Bands::default(), "{floor:?}");
+
+        let a = vec![scenario("short", vec![run(true)]), scenario("s2", vec![run(true), run(true), run(true)])];
+        let b = vec![scenario("short", vec![run(false)]), scenario("s2", vec![run(true), run(true), run(true)])];
+        let c = compare(&a, &b, None, 2000, 7);
+        let floor = noise_floor(&c, "bin", "model", 3, "2026-11-29");
+        assert_eq!(floor.scenarios["short"], Bands::default(), "{floor:?}");
+        assert_eq!(floor.overall.pass_rate, 0.0, "{floor:?}");
+    }
+
     /// Two entries with one scenario name (a re-run appended to a result
     /// file) are one scenario: their runs are merged on either side, never
     /// overwritten by the later entry, and the name is not unpaired.
