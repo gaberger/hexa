@@ -2,6 +2,10 @@
   "adr": "ADR-2611291405",
   "feature": "hook-events",
   "description": "Every hook decision is recorded, and real sessions' compliance is reported",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46322428258)",
+    "sha256": "18be1461413a235e2119f43cd07ce663123750a0f89ab291bfa426253f604c40"
+  },
   "specs": [
     {
       "id": "S01",

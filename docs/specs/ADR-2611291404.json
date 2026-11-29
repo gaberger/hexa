@@ -2,6 +2,10 @@
   "adr": "ADR-2611291404",
   "feature": "failure-handoff-and-samples",
   "description": "The do-loop hands a failed attempt forward, and samples cheap candidates in parallel",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46322428258)",
+    "sha256": "b1ed666080679ed53e14b7f6190ad95fd78e0d4b1b57151d2ca6f3145c121115"
+  },
   "specs": [
     {
       "id": "S01",

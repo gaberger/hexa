@@ -2,6 +2,10 @@
   "adr": "ADR-2611291409",
   "feature": "unsure-routing",
   "description": "hexa hey and the prompt hook say when they are unsure",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46322428258)",
+    "sha256": "e01c244aeb5b581f09a008e8ae50260c4cdb18f73716f077d9ec359eee5c21b5"
+  },
   "specs": [
     {
       "id": "S01",

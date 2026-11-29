@@ -2,6 +2,10 @@
   "adr": "ADR-2611291408",
   "feature": "inference-canary",
   "description": "An opt-in canary tells whether an inference endpoint leaks prompts",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46322428258)",
+    "sha256": "3c1480812373134e74df1e58c10a3df7f1d4b29df06f36dc899e38813fad6233"
+  },
   "specs": [
     {
       "id": "S01",
