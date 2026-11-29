@@ -265,6 +265,11 @@ enum Commands {
         #[command(subcommand)]
         action: commands::pr::PrAction,
     },
+    /// The supervisor: one long-running service that drives every ADR to its end (systemd)
+    Supervise {
+        #[command(subcommand)]
+        action: commands::supervise::SuperviseAction,
+    },
     /// Where this project's work stands: Design → Decide → Gate → Build → Harden
     Loop {
         #[command(subcommand)]
@@ -307,7 +312,7 @@ prompt of the Elephant-Goldfish Model (EGM, https://github.com/google/elephant-g
 Apache-2.0; see docs/ATTRIBUTIONS.md). Writes docs/analysis/<YYYY-MM-DD>_DRIFT_REPORT.md and nothing else. \
 ADRs are history and are not checked.")]
     Drift(commands::design::DriftArgs),
-    /// The gate-first pipeline: draft an ADR's spec, a person accepts it, seal tests that fail first, verify them
+    /// The gate-first pipeline: draft an ADR's spec, a person (or the supervisor) accepts it, seal tests that fail first, verify them
     Spec {
         #[command(subcommand)]
         action: SpecAction,
@@ -582,6 +587,7 @@ async fn run() -> anyhow::Result<()> {
         Commands::Forge { action } => commands::forge::run(action).await,
         Commands::Issue { action } => commands::issue::run(action).await,
         Commands::Pr { action } => commands::pr::run(action).await,
+        Commands::Supervise { action } => commands::supervise::run(action).await,
         Commands::Loop { action } => commands::loop_cmd::run(action).await,
         Commands::Spend(args) => commands::spend_cmd::run(args).await,
         Commands::Eval { action } => commands::eval::run(action).await,

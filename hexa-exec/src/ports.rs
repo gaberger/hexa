@@ -247,6 +247,27 @@ pub trait Forge: Send + Sync {
     /// The open pull request from branch `head`, if any (§5).
     fn find_pr(&self, head: &str) -> Result<Option<hexa_core::ports::forge::PrRef>, hexa_core::ports::forge::ForgeError>;
     fn open_pr(&self, d: &hexa_core::ports::forge::PrDraft) -> Result<hexa_core::ports::forge::PrRef, hexa_core::ports::forge::ForgeError>;
+    /// One pull request's state: open, merged, checks, reviews, head
+    /// (proposal 2611282245). A forge that cannot say refuses.
+    fn pr_state(
+        &self,
+        number: u64,
+    ) -> Result<hexa_core::ports::forge::PrState, hexa_core::ports::forge::ForgeError> {
+        Err(hexa_core::ports::forge::ForgeError::Refused(format!(
+            "this forge cannot read pull request #{number}"
+        )))
+    }
+    /// Merge pull request `number` only if its head is still `head_sha`.
+    fn merge_pr(
+        &self,
+        number: u64,
+        head_sha: &str,
+    ) -> Result<(), hexa_core::ports::forge::ForgeError> {
+        let _ = head_sha;
+        Err(hexa_core::ports::forge::ForgeError::Refused(format!(
+            "this forge cannot merge pull request #{number}"
+        )))
+    }
 }
 
 /// What `hexa forge status` asks a forge, and nothing else: whether it

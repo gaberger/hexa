@@ -67,6 +67,79 @@ pub struct PrRef {
     pub url: String,
 }
 
+/// What CI's checks on a commit add up to. No check at all is `None`, never
+/// a pass (proposal 2611282245).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckRollup {
+    Success,
+    Failure,
+    Pending,
+    None,
+}
+
+/// Fold each check's word (`success`, `failure`, `error`, `pending`,
+/// `cancelled`, `in_progress`, `neutral`, `skipped`, …, any case) into one
+/// result: any failure fails, then anything not finished is pending, and an
+/// empty list is `None`. A word it does not know is a failure: unknown is not green.
+pub fn rollup<'a>(states: impl IntoIterator<Item = &'a str>) -> CheckRollup {
+    let mut any = false;
+    let mut pending = false;
+    for s in states {
+        any = true;
+        match s.trim().to_ascii_lowercase().as_str() {
+            "success" | "neutral" | "skipped" => {}
+            "pending" | "queued" | "in_progress" | "waiting" | "requested" | "expected" => {
+                pending = true
+            }
+            _ => return CheckRollup::Failure,
+        }
+    }
+    match (any, pending) {
+        (false, _) => CheckRollup::None,
+        (true, true) => CheckRollup::Pending,
+        (true, false) => CheckRollup::Success,
+    }
+}
+
+/// A pull request's state, as the supervisor reads it before a merge or a
+/// branch deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrState {
+    pub number: u64,
+    pub url: String,
+    pub head_ref: String,
+    pub head_sha: String,
+    pub open: bool,
+    pub merged: bool,
+    /// The forge says it merges cleanly.
+    pub mergeable: bool,
+    pub checks: CheckRollup,
+    /// A reviewer's latest review asks for changes.
+    pub changes_requested: bool,
+    pub approvals: u32,
+    /// RFC 3339, when closed.
+    pub closed_at: Option<String>,
+}
+
+/// Latest review per reviewer: how many approve, and whether any asks for changes.
+pub fn review_outcome<'a>(reviews: impl IntoIterator<Item = (&'a str, &'a str)>) -> (u32, bool) {
+    let mut last: std::collections::BTreeMap<&str, String> = std::collections::BTreeMap::new();
+    for (who, state) in reviews {
+        let st = state.to_ascii_uppercase();
+        // A comment does not replace an approval or a change request.
+        if st == "COMMENTED" || st == "COMMENT" || st == "PENDING" {
+            continue;
+        }
+        last.insert(who, st);
+    }
+    let approvals = u32::try_from(last.values().filter(|s| *s == "APPROVED").count()).unwrap_or(u32::MAX);
+    let changes = last
+        .values()
+        .any(|s| s == "CHANGES_REQUESTED" || s == "REQUEST_CHANGES");
+    (approvals, changes)
+}
+
 /// Why a forge call did not do what was asked. A message never holds a
 /// token's value (§6).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -393,5 +466,30 @@ mod tests {
         assert!(d.title.chars().count() <= 80);
         assert!(d.title.ends_with('…'));
         assert_eq!(issue_from_memory("bug:x", "", "p").title, "bug:x");
+    }
+
+    #[test]
+    fn checks_roll_up_with_none_never_green() {
+        assert_eq!(rollup([]), CheckRollup::None);
+        assert_eq!(rollup(["success", "SKIPPED"]), CheckRollup::Success);
+        assert_eq!(rollup(["success", "in_progress"]), CheckRollup::Pending);
+        assert_eq!(rollup(["pending", "failure"]), CheckRollup::Failure);
+        assert_eq!(rollup(["success", "mystery"]), CheckRollup::Failure);
+    }
+
+    #[test]
+    fn the_latest_review_per_reviewer_counts() {
+        assert_eq!(
+            review_outcome([
+                ("a", "CHANGES_REQUESTED"),
+                ("a", "APPROVED"),
+                ("b", "COMMENTED")
+            ]),
+            (1, false)
+        );
+        assert_eq!(
+            review_outcome([("a", "APPROVED"), ("b", "REQUEST_CHANGES")]),
+            (1, true)
+        );
     }
 }
