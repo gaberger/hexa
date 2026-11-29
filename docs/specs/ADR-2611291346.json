@@ -2,6 +2,10 @@
   "adr": "ADR-2611291346",
   "feature": "gate-confinement",
   "description": "A gate runs model-written code inside a confinement",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46313245846)",
+    "sha256": "4760c6d556e6d3d2b04ed0cee50a35e3d9183d4c007d9661c28075eb4246f1d4"
+  },
   "specs": [
     {
       "id": "S01",
