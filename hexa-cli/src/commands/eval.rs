@@ -16,6 +16,7 @@
 //! Nothing here writes to the repository it is run from, except
 //! `.hexa/evals/`. A real run spends money and is never started by a test.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -780,6 +781,31 @@ fn hexa_version(hexa: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Wait for `child`, the leader of its own process group, for at most
+/// `deadline`; returns whether it was killed. The whole group is killed, on
+/// the deadline and after a normal exit alike: what `claude` started through
+/// its Bash tool (`hexa do run`, `cargo test`, `git commit`) must not go on
+/// writing to the sandbox while its outcome is checked and it is removed.
+fn wait_or_kill_group(child: &mut std::process::Child, deadline: Duration, poll: Duration) -> std::io::Result<bool> {
+    let group = -(child.id() as libc::pid_t);
+    let t0 = Instant::now();
+    let killed = loop {
+        if child.try_wait()?.is_some() {
+            break false;
+        }
+        if t0.elapsed() > deadline {
+            break true;
+        }
+        std::thread::sleep(poll);
+    };
+    // SAFETY: kill(2) on the process group this run created; no memory is touched.
+    unsafe { libc::kill(group, libc::SIGKILL) };
+    if killed {
+        let _ = child.wait();
+    }
+    Ok(killed)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn one_scenario(
     name: &str,
@@ -802,23 +828,11 @@ fn one_scenario(
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
+        .process_group(0)
         .spawn()
         .context("starting claude")?;
     *spawned = true;
-    let t0 = Instant::now();
-    let mut killed = false;
-    loop {
-        if child.try_wait()?.is_some() {
-            break;
-        }
-        if t0.elapsed() > WALL_CLOCK {
-            let _ = child.kill();
-            let _ = child.wait();
-            killed = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
+    let killed = wait_or_kill_group(&mut child, WALL_CLOCK, Duration::from_millis(500))?;
     let (passed, _) = check_outcome(s, &sb.repo, Some(&sb))?;
     let text = std::fs::read_to_string(&tpath)?;
     let rel = format!("{stem}/{tag}.jsonl");
@@ -1257,7 +1271,48 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::charged_cost;
+    use super::{charged_cost, wait_or_kill_group};
+    use std::os::unix::process::CommandExt;
+    use std::time::Duration;
+
+    #[test]
+    fn a_wall_clock_kill_stops_what_claude_started_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        // A leader whose background child keeps writing, as a Bash tool call would.
+        let script = format!("(while :; do echo x >> '{}'; sleep 0.05; done) & wait", log.display());
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let killed = wait_or_kill_group(&mut child, Duration::from_millis(300), Duration::from_millis(20)).unwrap();
+        assert!(killed);
+        std::thread::sleep(Duration::from_millis(200));
+        let before = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        std::thread::sleep(Duration::from_millis(400));
+        let after = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(before, after, "a child of the killed process is still writing");
+    }
+
+    #[test]
+    fn a_normal_exit_leaves_no_background_child_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let script = format!("(while :; do echo x >> '{}'; sleep 0.05; done) & sleep 0.2", log.display());
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let killed = wait_or_kill_group(&mut child, Duration::from_secs(30), Duration::from_millis(20)).unwrap();
+        assert!(!killed);
+        std::thread::sleep(Duration::from_millis(200));
+        let before = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        std::thread::sleep(Duration::from_millis(400));
+        let after = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(before, after, "a background child of the exited process is still writing");
+    }
 
     #[test]
     fn a_run_with_unknown_cost_after_claude_started_is_charged_its_budget() {
