@@ -196,6 +196,13 @@ fn probe_of(adapters: &[Arc<dyn Confinement>], name: &str) -> Availability {
         })
 }
 
+/// `dir` from the process's working directory: a relative one finds no
+/// project above it and names nothing an adapter that changes directory
+/// can find again.
+fn absolute(dir: &Path) -> PathBuf {
+    std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
 /// Which adapter a command in `dir` would run under, and what its run would
 /// record, without starting anything (decision 4: a refusal comes before
 /// the command starts).
@@ -203,7 +210,7 @@ pub fn resolve(
     dir: &Path,
     extra: &Extra,
 ) -> Result<(ConfinementPolicy, Resolution), ConfinementError> {
-    let policy = policy_for(dir, extra)?;
+    let policy = policy_for(&absolute(dir), extra)?;
     let adapters = crate::confinements();
     let managed = hexa_infer::managed::active().is_some();
     let r = resolve_adapter(&policy, platform(), managed, &|n| probe_of(&adapters, n))?;
@@ -236,6 +243,7 @@ pub fn gate_command_with(
     dir: &Path,
     extra: &Extra,
 ) -> Result<GateRun, ConfinementError> {
+    let dir = &absolute(dir);
     let (policy, res) = resolve(dir, extra)?;
     let adapters = crate::confinements();
     let adapter = adapters

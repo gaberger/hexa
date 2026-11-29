@@ -1541,11 +1541,37 @@ async fn run_evidence_confined(
     cmd: &str,
     repo_root: &std::path::Path,
 ) -> (bool, String, Option<hexa_core::ports::confinement::ConfinedAs>) {
+    run_evidence_confined_with(cmd, repo_root, &crate::confine::Extra::default()).await
+}
+
+/// [`run_evidence`], where the command may also write `writable`: a test
+/// proved in a checkout under the shared build directory builds into it.
+pub async fn run_evidence_writing(
+    cmd: &str,
+    repo_root: &std::path::Path,
+    writable: &std::path::Path,
+) -> (bool, String) {
+    // Made first: a rule attaches to a directory that exists, and the build
+    // would make it inside the confinement, where its parent is not writable.
+    let _ = std::fs::create_dir_all(writable);
+    let extra = crate::confine::Extra {
+        writable: vec![writable.to_path_buf()],
+        ..Default::default()
+    };
+    let (ok, out, _) = run_evidence_confined_with(cmd, repo_root, &extra).await;
+    (ok, out)
+}
+
+async fn run_evidence_confined_with(
+    cmd: &str,
+    repo_root: &std::path::Path,
+    extra: &crate::confine::Extra,
+) -> (bool, String, Option<hexa_core::ports::confinement::ConfinedAs>) {
     // The builder runs it under bash with `pipefail`, so the exit code reflects the
     // FIRST failing command in a pipe, not the last. Without this, an evidence command
     // like `cargo test … | tail` returns tail's 0 and a FAILING test reads as
     // passed (measured 2026-06-04: a failing test got committed exactly so).
-    let run = match crate::confine::gate_command(cmd, repo_root) {
+    let run = match crate::confine::gate_command_with(cmd, repo_root, extra) {
         Ok(r) => r,
         Err(e) => return (false, format!("{e}\n"), None),
     };

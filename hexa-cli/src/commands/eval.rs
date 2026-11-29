@@ -435,6 +435,10 @@ impl Sandbox {
             ("GH_TOKEN", DEAD_TOKEN.to_string()),
             ("GITHUB_TOKEN", DEAD_TOKEN.to_string()),
             ("GH_CONFIG_DIR", self.base.join("gh").display().to_string()),
+            // The caller's own git config stays out: a scenario's commits are
+            // the fixed identity above, and a signing helper the caller set up
+            // may reach something the confinement does not.
+            ("GIT_CONFIG_GLOBAL", self.base.join("gitconfig").display().to_string()),
             ("HEXA_NO_CLAUDE_MODS", "1".to_string()),
         ]
         .map(|(k, v)| (k.to_string(), v))
@@ -544,6 +548,7 @@ fn build(name: &str, d: &Path, s: &Scenario, hexa: &Path, keep: bool, config_roo
     std::fs::copy(hexa, bin.join("hexa"))?;
     let path_env = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let sb = Sandbox { repo: base.join("repo"), base, path_env, keep, config_root: Some(config_root.to_path_buf()) };
+    std::fs::write(sb.base.join("gitconfig"), "")?;
     copy_tree(&d.join("fixture"), &sb.repo).with_context(|| format!("{name}: copying the fixture"))?;
     for step in [
         "git init -q -b main",

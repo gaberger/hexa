@@ -144,6 +144,10 @@ pub fn test_config(root: &Path) -> Result<TestConfig, String> {
 pub enum Where<'a> {
     /// In the checkout given, on this machine.
     Here,
+    /// In the checkout given, on this machine, building into this directory
+    /// outside it (a prove checkout's shared `CARGO_TARGET_DIR`), which the
+    /// confinement lets it write.
+    HereBuildingInto(&'a Path),
     /// Through the remote template, for this full commit id.
     Remote { template: &'a str, commit: &'a str },
 }
@@ -315,10 +319,15 @@ pub async fn run_plans(dir: &Path, at: Where<'_>, plans: &[Planned]) -> Vec<Test
         return Vec::new();
     }
     match at {
-        Where::Here => {
+        Where::Here | Where::HereBuildingInto(_) => {
             let mut out = Vec::with_capacity(plans.len());
             for p in plans {
-                let (ok, text) = crate::direct_exec::run_evidence(&p.cmd, dir).await;
+                let (ok, text) = match at {
+                    Where::HereBuildingInto(target) => {
+                        crate::direct_exec::run_evidence_writing(&p.cmd, dir, target).await
+                    }
+                    _ => crate::direct_exec::run_evidence(&p.cmd, dir).await,
+                };
                 out.push(judge(p, ok, &text));
             }
             out

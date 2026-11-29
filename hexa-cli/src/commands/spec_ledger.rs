@@ -1468,7 +1468,7 @@ async fn prove_red(root: &Path, path_env: &str, a: &Adr, spec: &Spec, cfg: &Test
         let plans: Vec<Planned> = planned.iter().filter_map(|p| p.2.as_ref().ok().cloned()).collect();
         let at = match remote {
             Some(template) => Where::Remote { template, commit: &full },
-            None => Where::Here,
+            None => Where::HereBuildingInto(&target),
         };
         let mut runs = run_plans(&wt, at, &plans).await.into_iter();
         for (sid, _r, plan) in planned {
@@ -1619,7 +1619,7 @@ pub async fn red(adr: &str, commit: &str, tests: &[String], local: bool) -> anyh
     let plans: Vec<Planned> = planned.iter().filter_map(|p| p.as_ref().ok().cloned()).collect();
     let at = match remote {
         Some(template) => Where::Remote { template, commit: &sha },
-        None => Where::Here,
+        None => Where::HereBuildingInto(&target),
     };
     let mut runs = run_plans(&wt, at, &plans).await.into_iter();
     let mut not_red: Vec<String> = Vec::new();
