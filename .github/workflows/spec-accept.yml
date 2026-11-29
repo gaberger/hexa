@@ -18,11 +18,10 @@ name: Accept a spec
 # The run accepts the named ADRs' specs on that branch, records the owner as
 # the one who accepted, commits only the spec files and pushes. It refuses
 # anyone but the owner, refuses the default branch and branches from forks,
-# never force-pushes, and builds hexa from the branch it accepts on, so the
-# content hash it records is the one that branch's `hexa spec check`
-# computes. The branch's code is built and run only in a job with a
-# read-only token and no cache writes; the job that pushes runs no code from
-# the branch, only git, and pushes nothing but spec files.
+# never force-pushes, and builds hexa from the default branch: no code from
+# the branch it accepts on is ever run, so neither the write token nor the
+# default branch's cache is in its reach. The branch is read as data, and the
+# job that pushes runs only git and pushes nothing but spec files.
 #
 # GitHub runs this file from the default branch for both triggers. A push
 # made with GITHUB_TOKEN does not start other workflows, so a pull request's
@@ -160,10 +159,10 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
         run: gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=eyes >/dev/null
 
-  # Build hexa from the branch and accept. This job runs the branch's code,
-  # so it holds a read-only token and uses no cache at all: the run executes
-  # in the default branch's context, where a cache the branch's code could
-  # write would reach main's CI. The build is uncached and takes a few minutes.
+  # Accept with hexa built from the default branch, reading the branch only
+  # as data. No code from the branch runs anywhere in this workflow, so its
+  # write token and the default branch's cache are out of the branch's
+  # reach. `hexa spec accept` reads the ADR and spec files and runs only git.
   accept:
     needs: check
     runs-on: ubuntu-24.04
@@ -173,19 +172,32 @@ jobs:
       commit: ${{ steps.accept.outputs.commit }}
       base: ${{ steps.accept.outputs.base }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: hexa-src
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hexa-src
+
+      - name: Build hexa from the default branch
+        working-directory: hexa-src
+        run: cargo build -p hexa-cli --profile ci --locked
+
       # Full history: accept compares against the spec as last accepted in
       # history, not only HEAD (ADR-2610281628 §1).
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.check.outputs.branch }}
+          path: work
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Build hexa from this branch
-        run: cargo build -p hexa-cli --profile ci --locked
-
       - name: Accept
         id: accept
+        working-directory: work
         env:
           ADRS: ${{ needs.check.outputs.adrs }}
           BRANCH: ${{ needs.check.outputs.branch }}
@@ -195,7 +207,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          hexa="$GITHUB_WORKSPACE/target/ci/hexa"
+          hexa="$GITHUB_WORKSPACE/hexa-src/target/ci/hexa"
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = "issue_comment" ]; then how="/accept comment"; else how="Run workflow"; fi
           by="$ACTOR ($how on GitHub, run $RUN_ID)"
