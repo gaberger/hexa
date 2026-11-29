@@ -68,6 +68,12 @@ jobs:
       # ADR-2609132158: a gate that never runs on the branch is not a gate.
       # HEXA_TEST_CARGO_NET does the same for the generated axum adapter's gate,
       # which fetches axum from crates.io (ADR-2610100005).
+      # Ubuntu 24.04's AppArmor refuses an unprivileged user namespace, and the
+      # landlock adapter starts every confined gate in one (ADR-2611291346).
+      # Without this S11 cannot run here, and under HEXA_NO_SKIP a case that
+      # cannot run fails rather than passes.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         run: cargo test --workspace --profile ci --locked
         env:
