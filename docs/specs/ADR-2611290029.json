@@ -1,0 +1,698 @@
+{
+  "adr": "ADR-2611290029",
+  "feature": "Supervisor service",
+  "description": "A long-running, opt-in hexa supervisor that wakes on a schedule and on events, rereads the record, classifies each ADR's unfinished work, and does what an agent may do behind per-step safeguards, budgets and switches. It reports everything else to the person once.",
+  "universal": [
+    "§2",
+    "§3",
+    "§4",
+    "§6",
+    "§8",
+    "§9",
+    "§11"
+  ],
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "status reads the state files whether or not the service is running, and says which",
+      "given": "a project where the supervisor has completed passes and written its state file and wakes.jsonl, and the service is then stopped",
+      "when": "the person runs `hexa supervise status --json`",
+      "then": "it prints, per ADR, what is left, who it waits on, its pull request and when the supervisor last touched it, read from the state files. It reports that the service is not running and exits 0"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "run and serve share one pass",
+      "given": "the same project readings, history and config",
+      "when": "`hexa supervise run --json` performs one pass, and `hexa supervise serve` performs one scheduled pass on an identical copy",
+      "then": "both produce the same classified items and the same actions, because they share one pass function"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "no other verb depends on the supervisor",
+      "given": "a project whose supervisor is not installed, or is installed and stopped",
+      "when": "the person runs `hexa adr board --json`, `hexa finish --json`, `hexa loop resume` and `hexa spec check`",
+      "then": "each verb runs in-process, reaches no supervisor process or socket, exits, and gives the same result it gives with the supervisor running"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "dry-run writes nothing, and errors are structured",
+      "given": "a machine with no supervisor unit installed",
+      "when": "the person runs `hexa supervise install --dry-run`, then `hexa supervise run --project /does/not/exist` with stdout not a terminal",
+      "then": "the first command writes no unit file and runs no systemctl. The second prints a JSON error object with `code`, `hint`, `field` and `retryable` and exits non-zero"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "a burst of local changes is one pass after the quiet period",
+      "given": "`serve` is running and watching a checkout",
+      "when": "five commits change `.git/refs/` within ten seconds and nothing else changes for 30 seconds",
+      "then": "exactly one pass for that project starts, after the 30-second quiet period"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "a wake during a pass is folded into one later pass",
+      "given": "a pass is in progress",
+      "when": "`hexa supervise wake` is sent twice and SIGUSR1 once before the pass ends",
+      "then": "one more pass runs after the current one ends, and passes never run concurrently"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "a manual run never overlaps a pass that serve holds",
+      "given": "`serve` holds the advisory pass lock in the state directory",
+      "when": "the person starts `hexa supervise run` on the same project",
+      "then": "the manual run does not perform a pass while the lock is held, and no two passes write the state file at the same time"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "no cache: an edit between passes is seen even with no event",
+      "given": "a pass classified ADR-X as needing a spec, and between passes `docs/specs/ADR-X.json` is drafted, committed and complete while file watches are disabled",
+      "when": "the next scheduled pass runs",
+      "then": "the pass rereads the record from disk and classifies ADR-X from the new spec state. It does not use what it read in the previous pass"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§2"
+      ],
+      "kind": "property",
+      "description": "a restart loses nothing",
+      "given": "any readings on disk and any history in the state file",
+      "when": "the process is killed (including kill -9) between passes and restarted",
+      "then": "the next pass yields the same items as a pass of the unrestarted process would, because everything it uses besides the schedule and the watches is reread from files"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "a Proposed ADR is reported before CI goes red",
+      "given": "a Proposed ADR, 22 days old, with no spec, and `stale_warn_days` 21",
+      "when": "a pass runs",
+      "then": "a `person` item keyed `<id>:stale` names the age and that CI fails at 30, with the command the person runs (`hexa spec draft <id>`)"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "an unreadable source fails the pass and is never 'nothing to do'",
+      "given": "a project whose `hexa adr board --json` exits with an error",
+      "when": "a pass runs",
+      "then": "the pass fails and names the board as the source. It classifies no items, takes no action, and does not report the project as clean"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "an absent optional source is not a failure",
+      "given": "a project with no `docs/workplans/` directory and every other source readable",
+      "when": "a pass runs",
+      "then": "`hexa plan reconcile` is not read, and the pass completes without failing"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "classify is a pure function",
+      "given": "any readings, history and config",
+      "when": "`classify` is called twice with equal inputs",
+      "then": "it returns equal item lists, and touches no file, git repository, clock, forge or model"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "an ADR with a sealed spec and a failing gate is an agent item",
+      "given": "an Accepted ADR with a sealed spec, a recorded gate that fails, an unbuilt unit, a named file to edit, no holder, dispatch mode and budget remaining",
+      "when": "classify runs",
+      "then": "there is one item for it, of class `agent`, with a Dispatch action naming the ADR, the file and the gate"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "the record lagging the code is a record item",
+      "given": "an Accepted, sealed ADR whose gate passes but whose units are not marked built",
+      "when": "classify runs",
+      "then": "there is one `record` item with a MarkBuilt action listing those units"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "held work is left alone and names its holder",
+      "given": "an Accepted ADR whose gate fails, held in the ledger by `session-7`",
+      "when": "classify runs",
+      "then": "its only item is `held`, with action None and a reason naming `session-7`. No Dispatch is produced"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "finished ADRs produce no items",
+      "given": "ADRs whose status is completed or superseded",
+      "when": "classify runs",
+      "then": "no item is produced for them"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "a parked item leaves parked only by unpark or changed readings",
+      "given": "an item parked after `max_attempts` failures",
+      "when": "a later pass runs with unchanged readings and no unpark",
+      "then": "it stays `parked` and is not tried. After `hexa supervise status --unpark <item>`, or a new commit on its branch, or an edit to its ADR, it is classified afresh"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "each unfinished item has exactly one class",
+      "given": "any readings, history and config",
+      "when": "classify runs",
+      "then": "every returned item has exactly one class from agent, record, person, held, parked or waiting, and no item key appears twice"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "agent work happens on its own branch and ends in one pull request per ADR",
+      "given": "an agent item for ADR-X, mode dispatch, with push and open_pr true",
+      "when": "the gated run commits",
+      "then": "the commit is on `supervise/ADR-X` in the supervisor's own worktree. That branch is pushed, and one pull request against the default branch is opened, or the existing one for ADR-X is updated. The body says the supervisor opened it"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "one run per pass by default",
+      "given": "three ADRs that each qualify as agent items, with `max_dispatch_per_wake` 1",
+      "when": "a pass runs",
+      "then": "at most one run is started in that pass"
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "a red or vacuous gate commits nothing",
+      "given": "a dispatched run whose gate stays red, or reports zero tests",
+      "when": "the run ends",
+      "then": "nothing is committed or pushed, and the attempt counts as a failure"
+    },
+    {
+      "id": "S23",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "the main checkout is never written and history is never rewritten",
+      "given": "an open pull request of the supervisor's whose base has moved",
+      "when": "the supervisor brings its branch up to date",
+      "then": "it merges the base into `supervise/<id>` and does not rebase or force-push. The main checkout's files and HEAD are unchanged"
+    },
+    {
+      "id": "S24",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "the person's switches turn the work down",
+      "given": "`mode: \"report\"`, or `push: false`, or `open_pr: false`",
+      "when": "a pass finds an ADR that qualifies for dispatch",
+      "then": "in report mode no run starts and the item is a `person` item naming report mode. With push or open_pr off, branches stay local and no pull request is opened"
+    },
+    {
+      "id": "S25",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "reviews and red CI are handled within the rules",
+      "given": "a supervisor pull request with a changes-requested review from an account without write access, and red CI",
+      "when": "the supervisor acts on it",
+      "then": "the review is reported and not acted on. Any CI fix goes through the gate and never skips, disables or quarantines a test"
+    },
+    {
+      "id": "S26",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "merging its own green pull request, pinned to its head",
+      "given": "an open pull request on `supervise/ADR-1`, mergeable, every reported check green, no latest review asking for changes, approvals at least `merge_min_approvals`, head equal to the pushed commit, and the merge switch on",
+      "when": "guard_merge is evaluated and the pull request is classified",
+      "then": "the guard passes and the item is `record` with a Merge action carrying the head sha. The merge uses a merge commit, not a squash, and fails if the head moved"
+    },
+    {
+      "id": "S27",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "no checks is not green, and other merge refusals",
+      "given": "the pull request of S26 changed in one way: no checks reported, CI red, CI pending, not mergeable, a reviewer's latest review requesting changes, a head that is not the pushed commit, branch `feature/x`, or fewer approvals than required",
+      "when": "guard_merge is evaluated",
+      "then": "it refuses with a reason naming that cause, and the pull request becomes a `person` item with a command to review and merge it"
+    },
+    {
+      "id": "S28",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "completing an ADR whose workplan is done and whose full suite passes",
+      "given": "an Accepted ADR with every unit built, nothing unlanded, its gate passing on the default branch, every referencing workplan done, a declared `gate.full` that passed this pass, and the complete switch on",
+      "when": "classify runs",
+      "then": "a `record` CompleteAdr item is produced. Its reason cites the landing, the workplan, the gate and the full suite, and it runs without `--force`"
+    },
+    {
+      "id": "S29",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "an ADR is not complete until its workplan is complete and all tests pass",
+      "given": "the ADR of S28 changed in one way: a workplan step open, no workplan referencing it, the full suite failing, the full suite not run this pass, no `gate.full` declared, unlanded work, or a unit not built",
+      "when": "guard_complete is evaluated",
+      "then": "it refuses with a reason naming that cause, and the item is a `person` item"
+    },
+    {
+      "id": "S30",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "accepting an ADR on the owner's quoted words",
+      "given": "a Proposed ADR whose Drivers line quotes the owner, that the supervisor did not author, with an accepted spec, and the accept switch on",
+      "when": "classify runs",
+      "then": "a `record` AcceptAdr item is produced, and its reason contains the owner's quote"
+    },
+    {
+      "id": "S31",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "no acceptance of its own writing or without the owner's words",
+      "given": "a Proposed ADR with an accepted spec that the supervisor authored, or whose Drivers line quotes nothing",
+      "when": "guard_accept_adr is evaluated",
+      "then": "it refuses, saying the supervisor wrote it or that no owner request is quoted"
+    },
+    {
+      "id": "S32",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "accepting a complete, committed spec as hexa-supervisor",
+      "given": "a drafted spec that passes `hexa spec check` and is committed unchanged, with the switch on",
+      "when": "the supervisor accepts it",
+      "then": "the spec ledger records `hexa-supervisor` as the one who accepted"
+    },
+    {
+      "id": "S33",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "an incomplete or uncommitted spec is not accepted",
+      "given": "a drafted spec that is not complete per `hexa spec check`, or not committed as it stands",
+      "when": "guard_accept_spec is evaluated",
+      "then": "it refuses, naming the incompleteness or the uncommitted file, and the person's command is `hexa spec accept <id>`"
+    },
+    {
+      "id": "S34",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "sealed tests are amended only for committed edits on its own branch",
+      "given": "sealed-test drift that is uncommitted, or that was committed on a branch the supervisor did not create",
+      "when": "guard_amend is evaluated",
+      "then": "it refuses. A committed edit on `supervise/<id>` passes and is amended through `hexa spec amend` only"
+    },
+    {
+      "id": "S35",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "branches are deleted only after grace, only its own, with the head recorded first",
+      "given": "a supervisor pull request closed unmerged 1 day ago (grace 7), or one that was merged, or one on branch `main`",
+      "when": "guard_delete_branch is evaluated",
+      "then": "it refuses: the first waits, the others are refused. With 8 days passed on its own closed branch it passes, and the head and the restore command are written to wakes.jsonl before the deletion"
+    },
+    {
+      "id": "S36",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "a switched-off step and a declined pull request go to the person",
+      "given": "every delegate switch off, or a supervisor pull request for ADR-X closed unmerged by a person",
+      "when": "the relevant guard or classify runs",
+      "then": "each guard refuses with a reason saying the step is switched off. ADR-X becomes a `person` item keyed `ADR-X:declined`, and no new pull request is opened until `--unpark ADR-X:declined`"
+    },
+    {
+      "id": "S37",
+      "decision": [
+        "§6"
+      ],
+      "kind": "property",
+      "description": "the person-only steps are refused whatever the config says",
+      "given": "any config and any branch name",
+      "when": "may_push and may_write are evaluated",
+      "then": "a forced push is always refused. A push to the default branch, or to any branch that is not `supervise/<non-empty, no '..'>`, is refused. Writes to `founding-goals.md` and `.hexa/project.json` (with or without a leading ./) are refused. Budget and own-config changes always yield a refusal"
+    },
+    {
+      "id": "S38",
+      "decision": [
+        "§6"
+      ],
+      "kind": "property",
+      "description": "merge never happens without green checks",
+      "given": "any config and any pull request whose CI rollup is not success, including an empty list of checks",
+      "when": "guard_merge is evaluated",
+      "then": "it refuses. `rollup` of an empty list is None, and an unknown check word is a failure"
+    },
+    {
+      "id": "S39",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "install writes a notify-typed, watched, restarting user unit",
+      "given": "a Linux user account",
+      "when": "the person runs `hexa supervise install`",
+      "then": "a user unit is written with `Type=notify`, `ExecStart=<hexa> supervise serve`, `Restart=always`, `WatchdogSec=5min`, `RuntimeMaxSec=1d`, `KillMode=mixed` and `StateDirectory=hexa-supervise`. The systemctl lines to enable it and the `loginctl enable-linger <user>` line are printed"
+    },
+    {
+      "id": "S40",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "install runs nothing without --enable",
+      "given": "no unit enabled",
+      "when": "`hexa supervise install` runs without `--enable`",
+      "then": "it does not run `systemctl` or `loginctl`"
+    },
+    {
+      "id": "S41",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "ready after the first read, watchdog from the main loop, graceful stop",
+      "given": "`serve` under a notify socket, with a run in flight",
+      "when": "the first read of every project succeeds, time passes, and SIGTERM arrives",
+      "then": "READY=1 is sent once after that read. WATCHDOG=1 keeps coming from the main loop while the run is in flight. On SIGTERM it takes no new steps, signals the run, waits up to the stop timeout, records the attempt as `interrupted` (not failed) and exits"
+    },
+    {
+      "id": "S42",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "not ready if the first read fails",
+      "given": "a configured project whose record cannot be read at startup",
+      "when": "`serve` starts",
+      "then": "READY=1 is not sent, and the failure is reported"
+    },
+    {
+      "id": "S43",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "an absent supervise section is the default config",
+      "given": "`.hexa/project.json` with no `supervise` section, or one that sets only `delegate.merge_own_prs: false`",
+      "when": "the config is parsed",
+      "then": "defaults apply: dispatch mode, push and open_pr true, a $100/day budget, max_attempts 3, stale_warn_days 21, branch_grace_days 7, 0 approvals and every switch on. In the second case only merging is off"
+    },
+    {
+      "id": "S44",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "each pass appends one line to wakes.jsonl",
+      "given": "a pass triggered by the schedule",
+      "when": "it ends",
+      "then": "exactly one JSON line is appended, holding the time, the trigger, each project, each item with its class, the actions with their result objects, what was skipped and why, and the spend"
+    },
+    {
+      "id": "S45",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "notify runs for something new",
+      "given": "`notify` set to a command template with `{summary}` and `{json}`, and a `person` item not reported before",
+      "when": "the pass ends",
+      "then": "the command runs once with the summary and JSON substituted, and the item is recorded as reported"
+    },
+    {
+      "id": "S46",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "nothing new notifies no one",
+      "given": "the same person item on the next pass, already in `reported`, or `notify` set to null",
+      "when": "the pass ends",
+      "then": "no notify command runs, and the supervisor sends no mail or message by any other means"
+    },
+    {
+      "id": "S47",
+      "decision": [
+        "§8"
+      ],
+      "kind": "property",
+      "description": "each thing is said once",
+      "given": "any item list and any history",
+      "when": "`news` is computed",
+      "then": "it contains exactly the `person` and `parked` items whose keys are not in `history.reported`, and never agent, record, held or waiting items"
+    },
+    {
+      "id": "S48",
+      "decision": [
+        "§9"
+      ],
+      "kind": "example",
+      "description": "dispatching under the cap",
+      "given": "a $100 supervisor cap, no project cap, and $40 spent today",
+      "when": "an ADR qualifies for dispatch",
+      "then": "guard_dispatch passes, and the run gets a 45-minute default deadline"
+    },
+    {
+      "id": "S49",
+      "decision": [
+        "§9"
+      ],
+      "kind": "negative",
+      "description": "no dispatch when spent, and the lower cap binds",
+      "given": "$100 spent of a $100 cap, or $6 spent with the project's `inference.budget_usd_per_day` at $5",
+      "when": "an ADR qualifies for dispatch",
+      "then": "no run starts, and the item is a `person` item saying today's budget is spent"
+    },
+    {
+      "id": "S50",
+      "decision": [
+        "§9"
+      ],
+      "kind": "negative",
+      "description": "no budget at all means report mode",
+      "given": "`supervise.budget_usd_per_day` null and no `inference.budget_usd_per_day`",
+      "when": "passes run",
+      "then": "no run starts, and the need for a budget is reported once as a `person` item"
+    },
+    {
+      "id": "S51",
+      "decision": [
+        "§9"
+      ],
+      "kind": "negative",
+      "description": "a budget error ends the day's dispatching and a run never names a model",
+      "given": "a run that returns `code: \"budget\"`",
+      "when": "later passes on the same day find work to dispatch",
+      "then": "no run starts for that project until the next day's first wake. No run is given a model name by the supervisor, and its spend is logged under source `supervise`"
+    },
+    {
+      "id": "S52",
+      "decision": [
+        "§9"
+      ],
+      "kind": "property",
+      "description": "spend never exceeds what it was given",
+      "given": "any mode, cap, project cap and spend",
+      "when": "guard_dispatch is evaluated",
+      "then": "it passes only in dispatch mode, with a cap set, and with spend below the smaller of the supervisor cap and the project cap"
+    },
+    {
+      "id": "S53",
+      "decision": [
+        "§10"
+      ],
+      "kind": "example",
+      "description": "under managed mode the token is passed on a file descriptor",
+      "given": "the service runs with `HEXA_MANAGED=1`, a `LoadCredential=hexa-managed-token:<path>` credential, and URL and tiers set in the EnvironmentFile",
+      "when": "a run starts",
+      "then": "the token is read from `$CREDENTIALS_DIRECTORY/hexa-managed-token` and passed on an inherited descriptor named by `HEXA_MANAGED_TOKEN_FD`, which is closed afterwards. `HEXA_STATE_DIR` is the unit's StateDirectory, `HEXA_MANAGED_DEADLINE` is the run deadline, and no `.hexa/` is created in the checkout"
+    },
+    {
+      "id": "S54",
+      "decision": [
+        "§10"
+      ],
+      "kind": "negative",
+      "description": "bad managed settings stop it before any model call, and the token stays out of the environment",
+      "given": "`HEXA_MANAGED=1` with `HEXA_MANAGED_URL` missing or malformed",
+      "when": "the service starts",
+      "then": "it exits 64 before any model call. The token never appears in the environment or the unit file"
+    },
+    {
+      "id": "S55",
+      "decision": [
+        "§10"
+      ],
+      "kind": "example",
+      "description": "outside managed mode none of this applies",
+      "given": "`HEXA_MANAGED` unset",
+      "when": "a run starts",
+      "then": "no credential descriptor or managed variables are passed, and the run reads its inference settings as any run does"
+    },
+    {
+      "id": "S56",
+      "decision": [
+        "§11"
+      ],
+      "kind": "example",
+      "description": "back off, then park",
+      "given": "an agent item, `max_attempts` 3, that fails at pass 1 and again at pass 2",
+      "when": "passes 3 and 4 run, and it then fails a third time",
+      "then": "it is `waiting` at pass 3 (2^(2-1) = 2 passes after pass 2) and tried at pass 4. After the third failure it is `parked`, reported once with the last error, and its worktree is left as the run left it"
+    },
+    {
+      "id": "S57",
+      "decision": [
+        "§11"
+      ],
+      "kind": "negative",
+      "description": "environmental problems are not item failures",
+      "given": "a dirty main checkout, a merge conflict with the base, a lease held by another task, an unreachable remote, or a missing forge token",
+      "when": "a pass meets it while handling an item",
+      "then": "the item is `held` or skipped for this pass, the reason is reported, and its attempt count does not increase"
+    },
+    {
+      "id": "S58",
+      "decision": [
+        "§11"
+      ],
+      "kind": "negative",
+      "description": "an unreadable state file fails the pass, and three failures go to the person",
+      "given": "a state file that cannot be read",
+      "when": "three passes in a row run",
+      "then": "each pass fails, says why and does nothing else. After the third, a `person` item reports the repeated failure"
+    },
+    {
+      "id": "S59",
+      "decision": [
+        "§11"
+      ],
+      "kind": "example",
+      "description": "a crash leaves an abandoned run that the next pass releases",
+      "given": "the supervisor crashed mid-step, leaving its ledger task with a run record whose pid is gone",
+      "when": "the next pass runs",
+      "then": "the run reads `abandoned`, and the pass releases the task and reports it"
+    },
+    {
+      "id": "S60",
+      "decision": [
+        "§11"
+      ],
+      "kind": "property",
+      "description": "parking follows the attempt count",
+      "given": "any history and config for an agent or record item",
+      "when": "classify runs",
+      "then": "the item is `parked` exactly when its failure count is at least `max_attempts`. Otherwise it is `waiting` while fewer than 2^(count-1) passes have elapsed since its last failure, and actionable after that"
+    },
+    {
+      "id": "S61",
+      "decision": [
+        "§12"
+      ],
+      "kind": "example",
+      "description": "the agent rules name the supervisor as the one exception",
+      "given": "the pull request that accepts this ADR",
+      "when": "CLAUDE.md, AGENTS.md, `claude-md-hexa-section.md`, both copies of the hexa-workflow SKILL.md, README.md, ARCHITECTURE.md and the `hexa spec` help line in main.rs are read",
+      "then": "each states that only the supervisor, behind its switch, may accept a spec or amend a sealed test, and that there is no daemon other verbs depend on, apart from one opt-in supervisor"
+    },
+    {
+      "id": "S62",
+      "decision": [
+        "§12"
+      ],
+      "kind": "negative",
+      "description": "accepted ADRs and the founding goals are not edited",
+      "given": "the same pull request",
+      "when": "its diff is inspected",
+      "then": "the ADR-2610221540 file and `founding-goals.md` are unchanged. The rule still says any agent other than the supervisor never accepts a spec"
+    }
+  ]
+}

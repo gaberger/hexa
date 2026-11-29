@@ -177,7 +177,7 @@ written.**
    check <ADR>` requires an example and a negative scenario per decision.
 3. **Accept** — a person reads the scenarios and runs `hexa spec accept <ADR>`.
    This is where the business logic is checked. An agent never accepts a spec,
-   with one exception: the supervisor (`hexa supervise`, proposal 2611282245)
+   with one exception: the supervisor (`hexa supervise`, ADR-2611290029)
    accepts a complete, committed spec when the project turns on
    `supervise.delegate.accept_spec` (on by default), and records itself as
    `hexa-supervisor`.

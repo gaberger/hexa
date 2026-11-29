@@ -1,10 +1,9 @@
-> **Proposal, not yet an ADR** (2026-11-28). Kept here until the owner accepts it; see the Gate line.
-
-# proposal 2611282245: A supervisor service drives every ADR to its end
+# ADR-2611290029: A supervisor service drives every ADR to its end
 
 **Status:** Proposed
-**Date:** 2026-11-28
-**Drivers:** Gary Berger, 2026-11-28: "one of the things we learned was having a hexa supervisor to ensure all workplans get finished for each ADR. this has to be run in a systemd servicr and wakes up", then "create an ADR outlining a supervisor agent", and, on the first draft (a timer that started a one-pass verb): "we need a long running procrss ensures work completes so it stands in for me". Asked which of the human steps to hand over, "all"; asked for the daily cap, "100"; on the rule that an agent never accepts a spec, "that needs to change". The same day, ADR-2610281500 and ADR-2610281700 passed 30 days in Proposed and turned `hexa adr doctor` red in CI, with their work built and nobody there to close them out (PR #96 does it by hand).
+**Date:** 2026-11-29
+**Proposal:** proposal 2611282245 (`docs/analysis/`, 2026-11-28), moved here unchanged in substance once the owner asked for hexa's own workflow to be followed: "you are supposed to read hexa instructions" (2026-11-29).
+**Drivers:** Gary Berger, 2026-11-28: "one of the things we learned was having a hexa supervisor to ensure all workplans get finished for each ADR. this has to be run in a systemd servicr and wakes up", then "create an ADR outlining a supervisor agent", and, on the first draft (a timer that started a one-pass verb): "we need a long running procrss ensures work completes so it stands in for me". Asked which of the human steps to hand over, "all"; asked for the daily cap, "100"; on the rule that an agent never accepts a spec, "that needs to change"; on the close-out, "no adrs are not complete until workplans are complete and all tests pass". The same day, ADR-2610281500 and ADR-2610281700 passed 30 days in Proposed and turned `hexa adr doctor` red in CI, with their work built and nobody there to close them out (PR #96 does it by hand).
 **Supersedes:** none. Amends the no-daemon line of ARCHITECTURE.md for one verb (decision 1), and ADR-2610221540 §4 and §6 for the supervisor alone (decision 6): it may accept a spec and amend a sealed test through `hexa spec amend`. Builds on `hexa loop` (ADR-2610281011, ADR-2611020815), ADR-2611161800 (a plan ends on main: `hexa finish`, the close-out steps, the Stop hook), ADR-2611151030 (`hexa adr board`), ADR-2611051850 (the run records, the task ledger and leases), ADR-2611031914 (the forge verbs) and ADR-2610281500 (managed mode).
 
 ## Context
@@ -88,7 +87,7 @@ An ADR's workplan, in this proposal, is everything that still stands between the
    | Step | Switch | It takes the step only when |
    |---|---|---|
    | Merge a pull request | `merge_own_prs` | the pull request is its own (`supervise/<ADR id>`), open, mergeable, its CI reported checks and every one is green (no checks reported is not green), no reviewer's latest review asks for changes, it has at least `merge_min_approvals` approvals (default 0), and the head is the commit it pushed. It merges with a merge commit, never a squash, and names the head it expects, so a push after its read makes the merge fail |
-   | Mark an ADR Completed | `complete_adrs` | every phase reads built, nothing of it is left unlanded, and its gate passes on the default branch. It runs `hexa adr complete --force` with that evidence as the reason; `--force` skips only the workplan check the evidence replaces |
+   | Mark an ADR Completed | `complete_adrs` | every phase reads built, nothing of it is left unlanded, every workplan that references it is done with every step done, its gate passes on the default branch, and the project's full test suite (`gate.full`) passes there with tests reported and none failed. **An ADR is not complete until its workplan is complete and all tests pass** (the owner, 2026-11-29). It runs `hexa adr complete` with that evidence as the reason, never `--force`; with no `gate.full` declared it does not close anything |
    | Accept an ADR | `accept_adrs` | its `**Drivers:**` line quotes the owner, the supervisor did not write the file (the commit that added it was not its own), and its spec is accepted. The quote becomes the recorded reason |
    | Accept a spec | `accept_specs` | `hexa spec check` passes (an example and a negative scenario per decision) and the spec file is committed and unchanged. It records `hexa-supervisor` as the one who accepted, so the ledger shows it was not a person |
    | Amend a sealed test | `amend_sealed` | through `hexa spec amend` only, for a sealed file whose bytes changed in a commit, and only on its own `supervise/<ADR id>` branch, so the amendment reaches the default branch only through a pull request it then has to get green |
@@ -208,7 +207,7 @@ An ADR's workplan, in this proposal, is everything that still stands between the
 
 What this pull request builds, against the decisions above:
 
-- **Built:** `hexa supervise run|serve|status|wake|install|uninstall` (decision 1); the classes and every safeguard of decisions 4 and 6 as pure domain functions with unit tests; the six handed-over steps; dispatch through `hexa do run` against the ADR's recorded gate, on `supervise/<ADR id>` in the supervisor's own worktree, then push and one pull request per ADR through the forge port (decision 5); backoff, parking and unparking (decision 11); the daily budget (decision 9); the state file, `wakes.jsonl`, the pass lock and `notify` (decision 8); the systemd unit with sd_notify, the watchdog, SIGUSR1, SIGHUP and SIGTERM (decision 7). The forge port gains `pr_state` and `merge_pr`, for Forgejo and GitHub.
+- **Built:** `hexa supervise run|serve|status|wake|install|uninstall` (decision 1); the classes and every safeguard of decisions 4 and 6 as pure domain functions with unit tests; the six handed-over steps; dispatch through `hexa do run` against the ADR's recorded gate, on `supervise/<ADR id>` in the supervisor's own worktree, then push and one pull request per ADR through the forge port (decision 5); a run whose gate passes marks the workplan step it carried out done, in the same commit, and the workplan completed once no step is left; backoff, parking and unparking (decision 11); the daily budget (decision 9); the state file, `wakes.jsonl`, the pass lock and `notify` (decision 8); the systemd unit with sd_notify, the watchdog, SIGUSR1, SIGHUP and SIGTERM (decision 7). The forge port gains `pr_state` and `merge_pr`, for Forgejo and GitHub.
 - **Built differently:** wakes come from the schedule, `SIGUSR1` and a fetch on `fetch_interval` that compares the remote refs and ADR files, not inotify. Its worktrees live in its state directory, not `hexa dev worktree`, and it does not register a ledger task; it skips any ADR a claimed or running task names. The budget counts all of today's priced spend, not only its own. One service covers the project it starts in, not a list.
 - **Not built yet:** `hexa build` and `hexa harden` as steps (only `hexa do run`); fixing red CI and answering change requests on its pull requests (S5: a red or changes-requested pull request is reported, not fixed); the `hexa finish`, `hexa adr doctor` and `hexa plan reconcile` readings; the failed-unit and `OnFailure=`; managed mode and launchd (S6).
 - **Tested:** `hexa-cli/tests/supervise_e2e.rs` runs passes in a throwaway repository with a stub model, a local bare remote and a fake Forgejo, over ADRs in every state, and shows each handed-over step taken when its safeguard holds and refused when it does not; `hexa-cli/tests/supervise_serve.rs` runs `serve` against a notify socket (READY, WATCHDOG, SIGUSR1, SIGHUP, SIGTERM), survives a kill -9 and restart, and passes `systemd-analyze verify`. Not tested: systemd itself starting, restarting or watchdog-killing the process, a real model, and a real forge.
@@ -276,4 +275,16 @@ Decision 10, once ADR-2610281500 is accepted, and the launchd agent of decision 
 - The default intervals and backoff, which S4's runs should settle with data.
 - The spec. This stays Proposed until one is drafted and accepted (ADR-2610221540).
 
-**Gate:** none yet. This is a proposal, not an ADR: it moves into `docs/adrs/` as proposal 2611282245 when the owner accepts it, with its spec as its gate (`hexa spec verify`). It is kept out of `docs/adrs/` until then because every ADR there must record a gate (the without-a-gate ledger may not rise) and `adr.unbuilt` holds at most two (ADR-2610271110).
+## Implementation
+
+Built on PR #97, branch `claude/project-thread-kt6g3f`, ahead of this ADR's spec: that order broke hexa's gate-first pipeline, and the "As built" section above says what exists. To put it right, the spec is drafted from this ADR and the port and domain files it names (`hexa-core/src/ports/supervisor.rs`, `hexa-core/src/domain/supervisor.rs`, and the `PrState`, `CheckRollup`, `rollup` and `review_outcome` additions to `hexa-core/src/domain/forge.rs`), never from the implementation. The owner accepts it with `hexa spec accept ADR-2611290029`. Its tests are generated or written from the scenarios, shown red at a commit without the implementation, and sealed; only then does the code count, and only then does this ADR get a `**Built:**` line. Until then its gate fails, and CI's `hexa adr gates --ci` and `hexa spec verify --ci` steps say so.
+
+## References
+
+- PR #97 (the code, the tests and the rules it changes).
+- ADR-2610221540 (the gate-first pipeline; §4 and §6 amended for the supervisor alone, decision 6).
+- ADR-2611161800, ADR-2611151030, ADR-2611051850, ADR-2611031914, ADR-2610281500, ADR-2610281011, ADR-2611020815.
+
+## Gate
+
+`hexa spec verify ADR-2611290029`.

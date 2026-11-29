@@ -8,7 +8,7 @@ disagree, this file wins, and the contradiction is worth an ADR.
 
 One binary that scaffolds hexagonal projects and keeps checking them. There is no
 database and no daemon that any verb depends on. Every verb runs in-process and exits,
-except `hexa supervise serve`, the opt-in supervisor that systemd runs (proposal 2611282245).
+except `hexa supervise serve`, the opt-in supervisor that systemd runs (ADR-2611290029).
 
 Two gates decide whether generated work counts:
 
