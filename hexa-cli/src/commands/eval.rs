@@ -727,7 +727,7 @@ fn real_run(
             let mut rows = file.rows.clone();
             rows.push(row_for(name, side.repeat, runs.clone()));
             let partial = RunFile { rows, ..file.clone() };
-            std::fs::write(&result_path, serde_json::to_string_pretty(&partial)?)?;
+            write_replacing(&result_path, serde_json::to_string_pretty(&partial)?.as_bytes())?;
         }
         if !runs.is_empty() {
             file.rows.push(row_for(name, side.repeat, runs));
@@ -736,11 +736,34 @@ fn real_run(
             break;
         }
     }
-    std::fs::write(&result_path, serde_json::to_string_pretty(&file)?)?;
+    write_replacing(&result_path, serde_json::to_string_pretty(&file)?.as_bytes())?;
     println!("\n{} {}", "wrote".dimmed(), result_path.display());
     let previous = previous_of(&out_dir, &result_path);
     print_table(&file.rows, previous.as_ref().map(|(_, f)| f));
     Ok((result_path, file, spent))
+}
+
+/// Replace `path` with `bytes` all at once: write a hidden temp file in the
+/// same directory, flush it to disk, and rename it over `path`. A kill at any
+/// point leaves either the previous contents or the new ones, never an empty
+/// or half-written file. The temp name does not end in `.json`, so
+/// `result_files` never takes it for a result.
+fn write_replacing(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let written = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(anyhow::Error::new(e).context(path.display().to_string()));
+    }
+    Ok(())
 }
 
 /// What one run counts against the daily budget (ADR-2611291345 §8). A run
@@ -1256,7 +1279,7 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
     let floor = es::noise_floor(&c, &binary, &model, a.repeat, &date);
     let out = noise_floor_path(&dir, &model);
     std::fs::create_dir_all(out.parent().unwrap_or(&dir))?;
-    std::fs::write(&out, serde_json::to_string_pretty(&floor)? + "\n")?;
+    write_replacing(&out, (serde_json::to_string_pretty(&floor)? + "\n").as_bytes())?;
     println!(
         "\n{} {} (N = {}, from {} and {})",
         "wrote".dimmed(),
@@ -1271,7 +1294,7 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{charged_cost, wait_or_kill_group};
+    use super::{charged_cost, result_files, wait_or_kill_group, write_replacing};
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
 
@@ -1322,5 +1345,31 @@ mod tests {
         assert_eq!(charged_cost(Some(0.4), true, 2.5), 0.4);
         // A run that failed before claude started spent nothing.
         assert_eq!(charged_cost(None, false, 2.5), 0.0);
+    }
+
+    /// The result file is replaced, never rewritten in place: a reader (or a
+    /// kill) mid-write must see the old contents or the new, not a truncated
+    /// file. A hard link to the old file is the witness — an in-place
+    /// `fs::write` truncates the shared inode, so the link would change too.
+    #[test]
+    fn the_result_file_is_replaced_not_truncated_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = dir.path().join("2026-11-29-run.json");
+        std::fs::write(&result, "{\"rows\":[1]}").unwrap();
+        let witness = dir.path().join("witness");
+        std::fs::hard_link(&result, &witness).unwrap();
+
+        write_replacing(&result, b"{\"rows\":[1,2]}").unwrap();
+
+        assert_eq!(std::fs::read_to_string(&result).unwrap(), "{\"rows\":[1,2]}");
+        assert_eq!(
+            std::fs::read_to_string(&witness).unwrap(),
+            "{\"rows\":[1]}",
+            "the old file was truncated and rewritten in place, so a kill mid-write loses every row"
+        );
+        // No temp file is left behind, and none is ever taken for a result.
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left.len(), 2, "left behind: {left:?}");
+        assert_eq!(result_files(dir.path()), vec![result]);
     }
 }
