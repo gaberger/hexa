@@ -3756,7 +3756,7 @@ mod part_6 {
         let sb = sandbox(true);
         let o = base_cmd(
             &sb,
-            &["agent", "register", "--owner", "supervisor", "--json"],
+            &["agent", "register", "--task", "supervise-x", "--lease", "docs/", "--owner", "supervisor", "--json"],
         )
         .output()
         .unwrap();
