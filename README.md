@@ -30,7 +30,8 @@
 hexa is for anyone who uses an AI agent to write code and wants to know that the
 result is still the system they designed. It builds projects in the
 ports-and-adapters style, checks that the boundaries held, and ships in one
-binary with no database and no daemon anything depends on.
+binary with no database and no daemon anything depends on. The one long-running
+process, the opt-in supervisor (`hexa supervise serve`), is optional.
 
 ## The problem
 
