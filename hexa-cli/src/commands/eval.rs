@@ -1488,8 +1488,16 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
     let model = a.model.clone().unwrap_or_else(|| "default".into());
     let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let binary = if file_b.hexa.is_empty() { hexa.display().to_string() } else { file_b.hexa.clone() };
-    let floor = es::noise_floor(&c, &binary, &model, a.repeat, &date);
+    let fresh = es::noise_floor(&c, &binary, &model, a.repeat, &date);
     let out = noise_floor_path(&dir, &model);
+    let prior: Option<NoiseFloor> = match std::fs::read_to_string(&out) {
+        Ok(t) => Some(serde_json::from_str(&t).with_context(|| {
+            format!("unreadable-noise-floor: {} does not parse; fix or remove it, then measure again", out.display())
+        })?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(anyhow::Error::new(e).context(out.display().to_string())),
+    };
+    let floor = merge_floor(prior, &c, fresh);
     std::fs::create_dir_all(out.parent().unwrap_or(&dir))?;
     write_replacing(&out, (serde_json::to_string_pretty(&floor)? + "\n").as_bytes())?;
     println!(
@@ -1504,11 +1512,66 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The floor to write after a baseline run (§4): what this run measured,
+/// laid over the committed floor. A run of a subset (`--scenario`) or one the
+/// budget stopped partway must not delete or zero the bands it did not
+/// measure. Per scenario and measure, only a delta with an interval replaces
+/// the stored band; an `insufficient` one keeps it, and a scenario with no
+/// stored band and nothing measured stays absent, so `compare` falls back to
+/// the overall band instead of judging it against 0. The overall bands are
+/// replaced only by a run that measured every stored scenario in full.
+fn merge_floor(prior: Option<NoiseFloor>, c: &es::Comparison, fresh: NoiseFloor) -> NoiseFloor {
+    fn lay(fresh: es::Bands, prior: Option<es::Bands>, p: Option<&es::Paired>) -> Option<es::Bands> {
+        let mut out = prior.unwrap_or_default();
+        let mut any = prior.is_some();
+        for m in Measure::ALL {
+            let measured =
+                p.and_then(|p| p.deltas.get(&m)).is_some_and(|d| d.verdict != Verdict::Insufficient);
+            if measured {
+                any = true;
+                let v = fresh.of(m);
+                match m {
+                    Measure::PassRate => out.pass_rate = v,
+                    Measure::Process => out.process = v,
+                    Measure::Turns => out.turns = v,
+                    Measure::Cost => out.cost = v,
+                }
+            }
+        }
+        any.then_some(out)
+    }
+    let Some(prior) = prior else {
+        let mut scenarios = std::collections::BTreeMap::new();
+        for p in &c.rows {
+            if let Some(b) = lay(fresh.scenarios.get(&p.scenario).copied().unwrap_or_default(), None, Some(p)) {
+                scenarios.insert(p.scenario.clone(), b);
+            }
+        }
+        return NoiseFloor { scenarios, ..fresh };
+    };
+    let mut scenarios = prior.scenarios.clone();
+    for p in &c.rows {
+        let f = fresh.scenarios.get(&p.scenario).copied().unwrap_or_default();
+        if let Some(b) = lay(f, prior.scenarios.get(&p.scenario).copied(), Some(p)) {
+            scenarios.insert(p.scenario.clone(), b);
+        }
+    }
+    let full = |p: &es::Paired| p.deltas.values().all(|d| d.verdict != Verdict::Insufficient);
+    let covered = c.rows.iter().all(full)
+        && prior.scenarios.keys().all(|k| c.rows.iter().any(|p| &p.scenario == k));
+    let overall = if covered {
+        lay(fresh.overall, Some(prior.overall), c.overall.as_ref()).unwrap_or(prior.overall)
+    } else {
+        prior.overall
+    };
+    NoiseFloor { overall, scenarios, ..fresh }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        budget_reserve, budget_settle, charged_cost, claim_stem, result_files, score_run, wait_or_kill_group,
-        write_replacing, BudgetFiles,
+        budget_reserve, budget_settle, charged_cost, claim_stem, merge_floor, result_files, score_run,
+        wait_or_kill_group, write_replacing, BudgetFiles,
     };
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
@@ -1640,6 +1703,53 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left.len(), 2, "left behind: {left:?}");
         assert_eq!(result_files(dir.path()), vec![result]);
+    }
+
+    /// A baseline of a subset, or one the budget stopped partway, lays its
+    /// bands over the committed floor: scenarios it did not run keep their
+    /// bands, one it ran too few times is not zeroed, and the overall band of
+    /// the whole set is not replaced by a subset's.
+    #[test]
+    fn a_partial_baseline_keeps_the_committed_bands_it_did_not_measure() {
+        use hexa_core::ports::eval_stats::{self as es, Bands, NoiseFloor};
+        let run = |o: bool, p: f64, t: u32, c: f64| es::Run {
+            outcome: Some(o),
+            process: p,
+            bypasses: 0,
+            refusals: 0,
+            turns: Some(t),
+            cost_usd: Some(c),
+        };
+        let side = |s1: Vec<es::Run>, s2: Vec<es::Run>| {
+            vec![
+                es::ScenarioRuns { scenario: "s1".into(), runs: s1 },
+                es::ScenarioRuns { scenario: "s2".into(), runs: s2 },
+            ]
+        };
+        let a = side(vec![run(true, 0.2, 3, 1.0), run(false, 0.9, 7, 2.0)], vec![run(true, 0.5, 4, 1.0)]);
+        let b = side(vec![run(false, 0.4, 5, 1.5), run(true, 0.7, 4, 3.0)], vec![run(true, 0.6, 5, 1.0)]);
+        let c = es::compare(&a, &b, None, 500, 7);
+        let fresh = es::noise_floor(&c, "bin", "m", 2, "2026-11-29");
+        let kept = Bands { pass_rate: 0.5, process: 0.5, turns: 0.5, cost: 0.5 };
+        let committed = NoiseFloor {
+            binary: "old".into(),
+            model: "m".into(),
+            n: 3,
+            date: "2026-11-01".into(),
+            overall: kept,
+            scenarios: [("s1", kept), ("s2", kept), ("s3", kept)].into_iter().map(|(k, v)| (k.into(), v)).collect(),
+        };
+
+        let merged = merge_floor(Some(committed), &c, fresh.clone());
+        assert_eq!(merged.scenarios.get("s3"), Some(&kept), "an unrun scenario's band was deleted: {merged:?}");
+        assert_eq!(merged.scenarios["s2"], kept, "a scenario with 1 run a side was zeroed: {merged:?}");
+        assert_eq!(merged.scenarios["s1"], fresh.scenarios["s1"], "a measured band was not updated");
+        assert_eq!(merged.overall, kept, "a partial run replaced the overall band: {merged:?}");
+
+        // With nothing committed, a scenario that measured nothing is absent, not 0.
+        let first = merge_floor(None, &c, fresh.clone());
+        assert!(!first.scenarios.contains_key("s2"), "{first:?}");
+        assert_eq!(first.scenarios["s1"], fresh.scenarios["s1"]);
     }
 
     #[test]
