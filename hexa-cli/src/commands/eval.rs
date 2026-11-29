@@ -1038,10 +1038,39 @@ fn one_scenario(
         .context("starting claude")?;
     *spawned = true;
     let killed = wait_or_kill_group(&mut child, WALL_CLOCK, Duration::from_millis(500))?;
-    let (passed, _) = check_outcome(s, &sb.repo, Some(&sb))?;
+    let passed = check_outcome(s, &sb.repo, Some(&sb)).map(|(p, _)| p).map_err(|e| format!("{e:#}"));
     let text = std::fs::read_to_string(&tpath)?;
     let rel = format!("{stem}/{tag}.jsonl");
-    let mut sc = ue::score_transcript(s, &text, Some(passed)).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
+    let (sc, error) = score_run(s, &text, passed, killed, tag).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
+    if side.keep {
+        print!("[kept {}] ", sb.repo.display());
+    }
+    Ok(row_of(name, &sc, Some(rel), error))
+}
+
+/// Score what `claude` wrote, after it has run (and spent). A kill at the wall
+/// clock can stop it partway through a line, so an unterminated final line
+/// that is not JSON is dropped rather than failing the whole transcript; and an
+/// outcome check that could not run leaves the outcome unknown rather than
+/// discarding what the transcript measured. Returns the score and the run's
+/// error, if any.
+fn score_run(
+    s: &Scenario,
+    text: &str,
+    passed: Result<bool, String>,
+    killed: bool,
+    tag: &str,
+) -> Result<(Score, Option<String>), String> {
+    // Only the final, unterminated line can be torn; a bad line before it still fails.
+    let start = text.rfind('\n').map_or(0, |i| i + 1);
+    let tail = &text[start..];
+    let torn = !tail.trim().is_empty() && serde_json::from_str::<serde_json::Value>(tail).is_err();
+    let text = if torn { &text[..start] } else { text };
+    let (outcome, outcome_error) = match passed {
+        Ok(p) => (Some(p), None),
+        Err(e) => (None, Some(format!("the outcome check could not run: {e}"))),
+    };
+    let mut sc = ue::score_transcript(s, text, outcome)?;
     let error = if killed {
         sc.stop = Some("killed: wall clock".into());
         Some(format!("killed after {}s", WALL_CLOCK.as_secs()))
@@ -1050,10 +1079,11 @@ fn one_scenario(
     } else {
         None
     };
-    if side.keep {
-        print!("[kept {}] ", sb.repo.display());
-    }
-    Ok(row_of(name, &sc, Some(rel), error))
+    let error = match (error, outcome_error) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (a, b) => a.or(b),
+    };
+    Ok((sc, error))
 }
 
 // ── reporting ───────────────────────────────────────────────────────────────
@@ -1477,8 +1507,8 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        budget_reserve, budget_settle, charged_cost, claim_stem, result_files, wait_or_kill_group, write_replacing,
-        BudgetFiles,
+        budget_reserve, budget_settle, charged_cost, claim_stem, result_files, score_run, wait_or_kill_group,
+        write_replacing, BudgetFiles,
     };
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
@@ -1628,5 +1658,47 @@ mod tests {
         std::fs::write(out.join(format!("{b}.json")), "{}").unwrap();
         let (c, _) = claim_stem(&out, started, "default", "").unwrap();
         assert!(c != a && c != b);
+    }
+
+    fn scenario() -> hexa_exec::usage_eval::Scenario {
+        hexa_exec::usage_eval::parse_scenario(
+            "prompt = \"fix it\"\noutcome = \"true\"\n[[expect_verbs]]\npattern = \"hexa do run\"\n",
+        )
+        .unwrap()
+    }
+
+    const BASH: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"hexa do run 'fix' --file src/a.rs --evidence 'cargo test'"}}]}}"#;
+
+    #[test]
+    fn a_wall_clock_kill_mid_line_keeps_what_the_transcript_measured() {
+        // SIGKILL stopped claude partway through its next stream-json line.
+        let text = format!("{BASH}\n{{\"type\":\"assistant\",\"message\":{{\"cont");
+        let (sc, error) = score_run(&scenario(), &text, Ok(false), true, "t").unwrap();
+        assert_eq!(sc.stop.as_deref(), Some("killed: wall clock"));
+        assert!(error.unwrap().starts_with("killed after"));
+        assert!((sc.process - 1.0).abs() < 1e-9, "the verb run before the kill counts: {}", sc.process);
+        assert_eq!(sc.outcome, Some(false));
+    }
+
+    #[test]
+    fn a_torn_only_line_scores_an_empty_transcript() {
+        let (sc, error) = score_run(&scenario(), "{\"type\":\"sys", Ok(false), true, "t").unwrap();
+        assert_eq!(sc.stop.as_deref(), Some("killed: wall clock"));
+        assert!(error.is_some());
+    }
+
+    #[test]
+    fn a_bad_line_in_the_middle_still_fails_the_transcript() {
+        let text = format!("not json\n{BASH}\n");
+        assert!(score_run(&scenario(), &text, Ok(true), false, "t").is_err());
+    }
+
+    #[test]
+    fn an_outcome_check_that_cannot_run_keeps_the_cost_and_transcript() {
+        let text = format!("{BASH}\n{{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":3,\"total_cost_usd\":1.25}}\n");
+        let (sc, error) = score_run(&scenario(), &text, Err("sh: spawn failed".into()), false, "t").unwrap();
+        assert_eq!(sc.cost_usd, Some(1.25));
+        assert_eq!(sc.outcome, None);
+        assert!(error.unwrap().contains("spawn failed"));
     }
 }
