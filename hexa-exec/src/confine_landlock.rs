@@ -689,7 +689,7 @@ mod sys {
                 0
             },
         };
-        let size = if v >= 6 {
+        let size: usize = if v >= 6 {
             24
         } else if v >= 4 {
             16
@@ -697,17 +697,16 @@ mod sys {
             8
         };
         // SAFETY: attr is valid for `size` bytes.
-        let rs = unsafe {
-            libc::syscall(
-                SYS_CREATE_RULESET,
-                &attr as *const RulesetAttr,
-                size as usize,
-                0u32,
-            )
-        } as i32;
-        if rs < 0 {
+        let raw =
+            unsafe { libc::syscall(SYS_CREATE_RULESET, &attr as *const RulesetAttr, size, 0u32) };
+        if raw < 0 {
             return Err(std::io::Error::last_os_error());
         }
+        let rs = i32::try_from(raw).map_err(|_| {
+            std::io::Error::other(format!(
+                "Landlock returned {raw}, which is not a descriptor"
+            ))
+        })?;
         let read = (EXECUTE | READ_FILE | READ_DIR) & fs;
         let deny: Vec<PathBuf> = spec
             .deny_read
