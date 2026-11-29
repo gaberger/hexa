@@ -636,6 +636,35 @@ fn file_safe(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect()
 }
 
+/// Claim a fresh output name under `out_dir`: the start time to the
+/// microsecond, the pid, the model and the a/b suffix. The transcript
+/// directory is made with `create_dir`, which fails when it exists, so two
+/// runs started at once never share a transcript directory or a result file
+/// (`<stem>.json`); a name already taken gets a counter.
+fn claim_stem(
+    out_dir: &Path,
+    started: chrono::DateTime<chrono::Utc>,
+    model: &str,
+    suffix: &str,
+) -> anyhow::Result<(String, PathBuf)> {
+    std::fs::create_dir_all(out_dir)?;
+    let base =
+        format!("{}-{}-{}{suffix}", started.format("%Y%m%dT%H%M%S%.6fZ"), std::process::id(), file_safe(model));
+    for n in 0u32..1000 {
+        let stem = if n == 0 { base.clone() } else { format!("{base}-{n}") };
+        let dir = out_dir.join(&stem);
+        if out_dir.join(format!("{stem}.json")).exists() {
+            continue;
+        }
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok((stem, dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(anyhow!("{}: {e}", dir.display())),
+        }
+    }
+    bail!("no free result name for {base} under {}", out_dir.display())
+}
+
 /// How one batch of runs is made: the model, how many runs per scenario, and
 /// (for an A/A baseline) which side it is.
 struct Side {
@@ -662,10 +691,8 @@ fn real_run(
     let model = side.model.clone().unwrap_or_else(|| "default".into());
     let started = chrono::Utc::now();
     let suffix = side.label.map(|l| format!("-{l}")).unwrap_or_default();
-    let stem = format!("{}-{}{suffix}", started.format("%Y%m%dT%H%M%SZ"), file_safe(&model));
     let out_dir = evals_out(root);
-    let transcripts = out_dir.join(&stem);
-    std::fs::create_dir_all(&transcripts)?;
+    let (stem, transcripts) = claim_stem(&out_dir, started, &model, &suffix)?;
     let hexa_version = hexa_version(hexa);
     let schema = if side.repeat > 1 { 2 } else { 1 };
     let mut file =
@@ -1294,7 +1321,7 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{charged_cost, result_files, wait_or_kill_group, write_replacing};
+    use super::{charged_cost, claim_stem, result_files, wait_or_kill_group, write_replacing};
     use std::os::unix::process::CommandExt;
     use std::time::Duration;
 
@@ -1371,5 +1398,23 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left.len(), 2, "left behind: {left:?}");
         assert_eq!(result_files(dir.path()), vec![result]);
+    }
+
+    #[test]
+    fn two_runs_started_in_the_same_instant_on_one_model_never_share_an_output_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join(".hexa/evals");
+        let started = chrono::Utc::now();
+        let (a, ta) = claim_stem(&out, started, "default", "").unwrap();
+        let (b, tb) = claim_stem(&out, started, "default", "").unwrap();
+        assert_ne!(a, b, "two runs got one result file");
+        assert_ne!(ta, tb, "two runs got one transcript directory");
+        assert!(ta.is_dir() && tb.is_dir());
+        assert_eq!(ta, out.join(&a));
+        // A result file left without its directory still holds the name.
+        std::fs::remove_dir(&tb).unwrap();
+        std::fs::write(out.join(format!("{b}.json")), "{}").unwrap();
+        let (c, _) = claim_stem(&out, started, "default", "").unwrap();
+        assert!(c != a && c != b);
     }
 }
