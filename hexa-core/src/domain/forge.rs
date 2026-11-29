@@ -67,6 +67,50 @@ pub struct PrRef {
     pub url: String,
 }
 
+/// What CI's checks on a commit add up to. No check at all is `None`, never
+/// a pass (ADR-2611290029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckRollup {
+    Success,
+    Failure,
+    Pending,
+    None,
+}
+
+/// Fold each check's word (`success`, `failure`, `error`, `pending`,
+/// `cancelled`, `in_progress`, `neutral`, `skipped`, …, any case) into one
+/// result: any failure fails, then anything not finished is pending, and an
+/// empty list is `None`. A word it does not know is a failure: unknown is not green.
+pub fn rollup<'a>(states: impl IntoIterator<Item = &'a str>) -> CheckRollup {
+    todo!("not built yet: ADR-2611290029")
+}
+
+/// A pull request's state, as the supervisor reads it before a merge or a
+/// branch deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrState {
+    pub number: u64,
+    pub url: String,
+    pub head_ref: String,
+    pub head_sha: String,
+    pub open: bool,
+    pub merged: bool,
+    /// The forge says it merges cleanly.
+    pub mergeable: bool,
+    pub checks: CheckRollup,
+    /// A reviewer's latest review asks for changes.
+    pub changes_requested: bool,
+    pub approvals: u32,
+    /// RFC 3339, when closed.
+    pub closed_at: Option<String>,
+}
+
+/// Latest review per reviewer: how many approve, and whether any asks for changes.
+pub fn review_outcome<'a>(reviews: impl IntoIterator<Item = (&'a str, &'a str)>) -> (u32, bool) {
+    todo!("not built yet: ADR-2611290029")
+}
+
 /// Why a forge call did not do what was asked. A message never holds a
 /// token's value (§6).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
