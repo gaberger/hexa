@@ -154,7 +154,10 @@ pub fn compare(
             let enough = ra.len() >= 2 && rb.len() >= 2;
             let mut rng = Rng::new(seed ^ fnv(name.as_bytes()));
             let observed = diff(ra, rb);
-            let mut draws: Vec<[Option<f64>; 4]> = Vec::with_capacity(resamples as usize);
+            // Grown as draws are pushed, never reserved from `resamples` up
+            // front: that value is the user's, unbounded, and a failed
+            // reservation aborts the process.
+            let mut draws: Vec<[Option<f64>; 4]> = Vec::new();
             if enough {
                 for _ in 0..resamples {
                     draws.push(diff(&rng.resample(ra), &rng.resample(rb)));
@@ -178,7 +181,8 @@ pub fn compare(
         let used: Vec<&(&str, &[Run], &[Run])> = if enough { sufficient } else { pairs.iter().collect() };
         let observed = mean_diff(used.iter().map(|(_, ra, rb)| diff(ra, rb)).collect());
         let mut rng = Rng::new(seed ^ fnv(b"overall"));
-        let mut draws: Vec<[Option<f64>; 4]> = Vec::with_capacity(resamples as usize);
+        // Grown as pushed, never reserved from `resamples` (see above).
+        let mut draws: Vec<[Option<f64>; 4]> = Vec::new();
         if enough {
             for _ in 0..resamples {
                 let picked: Vec<[Option<f64>; 4]> = (0..used.len())
@@ -444,5 +448,21 @@ mod tests {
         assert_ne!(pass.verdict, Verdict::Insufficient, "{row:?}");
         let overall = c.overall.as_ref().expect("overall row");
         assert_eq!((overall.runs_a, overall.runs_b), (4, 3), "{overall:?}");
+    }
+
+    /// `resamples` is the user's `--resamples`, unbounded. A comparison that
+    /// draws nothing (every scenario under 2 runs) must not reserve memory
+    /// sized by it: `u32::MAX` draws would be ~275 GB and abort the process.
+    #[test]
+    fn a_huge_resamples_with_nothing_to_draw_reserves_nothing() {
+        let a = vec![scenario("s1", vec![run(true)])];
+        let b = vec![scenario("s1", vec![run(false)])];
+        let c = compare(&a, &b, None, u32::MAX, 7);
+        let overall = c.overall.as_ref().expect("overall row");
+        for row in c.rows.iter().chain(std::iter::once(overall)) {
+            for d in row.deltas.values() {
+                assert_eq!(d.verdict, Verdict::Insufficient, "{row:?}");
+            }
+        }
     }
 }
