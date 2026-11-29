@@ -232,7 +232,11 @@ fn now() -> u64 {
 fn a_managed_run_edits_commits_and_reports_one_json_result() {
     let r = rig();
     let s = Stub::start(200, edit_reply());
-    let evidence = format!("grep -q {MARK} notes.txt && env > \"$PROBE/env\" && ls /proc/self/fd > \"$PROBE/fds\"");
+    // The probe's path is written into the command: a gate's environment is
+    // an allowlist (ADR-2611291346 §2), so a variable of the test's own
+    // never reaches it.
+    let probe = r.probe.display();
+    let evidence = format!("grep -q {MARK} notes.txt && env > '{probe}/env' && ls /proc/self/fd > '{probe}/fds'");
     let o = run(&r, &s.url(), &evidence, &[]);
     let v = result(&o);
     assert_eq!(o.status.code(), Some(0), "{v}\n{}", String::from_utf8_lossy(&o.stderr));

@@ -270,7 +270,11 @@ fn report_prints_the_newest_result_and_how_it_moved() {
 #[test]
 fn a_scenario_does_not_inherit_the_callers_claude_session() {
     let h = here();
-    let dump = h.home.path().join("env.txt");
+    // The dump goes in claude's login directory, the one place outside the
+    // scenario's repository a confined model may write (ADR-2611291346 §6).
+    let login = tempfile::tempdir().unwrap();
+    let login_dir = login.path().display().to_string();
+    let dump = login.path().join("env.txt");
     let bin = tempfile::tempdir().unwrap();
     let p = bin.path().join("claude");
     std::fs::write(
@@ -297,7 +301,7 @@ fn a_scenario_does_not_inherit_the_callers_claude_session() {
             ("CLAUDE_SESSION_ID", "the-callers-session".into()),
             ("CLAUDECODE", "1".into()),
             ("HEXA_TASK", "the-callers-task".into()),
-            ("CLAUDE_CONFIG_DIR", "/kept/for/login".into()),
+            ("CLAUDE_CONFIG_DIR", login_dir.clone()),
         ],
     );
     assert_eq!(code, 0, "{out}");
@@ -305,5 +309,5 @@ fn a_scenario_does_not_inherit_the_callers_claude_session() {
     assert!(!env.contains("the-callers-session"), "{env}");
     assert!(!env.contains("the-callers-task"), "{env}");
     assert!(!env.lines().any(|l| l.starts_with("CLAUDECODE=")), "{env}");
-    assert!(env.contains("CLAUDE_CONFIG_DIR=/kept/for/login"), "claude's login must still be found:\n{env}");
+    assert!(env.contains(&format!("CLAUDE_CONFIG_DIR={login_dir}")), "claude's login must still be found:\n{env}");
 }
