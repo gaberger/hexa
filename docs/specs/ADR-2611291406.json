@@ -2,6 +2,10 @@
   "adr": "ADR-2611291406",
   "feature": "symbol-reads",
   "description": "The do-loop reads a symbol from the code graph",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46322428258)",
+    "sha256": "59f30a422061a084327e0ccb457cc790d8efb0d0543d379e1e5377b380804f4a"
+  },
   "specs": [
     {
       "id": "S01",

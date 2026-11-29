@@ -2,6 +2,10 @@
   "adr": "ADR-2611291407",
   "feature": "decision-nodes",
   "description": "Each numbered ADR decision is a node in the code graph",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46322428258)",
+    "sha256": "5de0cf0e41295060791baa67706d115c5514339816e561f5dc1a0a2a4f7bab66"
+  },
   "specs": [
     {
       "id": "S01",
