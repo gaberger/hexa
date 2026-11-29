@@ -12,6 +12,10 @@
     "§8",
     "§9"
   ],
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46313216125)",
+    "sha256": "6f2ee33e9a81b43a7e40213c295814744c6eaa70e86f1b048438d7257e2d8966"
+  },
   "specs": [
     {
       "id": "S01",
