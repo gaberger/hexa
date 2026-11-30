@@ -3,7 +3,7 @@
   "feature": "efficacy-eval",
   "description": "An efficacy eval compares hexa with the bare agent",
   "accepted": {
-    "by": "gaberger (/accept comment on GitHub, run 46360989831)",
+    "by": "gaberger (/accept comment on GitHub, run 46446947186)",
     "sha256": "181d933dad4e87dd454ead4e5145ecf724282deb03be0a859c527fb07e279d1e"
   },
   "specs": [
