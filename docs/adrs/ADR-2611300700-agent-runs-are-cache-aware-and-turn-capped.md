@@ -153,6 +153,6 @@ Decision 8's supervisor bullet, after PR #97 merges.
 - Pricing the inference log's past rows. Only rows written after P1 carry cache writes.
 - Caching across separate `claude-text` completions beyond what ADR-2610281516 already does.
 
-## Gate
+## Gate (uncounted)
 
-`hexa spec verify ADR-2611300700`: the spec's sealed tests, each red before the code.
+`hexa spec check ADR-2611300700`: while the ADR is proposed, its gate is that the spec covers every decision with an example and a negative. Nothing is built and no test is sealed, so no counted gate exists yet. When a person has accepted the spec and its tests are sealed red, the change that builds P1 re-records the gate as hexa spec verify ADR-2611300700.
