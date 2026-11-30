@@ -68,11 +68,12 @@ Read with the baselines README:
 
 ADR-2611300030 decides it. In short:
 
-- **Arms.** `--arm hexa` (today), `--arm bare` (no `hexa init`, the binary off the model's PATH), and `--arm guide` (guidance and skills, no hooks, no binary), which tells guidance apart from enforcement.
+- **Arms.** `--arm hexa`, `--arm bare` (no `hexa init`, the binary off the model's PATH), and `--arm guide` (guidance and skills, no hooks, no binary), which tells guidance apart from enforcement.
+- **The hexa arm runs hexa's whole workflow, not only the gate.** Its prompt opens with `evals/hexa-efficacy/workflow.md`: load the `/hexa-workflow` skill and work as the hexa-lead and hexa-builder agents describe, run `hexa status` and `hexa graph build`, `hexa graph context` before each edit and `hexa graph consumers` before a delete or move, record the gate first, and commit through `hexa do gate`. The other arms get the task alone. Measuring hexa with half its workflow switched off would understate it, and the 2026-11-16 baselines show models skip the graph unless told (process 0.00 on every tracing scenario).
 - **Hidden tests.** Written from the prompt, copied in only after the model stops, counted, then removed. Each scenario carries a reference solution, and a scenario whose own reference fails its hidden tests is refused.
-- **Measures per run.** Hidden-test pass rate, task success (all hidden plus visible tests pass), architecture score and violations (graded the same way in both arms), whether the work was committed with no source left dirty, tests added, turns, wall time, tokens and cost.
+- **Measures per run.** Hidden-test pass rate, task success (all hidden plus visible tests pass), architecture score and violations (graded the same way in both arms), whether the work was committed with no source left dirty, tests added, turns, wall time, tokens and cost. Hexa-arm runs also record which workflow steps they followed (the skill, status, graph build, graph context before each edit, the gate first, `do gate`), so a result is read against how much of the workflow was actually used.
 - **Comparison.** Paired by scenario, repeated (N = 5), with ADR-2611291345's bootstrap interval and an A/A noise floor, so a delta inside the noise is called noise. It also reports cost per solved task for each arm.
-- **Scenario set.** Six Rust tasks: two fixes whose visible test covers only part of the bug, two features with edge cases the prompt names, two that need a new port or adapter. Two are built: `evals/hexa-efficacy/pilot/{hexa,bare}/{search,file-store}`.
+- **Scenario set.** Six Rust tasks: two fixes whose visible test covers only part of the bug, two features with edge cases the prompt names, two that need a new port or adapter. Two are built: `evals/hexa-efficacy/pilot/{hexa,bare}/{search,file-store}`. Until `--arm` exists, the pilot's hexa-arm prompts carry the workflow opener themselves and score each step with `expect_verbs`; the skill load is not yet visible to the scorer.
 
 ### What a full run costs
 

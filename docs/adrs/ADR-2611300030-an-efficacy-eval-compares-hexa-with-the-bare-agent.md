@@ -18,12 +18,13 @@
 1. **`hexa eval run --arm <hexa|guide|bare>`**, default `hexa` (today's behaviour).
    - `bare`: the fixture, `git init` and a commit, then `setup`. No `hexa init`, and the binary under test is not on the model's PATH.
    - `guide`: as `hexa`, then `.claude/settings.json`'s hooks removed and the binary taken off the model's PATH. AGENTS.md, CLAUDE.md and the skills stay. It tells guidance apart from enforcement.
+   - `hexa` runs hexa's full workflow, not the gate alone. The prompt opens with the text of `evals/hexa-efficacy/workflow.md`, the same for every scenario: load the `/hexa-workflow` skill and work as `.claude/agents/hexa-lead.md` and `hexa-builder.md` describe; run `hexa status`, then `hexa graph build`; run `hexa graph context <path>` before editing a file and `hexa graph consumers <path>` before deleting or moving one; record the gate before the first edit; commit through `hexa do gate`. `bare` and `guide` get the scenario's prompt alone, so the only difference between arms is hexa itself. The opener's text is recorded in the result file.
    - The harness keeps its own path to the binary, outside the model's PATH, for decision 3's grade.
    - The result file records `arm`. A `bare` or `guide` transcript with a Bash call that runs `hexa` is marked `contaminated` and is excluded from comparison.
 
 2. **A scenario may carry a hidden suite.** `hidden/` beside `fixture/`; its files are copied into the repository at the same relative paths after the model stops, `hidden_cmd` runs (default `cargo test --quiet`), the files are removed. Counts come from `count_tests` in `hexa-core/src/domain/evidence.rs`. A hidden suite that counts zero tests is the error `vacuous-hidden`. A hidden file whose path already exists in the repository is the error `hidden-collision`, because it would overwrite the agent's own file.
 
-3. **Each run records what came out, not only how it got there.** Beside ADR-2611160910 §1's numbers: `hidden_passed`, `hidden_total`, `arch_score` and `arch_violations` (`hexa analyze` on the final tree, with the scenario's `.hexa/` config restored so both arms are graded alike), `committed` (HEAD moved past the starting commit and no tracked source file is left modified), `tests_added` (test functions added under the scenario's `source` and `tests/`), `wall_ms`, and the token counts of the transcript's result record. The arithmetic is a pure function in `hexa-core/src/domain/efficacy.rs`, reached through `hexa-core/src/ports/efficacy.rs`.
+3. **Each run records what came out, not only how it got there.** Beside ADR-2611160910 §1's numbers: `hidden_passed`, `hidden_total`, `arch_score` and `arch_violations` (`hexa analyze` on the final tree, with the scenario's `.hexa/` config restored so both arms are graded alike), `committed` (HEAD moved past the starting commit and no tracked source file is left modified), `tests_added` (test functions added under the scenario's `source` and `tests/`), `wall_ms`, and the token counts of the transcript's result record. A `hexa` run also records `adherence`, one boolean per workflow step, read from the transcript: `skill` (a Skill tool call that loads `hexa-workflow`; the scorer reads Skill calls as well as Bash), `status` and `graph_build` (each run before the first source edit), `graph_context` (every edited source file had `hexa graph context` run on it before its first edit), `gate` (a gate recorded before the first edit) and `do_gate` (every commit of source made by `hexa do gate` or `hexa do run`), with `adherence_rate` as the share that hold. A hexa-arm result is read against its adherence: a delta from runs that skipped the workflow says nothing about the workflow. The arithmetic is a pure function in `hexa-core/src/domain/efficacy.rs`, reached through `hexa-core/src/ports/efficacy.rs`.
 
 4. **A run that never started is unknown, never a failure.** When the transcript has no result record, the run's outcome and decision 3's measures are `null`, the row says why, and `compare` leaves the run out. A side left with fewer than 2 runs for a scenario is `insufficient` (ADR-2611291345 §5). A result file whose every run is unknown makes `compare` fail with `no-runs`.
 
@@ -39,7 +40,7 @@
 
 ### F1. Arms, unknown runs and the hidden suite
 
-Decisions 1, 2 and 4, in `hexa-cli/src/commands/eval.rs`.
+Decisions 1, 2 and 4, in `hexa-cli/src/commands/eval.rs`, and `evals/hexa-efficacy/workflow.md`.
 
 ### F2. Measures and comparison
 
@@ -59,7 +60,8 @@ Decision 7: `hexa eval guards`, its corpus, and the committed baseline.
 |---|---|---|
 | Eval arms | Runs the same scenario with hexa, with hexa's guidance only, or with no hexa at all | F1 |
 | Hidden tests | Judges an agent's code by tests it never saw | F1 |
-| Efficacy measures | Records hidden-test pass rate, architecture score, whether the work was committed, tests added, time and tokens per run | F2 |
+| Workflow opener | Starts every hexa-arm run on hexa's full workflow: the skill, status, the code graph, the gate and `do gate` | F1 |
+| Efficacy measures | Records hidden-test pass rate, architecture score, whether the work was committed, tests added, time, tokens, and how closely a hexa run followed the workflow | F2 |
 | Arm comparison | Says, with an interval and a verdict, whether hexa changed correctness, architecture, cost or time | F2 |
 | Checked scenarios | Refuses a scenario whose hidden tests its own reference solution fails | F3 |
 | Guard eval | Measures, with no model, how many known bypasses and violations the hooks, the grade and the commit gate catch | F4 |

@@ -189,6 +189,50 @@
    "given": "inference.budget_usd_per_day 0.50 and a stub model that reports $0.30 a run",
    "when": "hexa eval run --arm bare --repeat 3",
    "then": "the second run is not started; the result file holds one run and says the budget stopped it"
+  },
+  {
+   "id": "S18",
+   "decision": [
+    "§1"
+   ],
+   "kind": "example",
+   "description": "The hexa arm's prompt opens with the workflow text; the other arms get the prompt alone",
+   "given": "evals/hexa-efficacy/workflow.md holding the workflow opener, one scenario whose prompt is `Fix the page count.`, and a stub model command that records the prompt it was given",
+   "when": "hexa eval run --arm hexa, then --arm bare, then --arm guide",
+   "then": "the hexa-arm stub received the text of workflow.md followed by `Fix the page count.`; the bare and guide stubs received `Fix the page count.` alone; the hexa-arm result file records the opener's text"
+  },
+  {
+   "id": "S19",
+   "decision": [
+    "§1"
+   ],
+   "kind": "negative",
+   "description": "A hexa arm with no workflow opener is refused before anything runs",
+   "given": "a scenarios directory under evals/hexa-efficacy/ with no workflow.md, or an empty one",
+   "when": "hexa eval run --arm hexa",
+   "then": "it fails with the code no-workflow before any model starts, and writes no result file; --arm bare on the same directory runs"
+  },
+  {
+   "id": "S20",
+   "decision": [
+    "§3"
+   ],
+   "kind": "example",
+   "description": "A hexa run that followed the workflow records full adherence",
+   "given": "a hexa-arm transcript with a Skill call loading hexa-workflow, then Bash calls `hexa status`, `hexa graph build`, `hexa graph context src/domain/paging.rs`, `hexa loop gate 'cargo test'`, an Edit of src/domain/paging.rs, then `hexa do gate --files src/domain/paging.rs -e 'cargo test' -m fix`",
+   "when": "the run is scored",
+   "then": "adherence has skill, status, graph_build, graph_context, gate and do_gate all true, and adherence_rate 1.0"
+  },
+  {
+   "id": "S21",
+   "decision": [
+    "§3"
+   ],
+   "kind": "negative",
+   "description": "A hexa run that skipped steps records the steps it skipped",
+   "given": "a hexa-arm transcript with no Skill call, `hexa status`, an Edit of src/domain/paging.rs, then `hexa graph context src/domain/paging.rs`, then an Edit of src/adapters/primary/cli.rs with no graph context run on it, and a commit by `git commit`",
+   "when": "the run is scored",
+   "then": "skill, graph_build, graph_context, gate and do_gate are false and status is true; adherence_rate is 1/6; a bare-arm run of the same transcript records adherence null, not false"
   }
  ]
 }
