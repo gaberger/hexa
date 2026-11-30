@@ -1,0 +1,511 @@
+{
+  "adr": "ADR-2611300700",
+  "feature": "Agent run cost, caps and cache safety",
+  "description": "Every agent run leaves one run record of its turns, tokens, cache reads and writes, cost and outcome, and is capped by turns and dollars. A run whose cache broke is flagged. In hexa's own loop the cache marker moves with the conversation, history is pruned in batches, and each run stays on one upstream.",
+  "universal": [
+    "§1",
+    "§2",
+    "§3",
+    "§4",
+    "§5",
+    "§6",
+    "§7"
+  ],
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A cache write reported by the Anthropic adapter reaches Usage and the call row",
+      "given": "An Anthropic adapter response whose usage has input_tokens 900, output_tokens 120, cache_read_input_tokens 4000 and cache_creation_input_tokens 1200, made inside a run with run_id R",
+      "when": "The call's Usage is built and its spend row is appended",
+      "then": "Usage.cache_write_tokens is 1200. The call row carries cache_write_tokens 1200 and run_id R."
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A finished claude -p delegate appends exactly one run record",
+      "given": "A `claude -p --output-format json` answer with subtype success, num_turns 7, total_cost_usd 0.42 and usage of input 3000, output 800, cache_read_input_tokens 50000, cache_creation_input_tokens 6000",
+      "when": "The delegate run ends",
+      "then": "The spend log gains one row with kind \"run\" and these fields: run_id, source, model, turns 7, input_tokens 3000, output_tokens 800, cache_read_tokens 50000, cache_write_tokens 6000, cost_usd 0.42, outcome \"success\" and flags []."
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A hexa loop's turns are its model calls",
+      "given": "A direct_react task that made 4 model calls and then finished",
+      "when": "Its run record is written",
+      "then": "turns is 4 and outcome is \"success\"."
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "An unreported turn count is absent, never 0",
+      "given": "A delegate answer that has no num_turns field",
+      "when": "Its run record is written",
+      "then": "The turns field is absent or null and is not 0. A RunUsage built from the answer has turns None."
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "A failed spend-log append never fails the run",
+      "given": "A run whose model work succeeds and a spend log whose file cannot be written",
+      "when": "The run ends and the run-record append fails",
+      "then": "The run still returns its successful result and exit status, and no error from the append reaches the caller."
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "One run record per run, whatever the ending",
+      "given": "Any run (a direct_react task, a claude -p delegate or a hexa eval scenario) ending in success, turn-cap, run-budget or error",
+      "when": "It ends",
+      "then": "Exactly one row with kind \"run\" and that run_id is appended, and its outcome is one of success, turn-cap, run-budget or error. Every call row of the run carries the same run_id."
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "A reported cost is recorded as given",
+      "given": "RunUsage with reported_cost_usd Some(1.23) and a rate table that would price the run at 9.99",
+      "when": "cost(u, Some(&rates)) is called",
+      "then": "It returns Some(1.23)."
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "An unreported cost is priced from the endpoint's rate table",
+      "given": "RunUsage with reported_cost_usd None, input_tokens 1_000_000, output_tokens 100_000, cache_write_tokens 200_000 and cache_read_tokens 2_000_000, and Rates with input 3.0, output 15.0, cache_write 3.75 and cache_read 0.30",
+      "when": "cost(u, Some(&rates)) is called",
+      "then": "It returns Some(5.85) within 1e-9: 3.0 + 1.5 + 0.75 + 0.6."
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "With no reported cost and no rate table, the cost is absent, not guessed",
+      "given": "RunUsage with reported_cost_usd None and nonzero tokens, and an endpoint in ~/.hexa/inference-servers.json that has no rate table",
+      "when": "cost(u, None) is called and the run is listed by hexa spend",
+      "then": "cost returns None and the run record has no cost_usd. hexa spend counts the run as unpriced and does not add $0 or any estimate to the priced total."
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "No price is shipped in source",
+      "given": "The source of every crate other than the operator's rate table file",
+      "when": "It is searched for per-token price constants and for model names outside hexa-infer",
+      "then": "It contains no built-in rate table, and no model name appears outside hexa-infer."
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§2"
+      ],
+      "kind": "property",
+      "description": "Cost precedence holds for every input",
+      "given": "Any RunUsage u and any Option<Rates> r with non-negative rates",
+      "when": "cost(u, r) is called",
+      "then": "If u.reported_cost_usd is Some(c), the result is Some(c). If it is None and r is None, the result is None. If it is None and r is Some, the result is Some of (input*r.input + output*r.output + cache_write*r.cache_write + cache_read*r.cache_read)/1e6, which is never negative."
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "The study's broken job is flagged cache-broken",
+      "given": "RunUsage with turns Some(130), cache_read_tokens 2_230_000 and cache_write_tokens 3_250_000, outcome Success, and CacheCheck with min_turns 5 and alert_ratio 2.0",
+      "when": "cache_ratio and flags are computed",
+      "then": "cache_ratio is Some(about 0.686), and flags is [CacheBroken]."
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "A capped outcome is carried as a flag",
+      "given": "A run with healthy cache figures (ratio 20) and outcome TurnCap, then the same run with outcome RunBudget",
+      "when": "flags is computed",
+      "then": "The flags are [TurnCap] for the first and [RunBudget] for the second, with no CacheBroken in either."
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "spend --check names alerts and exits non-zero",
+      "given": "Today's log holds one run flagged cache-broken and priced spend of 8.00, with inference.budget_usd_per_day 10 and budget_alert_fraction 0.8, and stdout is not a terminal",
+      "when": "`hexa spend --check` runs",
+      "then": "It exits non-zero and prints one JSON object that names the flagged run's run_id and the budget alert. budget_alert(8.0, Some(10.0), 0.8) is true."
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "spend --runs lists runs with per-source totals",
+      "given": "Today's log holds three runs of source hexa-do costing 1, 2 and 6, and one hexa-eval run",
+      "when": "`hexa spend --runs` runs",
+      "then": "Each run is listed with its source, model, turns, tokens, cache ratio, cost and flags. The hexa-do total is 9 with median 2 and largest 6, and runs from before today are not listed unless --since is given."
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "A run with nothing written, or with too few turns, is not flagged",
+      "given": "Three runs: a local-model run with cache_read 0 and cache_write 0 at 30 turns; a run with turns 4 and ratio 0.5; a run with turns 10 and ratio exactly 2.0. CacheCheck is (5, 2.0).",
+      "when": "cache_ratio and flags are computed",
+      "then": "The first run's cache_ratio is None and none of the three runs has CacheBroken in its flags."
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "No budget, no alert; no alert, exit 0",
+      "given": "budget_usd_per_day is unset, spent_today is 500, and today's log has no flagged run",
+      "when": "budget_alert(500.0, None, 0.8) is called and `hexa spend --check` runs",
+      "then": "budget_alert is false, and spend --check exits 0 without naming any alert or sending anything."
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "Flags are exactly the stated rule",
+      "given": "Any RunUsage u, any Outcome o and any CacheCheck c",
+      "when": "flags(u, o, c) is computed",
+      "then": "CacheBroken is present if and only if u.turns >= c.min_turns, u.cache_write_tokens > 0 and cache_read/cache_write < c.alert_ratio. TurnCap is present if and only if o is TurnCap. RunBudget is present if and only if o is RunBudget. No flag appears twice. Separately, cache_ratio(u) is None exactly when cache_write_tokens is 0."
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "A delegate is started with both caps by default",
+      "given": "A project with no inference.max_turns or max_run_usd set and a task with no caps",
+      "when": "`hexa do run` starts its claude -p delegate",
+      "then": "The argument list contains `--max-turns 50` and `--max-budget-usd 5.00`."
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "Result subtypes map to outcomes",
+      "given": "These subtype and is_error pairs: (success, false), (error_max_turns, true), (error_max_budget_usd, true), (error_during_execution, true)",
+      "when": "outcome_of_subtype is called on each",
+      "then": "The results are Success, TurnCap, RunBudget and Error."
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "A capped delegate is reported as a non-retryable error",
+      "given": "A delegate answer with subtype error_max_turns",
+      "when": "`hexa do run` finishes",
+      "then": "It reports error code \"turn-cap\" with retryable false, the run record's outcome is turn-cap, and claude was started exactly once in the invocation."
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "A hexa loop that runs out of steps is turn-cap",
+      "given": "A direct_react task whose step cap is 12 and whose model never finishes",
+      "when": "The loop stops after 12 steps",
+      "then": "The run record's outcome is \"turn-cap\" and its turns is 12."
+    },
+    {
+      "id": "S23",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "A task cannot raise a cap above the project's",
+      "given": "A project with max_turns 50 and max_run_usd 5.00, and a task asking for 80 turns and 20.00 dollars",
+      "when": "The delegate is started",
+      "then": "It receives --max-turns 50 and --max-budget-usd 5.00. effective_cap(50, Some(80)) is 50."
+    },
+    {
+      "id": "S24",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "A budget-capped run is not retried in the same invocation",
+      "given": "A delegate answer with subtype error_max_budget_usd",
+      "when": "`hexa do run` handles it",
+      "then": "No second claude process is started, and the error code is \"run-budget\" with retryable false."
+    },
+    {
+      "id": "S25",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "The effective cap never exceeds the project's",
+      "given": "Any project cap p and any task cap t (Some or None)",
+      "when": "effective_cap(p, t) is computed",
+      "then": "The result is never above p. It equals min(p, x) when t is Some(x), and equals p when t is None."
+    },
+    {
+      "id": "S26",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "With caching on, the newest message carries the moving marker",
+      "given": "Caching on, a system block, two tool definitions and a three-message conversation with no markers",
+      "when": "build_request_body builds the request",
+      "then": "cache_control sits on the system block, on the last tool definition and on the last content block of the third message, and nowhere else: three markers."
+    },
+    {
+      "id": "S27",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "direct_react asks for caching on every step",
+      "given": "A direct_react task that runs a multi-step tool loop of 3 steps",
+      "when": "Its requests are captured",
+      "then": "All 3 requests set cache_control."
+    },
+    {
+      "id": "S28",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "Old markers inside messages are removed",
+      "given": "Caching on and a conversation whose first and second messages already carry cache_control from earlier steps",
+      "when": "build_request_body builds the request",
+      "then": "Neither earlier message carries a marker. Only the newest message's last block is marked, and the request holds at most 4 markers."
+    },
+    {
+      "id": "S29",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "With caching off, no marker is placed",
+      "given": "A request that does not ask for caching",
+      "when": "build_request_body builds it",
+      "then": "No cache_control appears anywhere in the body."
+    },
+    {
+      "id": "S30",
+      "decision": [
+        "§5"
+      ],
+      "kind": "property",
+      "description": "Exactly one marker in messages, on the newest block",
+      "given": "Any non-empty messages list with cache markers at arbitrary positions, and caching on",
+      "when": "build_request_body builds the request",
+      "then": "Exactly one cache_control lies within messages, on the last content block of the last message. The request holds at most 4 markers in total, and the message content is otherwise unchanged."
+    },
+    {
+      "id": "S31",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "prune_due fires at the batch size",
+      "given": "keep_recent 4 and prune_batch 16",
+      "when": "prune_due is called with 20 and then with 19 whole observations",
+      "then": "prune_due(20, 4, 16) is true and prune_due(19, 4, 16) is false."
+    },
+    {
+      "id": "S32",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "A batch prune collapses everything but the newest keep_recent at once",
+      "given": "A transcript with 20 whole observations, keep_recent 4 and prune_batch 16",
+      "when": "The next step prepares the transcript",
+      "then": "The 16 oldest observations are gists, and the newest 4 are whole."
+    },
+    {
+      "id": "S33",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "An observation leaving the recent window is not collapsed between batches",
+      "given": "A transcript with 6 whole observations, keep_recent 4 and prune_batch 16",
+      "when": "Step n+1 adds a 7th observation",
+      "then": "No observation is replaced by a gist, and the transcript handed to the adapter at step n+1 begins with exactly the bytes handed to it at step n."
+    },
+    {
+      "id": "S34",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "The overflow summary is not remade on every step",
+      "given": "A transcript still over COMPRESSION_THRESHOLD_TOKENS after a batch point, so an overflow summary is made at that point",
+      "when": "The following steps run with no new batch point",
+      "then": "No further summarization call is made, the summary sits in the kept transcript in place of the region it replaced, and it is sent unchanged byte for byte at every later step."
+    },
+    {
+      "id": "S35",
+      "decision": [
+        "§6"
+      ],
+      "kind": "property",
+      "description": "Clamp and gist are idempotent, and the transcript is append-only between batches",
+      "given": "Any observation text x, and any run of consecutive steps with no batch point between them",
+      "when": "clamp, gist and the loop's transcript preparation are applied",
+      "then": "clamp(clamp(x)) == clamp(x) and gist(gist(x)) == gist(x). Each step's transcript is a byte prefix of the next step's. A message collapsed at one batch is byte-identical at every later step."
+    },
+    {
+      "id": "S36",
+      "decision": [
+        "§6"
+      ],
+      "kind": "property",
+      "description": "prune_due is the batch rule",
+      "given": "Any whole_observations w, keep_recent k and batch b >= 1",
+      "when": "prune_due(w, k, b) is computed",
+      "then": "It is true if and only if w > k and w - k >= b."
+    },
+    {
+      "id": "S37",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "After the first response, a run is pinned to the upstream that served it",
+      "given": "A run against an OpenRouter endpoint whose first response names provider X as the upstream that served it",
+      "when": "The run's second and third requests are built",
+      "then": "The first request carries today's routing (allow_fallbacks true, route fallback). The second and third ask for provider X alone with fallbacks off."
+    },
+    {
+      "id": "S38",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "A failed pinned upstream moves the run once, and the switch is counted",
+      "given": "A run pinned to provider X, and X then fails a request",
+      "when": "The run continues and ends",
+      "then": "The next request uses today's routing, and the run record has upstream_switches 1."
+    },
+    {
+      "id": "S39",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "A request outside any run is not pinned",
+      "given": "Two OpenRouter requests made outside any run, the first served by provider X",
+      "when": "The second request is built",
+      "then": "It carries today's routing with fallbacks allowed and names no single provider."
+    },
+    {
+      "id": "S40",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "A run moves off its upstream at most once",
+      "given": "A pinned run whose upstream fails, and whose requests then keep failing after it has moved",
+      "when": "The run ends",
+      "then": "upstream_switches is never above 1."
+    },
+    {
+      "id": "S41",
+      "decision": [
+        "§7"
+      ],
+      "kind": "property",
+      "description": "Every pinned request of a run names the same upstream",
+      "given": "Any run against a routing endpoint with n >= 2 requests and no upstream failure",
+      "when": "Its requests are captured",
+      "then": "Every request after the first names the same single upstream (the one the first response named) with fallbacks off."
+    },
+    {
+      "id": "S42",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "An eval scenario run is a spend-log run record with cache figures",
+      "given": "A stream-json result record with usage.cache_read_input_tokens 30000, usage.cache_creation_input_tokens 5000, num_turns 9 and total_cost_usd 0.31",
+      "when": "`hexa eval run` scores the scenario",
+      "then": "The scenario's RunResult has cache_read_tokens Some(30000) and cache_write_tokens Some(5000). The spend log gains one kind \"run\" row with source \"hexa-eval\", turns 9 and cost_usd 0.31."
+    },
+    {
+      "id": "S43",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "A result record without cache figures leaves them absent",
+      "given": "A stream-json result record that has no usage cache fields",
+      "when": "parse_transcript reads it",
+      "then": "RunResult.cache_read_tokens and cache_write_tokens are None, not Some(0)."
+    },
+    {
+      "id": "S44",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "hexa neither marks nor prunes a delegated run",
+      "given": "A `hexa do run` delegated to claude -p with a long prompt",
+      "when": "The claude invocation is captured",
+      "then": "The prompt hexa passes is the task prompt unpruned, and hexa adds no cache_control or cache option to it."
+    },
+    {
+      "id": "S45",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "Eval spend is counted once by the daily budget",
+      "given": "A day with 2.00 of hexa-do spend and one hexa-eval scenario run costing 0.50 recorded as a run record",
+      "when": "The daily budget computes today's spend",
+      "then": "It is 2.50, with the eval counted once from the spend log and not added a second time by hand."
+    }
+  ]
+}
