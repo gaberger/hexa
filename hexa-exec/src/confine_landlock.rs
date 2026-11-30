@@ -240,13 +240,18 @@ fn host_port(method: &str, target: &str) -> Option<(String, u16)> {
         };
         (h.to_string(), port)
     } else {
-        match authority.rsplit_once(':') {
-            Some((h, p)) => match p.parse::<u16>() {
-                Ok(p) => (h.to_string(), p),
-                Err(_) => (authority.clone(), default),
-            },
-            None => (authority.clone(), default),
+        // A port that does not parse makes the target malformed: it is
+        // refused, never dialled on the default port under a `host:junk` name.
+        // An unbracketed host with a colon left in it (a bare IPv6 literal) is
+        // malformed too.
+        let (h, port) = match authority.rsplit_once(':') {
+            Some((h, p)) => (h, p.parse::<u16>().ok()?),
+            None => (authority.as_str(), default),
+        };
+        if h.contains(':') {
+            return None;
         }
+        (h.to_string(), port)
     };
     (!host.is_empty()).then_some((host, port))
 }
@@ -1273,6 +1278,21 @@ mod tests {
         );
         assert_eq!(host_port("CONNECT", "[::1]:nope"), None);
         assert_eq!(host_port("CONNECT", "[::1"), None);
+    }
+
+    #[test]
+    fn a_target_whose_port_does_not_parse_is_refused() {
+        assert_eq!(host_port("CONNECT", "crates.io:junk"), None);
+        assert_eq!(host_port("CONNECT", "crates.io:"), None);
+        assert_eq!(host_port("CONNECT", "crates.io:99999"), None);
+        assert_eq!(host_port("GET", "http://example.org:junk/x"), None);
+        // An unbracketed IPv6 literal is not an authority.
+        assert_eq!(host_port("CONNECT", "::1"), None);
+        assert_eq!(host_port("CONNECT", "2001:db8::1:443"), None);
+        assert_eq!(
+            host_port("CONNECT", "crates.io"),
+            Some(("crates.io".into(), 443))
+        );
     }
 
     #[test]
