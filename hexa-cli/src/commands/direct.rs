@@ -478,7 +478,9 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     let commit = run["committed"].as_str().unwrap_or("—");
                     let file = run["file"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("");
                     let instr: String = run["instruction"].as_str().unwrap_or("").chars().take(64).collect();
-                    println!("  {} {:<9} {:<18} {}", mark, commit.yellow(), file.dimmed(), instr);
+                    // The model, `none` for `do apply` (ADR-2610281700 §5).
+                    let model = run["model"].as_str().filter(|m| !m.is_empty()).unwrap_or("?");
+                    println!("  {} {:<9} {:<18} {:<12} {}", mark, commit.yellow(), file.dimmed(), model.dimmed(), instr);
                 }
             }
             if hidden > 0 {
