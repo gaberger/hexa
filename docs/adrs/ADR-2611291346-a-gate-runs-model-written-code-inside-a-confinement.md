@@ -179,6 +179,8 @@ Asked on 2026-11-30 whether CI should run those two outside the sandbox, the own
 
 Running it unconfined exposed one more bug, fixed at `d488e21`: `hexa spec verify` runs each test confined, and each confinement inside another puts its run directory under the outer TMPDIR, so the innermost proxy socket's path outgrew the 107 bytes a unix socket address holds and the gate refused as `confinement-unavailable`. The adapter now reaches a socket whose path is too long through its open directory (`/proc/self/fd/<n>/proxy.sock`).
 
+The CI runner then showed the real refusal: `cannot start a process in new namespaces: Permission denied`. `hexa spec verify` confines each test it runs, so the ledger gate running unconfined still left the tests one confinement deep, and this runner refuses a nested user namespace. So, at `91e6ee1`, `hexa adr gates` hands an unconfined gate's command `HEXA_UNCONFINED_BY` with the reason, and a hexa started under it runs its own gates under `none` and prints `runs unconfined: <reason>`. The gates that hexa starts get the allowlisted environment, which leaves the variable out, so the tests themselves still start a confinement and still test it. Inside a confinement the variable lifts nothing, because the kernel's rules on the outer command still hold.
+
 The `.git/hooks` gap stays open.
 
 ## Gate
