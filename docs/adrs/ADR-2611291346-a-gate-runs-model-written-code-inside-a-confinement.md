@@ -165,7 +165,19 @@ The four phases above, in order. S1 changes no kernel state and is testable anyw
 - **Writable paths that do not exist yet** are created before the rules are made (a name with an extension as an empty file, otherwise a directory), since Landlock can only grant a path that exists. First-run caches such as `~/.cargo` then work.
 - **Not decided:** a confined gate cannot start a confinement itself (the nested user namespace refuses the uid_map write), so this ADR's own ledger gate cannot be proven under `hexa adr gates --ci` with confinement on; and `.git/hooks` inside the writable worktree lets a gate plant a hook that runs unconfined. Both are recorded as gaps (`confined-gate-cannot-confine`, `confined-gate-writes-git-hooks`) for a later decision.
 
-**Built:** S1, S2 and S4, 2026-11-30, on `claude/project-thread-q2ttrm` (PR #101). Red at `4ff994e`, sealed. At `af3b3fe`, `hexa spec verify --prove ADR-2611291346` passes 22, fails 0, with S18 to S21 pending: they test decision 7's supervisor guards, which wait on the supervisor's ADR (PR #97). Decision 6's eval and bench run confined; decision 7 is not built. `hexa harden` on the landlock adapter confirmed 11 findings and fixed 9 (the addendum above). The CI runner now runs every ADR gate confined. Architecture grade A+ 100/100.
+**Built:** S1, S2 and S4, 2026-11-30, on `claude/project-thread-q2ttrm` (PR #101). Red at `4ff994e`, sealed. At `af3b3fe`, `hexa spec verify --prove ADR-2611291346` passes 22, fails 0, with S18 to S21 pending: they test decision 7's supervisor guards, which wait on the supervisor's ADR (PR #97). Decision 6's eval and bench run confined; decision 7 is not built. `hexa harden` on the landlock adapter confirmed 11 findings and fixed 9 (the addendum above). The CI runner now runs every ADR gate confined, except the two the owner named in `adr.unconfined` (the addendum below), at `2f46612`. Architecture grade A+ 100/100.
+
+## Addendum, 2026-11-30: two ledger gates run unconfined, by the owner's choice
+
+The first addendum left open that a confined gate cannot start a confinement. Two ledger gates do exactly that: this ADR's own (`hexa spec verify ADR-2611291346`, whose tests start the landlock confinement) and ADR-2609132049's `cargo test --workspace`, which runs those same tests. Under `hexa adr gates --ci` both came out "not proven here" and failed the run.
+
+Asked on 2026-11-30 whether CI should run those two outside the sandbox, the owner answered "ok". So:
+
+1. `.hexa/project.json → adr.unconfined` maps an ADR id to the reason its gate runs with no confinement. `hexa adr gates` runs a listed gate under the `none` adapter, recorded as named (decision 8), and prints that it ran unconfined and why.
+2. An entry that names no ADR with a recorded gate, or gives no reason, fails the ledger, as a wrong `adr.unbuilt` entry does.
+3. Every other gate still runs confined. The exemption is per ADR and written down, never a switch for the whole ledger.
+
+The `.git/hooks` gap stays open.
 
 ## Gate
 
