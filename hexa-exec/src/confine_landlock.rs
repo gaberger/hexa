@@ -339,9 +339,15 @@ fn dial(spec: &Spec, host: &str, port: u16) -> std::io::Result<std::net::TcpStre
     let auth = auth
         .map(|a| format!("Proxy-Authorization: Basic {a}\r\n"))
         .unwrap_or_default();
+    // `host_port` strips an IPv6 literal's brackets; the authority needs them back.
+    let target = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
     write!(
         s,
-        "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{auth}\r\n"
+        "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{auth}\r\n"
     )?;
     let head = read_head(&mut s)?;
     let status = String::from_utf8_lossy(&head.raw)
@@ -1025,5 +1031,38 @@ mod tests {
             "{sent}"
         );
         assert!(r.is_ok(), "upstream answered: {:?}\nsent: {sent}", r.err());
+    }
+
+    #[test]
+    fn an_ipv6_literal_reaches_the_upstream_in_brackets() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let head = read_head(&mut s).unwrap();
+            s.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                .unwrap();
+            String::from_utf8_lossy(&head.raw).to_string()
+        });
+        let spec = Spec {
+            shell: String::new(),
+            dir: PathBuf::new(),
+            tmp: PathBuf::new(),
+            writable: vec![],
+            deny_read: vec![],
+            allow_hosts: vec!["2001:db8::1".into()],
+            sock: PathBuf::new(),
+            upstream: Some(format!("http://127.0.0.1:{port}")),
+            direct: vec![],
+        };
+        let (host, p) = host_port("CONNECT", "[2001:db8::1]:443").unwrap();
+        let r = dial(&spec, &host, p);
+        let sent = server.join().unwrap();
+        assert!(
+            sent.starts_with("CONNECT [2001:db8::1]:443 HTTP/1.1\r\nHost: [2001:db8::1]:443\r\n"),
+            "{sent}"
+        );
+        assert!(r.is_ok(), "{:?}", r.err());
     }
 }
