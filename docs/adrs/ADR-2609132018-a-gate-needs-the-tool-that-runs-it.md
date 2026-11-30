@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Amends:** ADR-2609131617, which made doctor prove it looked; this is the same rule one step earlier.
 **Drivers:** CI runs `cargo clippy --workspace --all-targets -- -D warnings`. Clippy is not a default component of a rustup toolchain, was absent here, and `hexa doctor` reported `All checks passed` on a machine that could not run its own project's gate. A branch sat red for twenty minutes with nothing local able to say so.
 

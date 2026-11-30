@@ -8,6 +8,7 @@ date: 2026-10-30
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-10-30
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** On 2026-10-30, building ADR-2610301330 from a user project (ccs) through hexa's own gate-first pipeline, the agent hit four places where hexa's path did not work and had to go around the code. hexa said how in none of them. The user: "we need a better workflow for these things to make using hexa better. Hexa should offer guides when there are inconsistencies, that have to route around the code but document adding a PR into hexa for fixing".
 
 | # | Where | What hexa said | What was done instead |

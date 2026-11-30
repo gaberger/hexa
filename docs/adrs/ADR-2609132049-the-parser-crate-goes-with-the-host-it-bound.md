@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `hexa-parser` is 1120 lines with zero tests. It has zero tests because nothing has ever run it: it is a NAPI binding, `crate-type = ["cdylib"]`, built to be loaded by a Node.js process that left with HexFlo on 2026-09-12.
 
 ## Context

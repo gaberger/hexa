@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-11-16
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** An adversarial audit of how hexa is really used in the harness project (four independent read-only reviews, 2026-11-16). Agents route about 8% of edits through hexa and none of the code edits; the person had to say "use hexa for everything", and the agent stored that as a lesson and then kept editing by hand. The question raised was whether to drive hexa over MCP.
 **Supersedes:** none. Companion to ADR-2611152035 (hexa learns from its own record).
 

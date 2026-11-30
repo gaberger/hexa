@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Amends:** ADR-2609122048, which made this repository run its own lint gate; this says where.
 **Drivers:** The commit that reordered CI (d4b6ee9) was made on `adr/local-provider-auth` and its
 message said "the ordering itself is verified by the next CI run." No such run existed or could
