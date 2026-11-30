@@ -137,5 +137,23 @@
   "sandbox": {
     "allow_hosts": ["index.crates.io", "static.crates.io", "crates.io", "registry.npmjs.org"],
     "write_allow": ["~/.npm"]
+  },
+  "supervise": {
+    "mode": "report",
+    "push": true,
+    "open_pr": true,
+    "max_dispatch_per_wake": 1,
+    "max_attempts": 3,
+    "budget_usd_per_day": 20.0,
+    "run_deadline_secs": 2400,
+    "merge_min_approvals": 1,
+    "delegate": {
+      "merge": false,
+      "delete_own_branch": false,
+      "complete_adr": true,
+      "accept_adr": true,
+      "accept_spec": true,
+      "amend_sealed_test": true
+    }
   }
 }
