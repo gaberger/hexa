@@ -177,6 +177,8 @@ Asked on 2026-11-30 whether CI should run those two outside the sandbox, the own
 2. An entry that names no ADR with a recorded gate, or gives no reason, fails the ledger, as a wrong `adr.unbuilt` entry does.
 3. Every other gate still runs confined. The exemption is per ADR and written down, never a switch for the whole ledger.
 
+Running it unconfined exposed one more bug, fixed at `d488e21`: `hexa spec verify` runs each test confined, and each confinement inside another puts its run directory under the outer TMPDIR, so the innermost proxy socket's path outgrew the 107 bytes a unix socket address holds and the gate refused as `confinement-unavailable`. The adapter now reaches a socket whose path is too long through its open directory (`/proc/self/fd/<n>/proxy.sock`).
+
 The `.git/hooks` gap stays open.
 
 ## Gate
