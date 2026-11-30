@@ -21,6 +21,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::ports::{Frontier, FrontierError, SpendLog};
+use hexa_core::ports::run_cost::{outcome_of_subtype, Outcome, RunCaps};
 
 /// The arguments that make `claude -p` report its usage.
 const OUTPUT_JSON: [&str; 2] = ["--output-format", "json"];
@@ -33,12 +34,22 @@ fn claude_binary() -> String {
 
 /// The arguments of one `claude -p` call. With a model, `--model` pins the
 /// run to the model the operator named instead of the CLI's default.
+#[cfg(test)]
 fn claude_args(model: Option<&str>, prompt: &str) -> Vec<String> {
+    claude_args_capped(model, None, prompt)
+}
+
+/// [`claude_args`] with `--max-turns` and `--max-budget-usd` (ADR-2611300700
+/// §4). hexa adds nothing about caching: the CLI manages its own.
+fn claude_args_capped(model: Option<&str>, caps: Option<RunCaps>, prompt: &str) -> Vec<String> {
     let mut args = vec!["-p".to_string()];
     args.extend(OUTPUT_JSON.iter().map(|a| a.to_string()));
     if let Some(m) = model {
         args.push("--model".to_string());
         args.push(m.to_string());
+    }
+    if let Some(c) = caps {
+        args.extend(c.args());
     }
     args.push("--dangerously-skip-permissions".to_string());
     args.push(prompt.to_string());
@@ -49,19 +60,22 @@ fn claude_args(model: Option<&str>, prompt: &str) -> Vec<String> {
 /// under `source`. `model` is passed as `--model` when given.
 async fn run_claude(
     model: Option<&str>,
+    caps: Option<RunCaps>,
     prompt: &str,
     cwd: &Path,
     timeout: Duration,
     source: &str,
     spend: &dyn SpendLog,
 ) -> Result<String, FrontierError> {
-    run_claude_with(&claude_binary(), model, prompt, cwd, timeout, source, spend).await
+    run_claude_with(&claude_binary(), model, caps, prompt, cwd, timeout, source, spend).await
 }
 
 /// [`run_claude`] on a named binary.
+#[allow(clippy::too_many_arguments)]
 async fn run_claude_with(
     binary: &str,
     model: Option<&str>,
+    caps: Option<RunCaps>,
     prompt: &str,
     cwd: &Path,
     timeout: Duration,
@@ -71,7 +85,7 @@ async fn run_claude_with(
     // Refuse to spend when the project's daily budget is reached.
     spend.check_budget().map_err(FrontierError::OverBudget)?;
     let fut = tokio::process::Command::new(binary)
-        .args(claude_args(model, prompt))
+        .args(claude_args_capped(model, caps, prompt))
         // hexa's own prompt. The project's hooks run inside this claude and must
         // not treat it as a person's work: `route` once drafted workplans from the
         // harden reviewer prompts. `hexa hook` returns early when this is set.
@@ -93,7 +107,7 @@ async fn run_claude_with(
         .output();
     match tokio::time::timeout(timeout, fut).await {
         // Its usage and cost are recorded either way: they were spent.
-        Ok(Ok(o)) => Ok(take_answer(&String::from_utf8_lossy(&o.stdout), source, spend)),
+        Ok(Ok(o)) => take_answer(&String::from_utf8_lossy(&o.stdout), source, spend),
         Ok(Err(e)) => Err(FrontierError::Spawn(format!("{binary}: {e}"))),
         Err(_) => Err(FrontierError::Timeout(timeout)),
     }
@@ -105,23 +119,43 @@ async fn run_claude_with(
 /// spends goes to `spend`.
 pub struct ClaudeCli {
     spend: Arc<dyn SpendLog>,
+    caps: RunCaps,
 }
 
 impl ClaudeCli {
+    /// Started with the ADR's default caps (ADR-2611300700 §4).
     pub fn new(spend: Arc<dyn SpendLog>) -> Self {
-        Self { spend }
+        Self { spend, caps: RunCaps::default() }
+    }
+
+    /// The project's caps, which every run starts with.
+    pub fn with_caps(mut self, caps: RunCaps) -> Self {
+        self.caps = caps;
+        self
     }
 }
 
 #[async_trait]
 impl Frontier for ClaudeCli {
     async fn run(&self, prompt: &str, cwd: &Path, timeout: Duration, source: &str) -> Result<String, FrontierError> {
-        run_claude(None, prompt, cwd, timeout, source, self.spend.as_ref()).await
+        self.run_capped(prompt, cwd, timeout, source, None).await
+    }
+
+    async fn run_capped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+    ) -> Result<String, FrontierError> {
+        let caps = self.caps.lowered_by(task_turns, None);
+        run_claude(None, Some(caps), prompt, cwd, timeout, source, self.spend.as_ref()).await
     }
 
     /// A [`PinnedClaudeCli`] on `model`.
     fn on_model(&self, model: &str) -> Option<Arc<dyn Frontier>> {
-        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone() }))
+        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone(), caps: self.caps }))
     }
 }
 
@@ -131,31 +165,56 @@ impl Frontier for ClaudeCli {
 pub struct PinnedClaudeCli {
     model: String,
     spend: Arc<dyn SpendLog>,
+    caps: RunCaps,
 }
 
 #[async_trait]
 impl Frontier for PinnedClaudeCli {
     async fn run(&self, prompt: &str, cwd: &Path, timeout: Duration, source: &str) -> Result<String, FrontierError> {
-        run_claude(Some(&self.model), prompt, cwd, timeout, source, self.spend.as_ref()).await
+        self.run_capped(prompt, cwd, timeout, source, None).await
+    }
+
+    async fn run_capped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+    ) -> Result<String, FrontierError> {
+        let caps = self.caps.lowered_by(task_turns, None);
+        run_claude(Some(&self.model), Some(caps), prompt, cwd, timeout, source, self.spend.as_ref()).await
     }
 
     fn on_model(&self, model: &str) -> Option<Arc<dyn Frontier>> {
-        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone() }))
+        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone(), caps: self.caps }))
     }
 }
 
 /// The text of a `claude -p --output-format json` answer, with its usage
-/// recorded under `source`. Plain text is returned as is: an older CLI, or
-/// a run that printed something else, still yields its output.
-fn take_answer(stdout: &str, source: &str, spend: &dyn SpendLog) -> String {
+/// recorded under `source` as one run (ADR-2611300700 §1). Plain text is
+/// returned as is: an older CLI, or a run that printed something else, still
+/// yields its output. An answer that stopped at a cap is that cap's error
+/// (§4), recorded first: it was spent.
+fn take_answer(stdout: &str, source: &str, spend: &dyn SpendLog) -> Result<String, FrontierError> {
     let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) else {
-        return stdout.to_string();
+        return Ok(stdout.to_string());
     };
-    let input = v.get("usage").and_then(|u| u.get("input_tokens")).and_then(Value::as_u64).unwrap_or(0);
-    let output = v.get("usage").and_then(|u| u.get("output_tokens")).and_then(Value::as_u64).unwrap_or(0);
-    let cost = v.get("total_cost_usd").and_then(Value::as_f64);
-    spend.record_frontier(&v, input, output, cost, source);
-    v.get("result").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| stdout.to_string())
+    let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+    let outcome = match v.get("subtype").and_then(Value::as_str) {
+        Some(subtype) => outcome_of_subtype(subtype, is_error),
+        None if is_error => Outcome::Error,
+        None => Outcome::Success,
+    };
+    spend.record_frontier_run(&v, source, outcome);
+    let turns = v.get("num_turns").and_then(Value::as_u64).map_or(String::new(), |t| format!(" after {t} turns"));
+    match outcome {
+        Outcome::TurnCap => Err(FrontierError::TurnCap(format!("claude stopped at its turn cap{turns}"))),
+        Outcome::RunBudget => Err(FrontierError::RunBudget(format!("claude stopped at its dollar cap{turns}"))),
+        Outcome::Success | Outcome::Error => {
+            Ok(v.get("result").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| stdout.to_string()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -186,7 +245,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("HEXA_CLAUDE_BINARY", &fake);
-        let r = run_claude(None, "p", dir.path(), Duration::from_secs(20), "test", &NoSpend).await;
+        let r = run_claude(None, None, "p", dir.path(), Duration::from_secs(20), "test", &NoSpend).await;
         std::env::remove_var("HEXA_CLAUDE_BINARY");
         assert!(r.is_ok(), "{r:?}");
         let ident = std::fs::read_to_string(dir.path().join("ident.txt")).unwrap();
@@ -210,7 +269,7 @@ mod tests {
         // the spawn under test, so try again.
         let mut r = Err(FrontierError::Spawn(String::new()));
         for _ in 0..20 {
-            r = run_claude_with(&fake.display().to_string(), None, "p", dir.path(), Duration::from_millis(1500), "test", &NoSpend).await;
+            r = run_claude_with(&fake.display().to_string(), None, None, "p", dir.path(), Duration::from_millis(1500), "test", &NoSpend).await;
             if !matches!(&r, Err(FrontierError::Spawn(e)) if e.contains("os error 26")) {
                 break;
             }
@@ -238,12 +297,12 @@ mod tests {
     #[test]
     fn the_answer_text_comes_out_of_the_json_envelope() {
         let out = r#"{"type":"result","is_error":false,"result":"the review","total_cost_usd":0.0123,"usage":{"input_tokens":1200,"output_tokens":300}}"#;
-        assert_eq!(take_answer(out, "test", &NoSpend), "the review");
+        assert_eq!(take_answer(out, "test", &NoSpend).unwrap(), "the review");
     }
 
     #[test]
     fn plain_text_passes_through() {
-        assert_eq!(take_answer("not json\n", "test", &NoSpend), "not json\n");
+        assert_eq!(take_answer("not json\n", "test", &NoSpend).unwrap(), "not json\n");
     }
 
     #[test]

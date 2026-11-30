@@ -34,9 +34,28 @@ pub trait Backends: Send + Sync {
         Ok((response, usage))
     }
 
+    /// Run `request` asking a routing endpoint for `upstream` alone, with no
+    /// fallback (ADR-2611300700 §7). `None` is today's routing. Defaults to
+    /// [`Backends::complete`], for a backend with no router to pin.
+    async fn complete_pinned(
+        &self,
+        request: InferenceRequest,
+        upstream: Option<&str>,
+    ) -> Result<InferenceResponse, InferenceError> {
+        let _ = upstream;
+        self.complete(request).await
+    }
+
     /// Record a completion's whole usage. Defaults to its tokens.
     fn record_usage(&self, model: &str, usage: &Usage) {
         self.record_spend(model, usage.input_tokens, usage.output_tokens);
+    }
+
+    /// Record one call of a run, with its cache tokens and the run's id
+    /// (ADR-2611300700 §1). Defaults to [`Backends::record_usage`].
+    fn record_call(&self, model: &str, usage: &Usage, run_id: Option<&str>, source: &str) {
+        let _ = (run_id, source);
+        self.record_usage(model, usage);
     }
 
     /// Where tool-less replies are kept, if anywhere (§2).
@@ -270,7 +289,7 @@ impl Usage {
             input_tokens: response.input_tokens,
             output_tokens: response.output_tokens,
             cache_read_tokens: response.cache_read_tokens,
-            cache_write_tokens: 0,
+            cache_write_tokens: response.cache_write_tokens,
             cost_usd: None,
         }
     }

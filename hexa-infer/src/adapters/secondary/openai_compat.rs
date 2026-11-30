@@ -68,9 +68,18 @@ impl OpenAiCompatAdapter {
     }
 
     /// The `provider` block and `route` a request sends.
+    ///
+    /// Today's routing lets the router pick and fall back among its
+    /// upstreams. A pinned run asks for its one upstream with no fallback,
+    /// so every request after the first reaches the cache the first one wrote.
     pub fn routing(upstream: Option<&str>) -> (serde_json::Value, Option<&'static str>) {
-        let _ = upstream;
-        (serde_json::json!({}), None)
+        match upstream {
+            Some(u) => (serde_json::json!({ "order": [u], "allow_fallbacks": false }), None),
+            None => (
+                serde_json::json!({ "order": ["Together", "Lambda", "Fireworks"], "allow_fallbacks": true }),
+                Some("fallback"),
+            ),
+        }
     }
 
     /// The base a request is posted under.
@@ -337,13 +346,14 @@ impl OpenAiCompatAdapter {
                 serde_json::to_value(Self::to_openai_tools(&request.tools)).unwrap_or_default();
         }
 
-        // OpenRouter routing preferences (ADR-2026-03-23-1600)
-        if self.is_openrouter() {
-            body["provider"] = serde_json::json!({
-                "order": ["Together", "Lambda", "Fireworks"],
-                "allow_fallbacks": true
-            });
-            body["route"] = serde_json::json!("fallback");
+        // Routing preferences (ADR-2026-03-23-1600), pinned to one upstream
+        // within a run (ADR-2611300700 §7).
+        if self.router || self.is_openrouter() {
+            let (provider, route) = Self::routing(self.upstream.as_deref());
+            body["provider"] = provider;
+            if let Some(route) = route {
+                body["route"] = serde_json::json!(route);
+            }
         }
 
         body
@@ -486,7 +496,7 @@ impl IInferencePort for OpenAiCompatAdapter {
             cache_read_tokens: 0,
             cache_write_tokens: 0,
             latency_ms: started.elapsed().as_millis() as u64,
-            telemetry: std::collections::HashMap::new(),
+            telemetry: oai_resp.provider.into_iter().map(|p| ("upstream".to_string(), p)).collect(),
         })
     }
 
@@ -626,6 +636,9 @@ struct OaiChatResponse {
     model: String,
     choices: Vec<OaiChoice>,
     usage: OaiUsage,
+    /// The upstream a router served the request from.
+    #[serde(default)]
+    provider: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -64,6 +64,27 @@ pub fn spend_budget() -> Option<f64> {
     spend::budget_in(&tiers::project_root())
 }
 
+/// A fresh id for one agent run (ADR-2611300700 §1).
+pub fn new_run_id() -> String {
+    spend::new_run_id()
+}
+
+/// Append one run's `"kind":"run"` row to the spend log. Best-effort.
+pub fn record_run(record: &hexa_core::ports::run_cost::RunRecord) {
+    spend::record_run(record)
+}
+
+/// The operator's prices for `model`, if the registry declares them (§2).
+pub fn run_rates(model: &str) -> Option<hexa_core::ports::run_cost::Rates> {
+    registry::rates(model)
+}
+
+/// The project's run caps, cache check and budget-alert fraction
+/// (ADR-2611300700 §3, §4).
+pub fn run_settings() -> spend::RunSettings {
+    spend::run_settings_in(&tiers::project_root())
+}
+
 /// Whether the frontier path may spend today: the log and the budget, judged
 /// by [`spend_report::budget_verdict`].
 pub fn spend_budget_check() -> Result<(), String> {

@@ -59,18 +59,41 @@ fn load_from(path: &std::path::Path) -> Vec<Endpoint> {
     entries.iter().filter_map(endpoint_from_json).collect()
 }
 
+/// The operator's prices for `model`: the `rates` object on the endpoint
+/// that serves it, in dollars per million tokens (ADR-2611300700 §2):
+///
+/// ```json
+/// "rates": {"input": 3.0, "output": 15.0, "cache_write": 3.75, "cache_read": 0.3}
+/// ```
+///
+/// hexa ships no prices. An endpoint without all four is unpriced, so a run
+/// on it is counted as unpriced rather than as free.
+pub fn rates_in(path: &std::path::Path, model: &str) -> Option<hexa_core::ports::run_cost::Rates> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let root: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let entry = root.get("endpoints")?.as_array()?.iter().find(|v| {
+        v.get("model").and_then(|m| m.as_str()) == Some(model) || models_of(v).iter().any(|m| m == model)
+    })?;
+    let r = entry.get("rates")?;
+    let at = |k: &str| r.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
+    Some(hexa_core::ports::run_cost::Rates {
+        input: at("input")?,
+        output: at("output")?,
+        cache_write: at("cache_write")?,
+        cache_read: at("cache_read")?,
+    })
+}
+
+/// [`rates_in`] on the operator's registry.
+pub fn rates(model: &str) -> Option<hexa_core::ports::run_cost::Rates> {
+    rates_in(&registry_path(), model)
+}
+
 /// The endpoint that serves `model`, with `model` recorded on it.
 ///
 /// Exact element match, never substring: a substring search routes a request
 /// for `llama-3` to any provider whose list happens to contain
 /// `meta-llama/llama-3.3-70b-instruct`.
-/// The operator's prices for `model`, from the `rates` of the endpoint that
-/// serves it (ADR-2611300700 §2). hexa ships none.
-pub fn rates_in(path: &std::path::Path, model: &str) -> Option<hexa_core::ports::run_cost::Rates> {
-    let _ = (path, model);
-    None
-}
-
 pub fn serving(endpoints: &[Endpoint], model: &str) -> Option<Endpoint> {
     endpoints
         .iter()
@@ -205,7 +228,26 @@ fn save_to(path: &std::path::Path, endpoints: &[Endpoint]) -> Result<(), String>
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let rows: Vec<serde_json::Value> = endpoints.iter().map(endpoint_to_json).collect();
+    // Keys the operator wrote that the in-memory type does not carry, such
+    // as `rates` (ADR-2611300700 §2), survive a rewrite.
+    let before: Vec<serde_json::Value> = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("endpoints").and_then(|e| e.as_array()).cloned())
+        .unwrap_or_default();
+    let rows: Vec<serde_json::Value> = endpoints
+        .iter()
+        .map(|e| {
+            let mut row = endpoint_to_json(e);
+            let old = before.iter().find(|o| o.get("id").and_then(|i| i.as_str()) == Some(e.id.as_str()));
+            if let (Some(serde_json::Value::Object(old)), serde_json::Value::Object(new)) = (old, &mut row) {
+                for (k, v) in old {
+                    new.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+            }
+            row
+        })
+        .collect();
     let doc = serde_json::json!({
         "endpoints": rows,
         "updated_at": chrono::Utc::now().to_rfc3339(),

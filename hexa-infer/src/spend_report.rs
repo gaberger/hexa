@@ -17,7 +17,8 @@ pub struct Totals {
 
 pub fn totals(rows: &[Value]) -> Totals {
     let mut t = Totals::default();
-    for r in rows {
+    // A run row sums its calls; counting it would count them twice.
+    for r in rows.iter().filter(|r| r.get("kind").and_then(Value::as_str) != Some("run")) {
         t.calls += 1;
         t.input_tokens += r.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
         t.output_tokens += r.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
@@ -41,10 +42,9 @@ pub fn start_of_today() -> String {
     chrono::Utc::now().format("%Y-%m-%dT00:00:00+00:00").to_string()
 }
 
-/// Dollars spent today over the rows that reported a cost.
+/// Dollars spent today over the rows that reported a cost, each run once.
 fn today_cost_usd(rows: &[Value]) -> f64 {
-    let today = since(rows, &start_of_today());
-    today.iter().filter_map(|r| r.get("cost_usd").and_then(Value::as_f64)).sum()
+    spent_since(rows, &start_of_today())
 }
 
 /// Whether the frontier path may spend, given the log and the declared
@@ -64,7 +64,20 @@ pub fn budget_verdict(rows: &[Value], budget: Option<f64>) -> Result<(), String>
 }
 
 /// Dollars spent since `since`, counting each run once (ADR-2611300700 §8).
+///
+/// A run's cost lives in its call rows when it has any (they carry its
+/// `run_id`); its `"kind":"run"` row repeats that sum, so it counts only for
+/// a run with no call rows of its own, such as an eval scenario.
 pub fn spent_since(rows: &[Value], since: &str) -> f64 {
-    let _ = (rows, since);
-    0.0
+    let rows = self::since(rows, since);
+    let is_run = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("run");
+    let called: std::collections::HashSet<&str> = rows
+        .iter()
+        .filter(|r| !is_run(r))
+        .filter_map(|r| r.get("run_id").and_then(Value::as_str))
+        .collect();
+    rows.iter()
+        .filter(|r| !is_run(r) || r.get("run_id").and_then(Value::as_str).is_none_or(|id| !called.contains(id)))
+        .filter_map(|r| r.get("cost_usd").and_then(Value::as_f64))
+        .sum()
 }

@@ -203,6 +203,10 @@ pub struct RunResult {
     pub cache_read_tokens: Option<u64>,
     #[serde(default)]
     pub cache_write_tokens: Option<u64>,
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
 }
 
 /// Everything the scorer reads from a transcript.
@@ -326,8 +330,10 @@ pub fn parse_transcript(text: &str) -> Result<Transcript, String> {
                     turns: v.get("num_turns").and_then(Value::as_u64).map(|x| x as u32),
                     cost_usd: v.get("total_cost_usd").and_then(Value::as_f64),
                     is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-                    cache_read_tokens: None,
-                    cache_write_tokens: None,
+                    cache_read_tokens: v.pointer("/usage/cache_read_input_tokens").and_then(Value::as_u64),
+                    cache_write_tokens: v.pointer("/usage/cache_creation_input_tokens").and_then(Value::as_u64),
+                    input_tokens: v.pointer("/usage/input_tokens").and_then(Value::as_u64),
+                    output_tokens: v.pointer("/usage/output_tokens").and_then(Value::as_u64),
                 });
             }
             _ => {}
@@ -556,9 +562,29 @@ pub fn score(s: &Scenario, t: &Transcript, outcome: Option<bool>, is_match: &dyn
 }
 
 /// An eval scenario's run, as the spend log records it (ADR-2611300700 §8).
+///
+/// Its own row, with no call rows: the delegate's cost counts once, from here.
 pub fn eval_run_record(r: &RunResult, run_id: &str, model: &str) -> crate::domain::run_cost::RunRecord {
-    let _ = (r, run_id, model);
-    todo!("ADR-2611300700 §8")
+    use crate::domain::run_cost::{flags, outcome_of_subtype, CacheCheck, RunRecord, RunUsage};
+    let usage = RunUsage {
+        turns: r.turns,
+        cache_read_tokens: r.cache_read_tokens.unwrap_or(0),
+        cache_write_tokens: r.cache_write_tokens.unwrap_or(0),
+        input_tokens: r.input_tokens.unwrap_or(0),
+        output_tokens: r.output_tokens.unwrap_or(0),
+        reported_cost_usd: r.cost_usd,
+    };
+    let outcome = outcome_of_subtype(&r.subtype, r.is_error);
+    RunRecord {
+        run_id: run_id.to_string(),
+        source: "hexa-eval".into(),
+        model: model.to_string(),
+        flags: flags(&usage, outcome, &CacheCheck::default()),
+        cost_usd: r.cost_usd,
+        usage,
+        outcome,
+        upstream_switches: None,
+    }
 }
 
 #[cfg(test)]

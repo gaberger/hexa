@@ -256,32 +256,65 @@ fn ceil_char_boundary(s: &str, mut i: usize) -> usize {
     i
 }
 
-/// One observation, clamped to `obs_head` + `obs_tail` (ADR-2611300700 §6).
+/// One message with every payload clamped to `obs_head` + `obs_tail`
+/// (ADR-2611300700 §6). Clamped once, on entry: a second clamp changes
+/// nothing, so a message sent at step N is sent the same at every later step.
 pub fn clamp_observation(m: &Value, opts: &CompressOpts) -> Value {
-    let _ = (m, opts);
-    todo!("ADR-2611300700 §6")
+    cap_message(m.clone(), opts)
 }
 
-/// An observation collapsed to its one-line gist (ADR-2611300700 §6).
+/// The text a collapsed observation starts with; [`gist`] leaves it alone.
+const GIST_MARK: &str = "[earlier observation elided";
+
+/// An observation collapsed to its one-line gist (ADR-2611300700 §6). A
+/// gist of a gist is the same gist, so a collapsed message never changes.
 pub fn gist(m: &Value) -> Value {
-    let _ = m;
-    todo!("ADR-2611300700 §6")
+    let mut m = m.clone();
+    if let Some(blocks) = m.get_mut("content").and_then(|c| c.as_array_mut()) {
+        for b in blocks.iter_mut() {
+            let done = b.get("content").and_then(|v| v.as_str()).is_some_and(|c| c.starts_with(GIST_MARK));
+            if !done {
+                *b = gist_tool_result(b.take());
+            }
+        }
+    }
+    m
 }
 
-/// A ReAct run's transcript (ADR-2611300700 §6). For now it re-compresses
-/// the whole history every step, as `prepare_step` does.
+fn is_gist_turn(m: &Value) -> bool {
+    is_observation_turn(m)
+        && m["content"].as_array().is_some_and(|blocks| {
+            blocks
+                .iter()
+                .filter(|b| b.get("type").and_then(|v| v.as_str()) == Some("tool_result"))
+                .all(|b| b.get("content").and_then(|v| v.as_str()).is_some_and(|c| c.starts_with(GIST_MARK)))
+        })
+}
+
+/// A ReAct run's transcript, kept so what it sends is a prefix of what it
+/// sends next (ADR-2611300700 §6). Each message is clamped once, when it is
+/// pushed. Observations collapse to gists only at a batch point
+/// (`run_cost::prune_due`), `prune_batch` at a time, so the cached prefix survives
+/// every step in between. The overflow summary is made at most once per batch
+/// point, and what it returns becomes the transcript, so it stays put.
 pub struct Transcript {
     messages: Vec<Value>,
     opts: CompressOpts,
+    /// The estimate of everything pushed, before any clamp or collapse.
+    raw_tokens: usize,
+    /// A summary was made since the last batch point.
+    summarized: bool,
 }
 
 impl Transcript {
     pub fn new(seed: Value, opts: CompressOpts) -> Self {
-        Transcript { messages: vec![seed], opts }
+        let raw_tokens = estimate_tokens(std::slice::from_ref(&seed));
+        Transcript { messages: vec![seed], opts, raw_tokens, summarized: false }
     }
 
     pub fn push(&mut self, m: Value) {
-        self.messages.push(m);
+        self.raw_tokens += estimate_tokens(std::slice::from_ref(&m));
+        self.messages.push(clamp_observation(&m, &self.opts));
     }
 
     pub fn messages(&self) -> &[Value] {
@@ -290,16 +323,44 @@ impl Transcript {
 
     /// Observations not yet collapsed.
     pub fn whole_observations(&self) -> usize {
-        self.messages.iter().filter(|m| is_observation_turn(m)).count()
+        self.messages.iter().filter(|m| is_observation_turn(m) && !is_gist_turn(m)).count()
     }
 
-    /// What the next step sends.
+    /// What the next step sends: a batch collapse when one is due, then — only
+    /// when the result is over `budget` and no summary was made since the last
+    /// batch point — one call to `summarize`.
     pub async fn prepare<F, Fut>(&mut self, budget: usize, summarize: F) -> PreparedStep
     where
         F: FnOnce(Vec<Value>) -> Fut,
         Fut: std::future::Future<Output = Vec<Value>>,
     {
-        prepare_step(&self.messages, &self.opts, budget, summarize).await
+        let (k, b) = (self.opts.keep_recent, self.opts.prune_batch.max(1));
+        let whole = self.whole_observations();
+        if hexa_core::ports::run_cost::prune_due(whole, k, b) {
+            let mut left = whole - k;
+            for m in self.messages.iter_mut() {
+                if left == 0 {
+                    break;
+                }
+                if is_observation_turn(m) && !is_gist_turn(m) {
+                    *m = gist(m);
+                    left -= 1;
+                }
+            }
+            self.summarized = false;
+        }
+        let mut summarization_calls = 0;
+        if !self.summarized && estimate_tokens(&self.messages) > budget {
+            self.messages = summarize(self.messages.clone()).await;
+            self.summarized = true;
+            summarization_calls = 1;
+        }
+        PreparedStep {
+            messages: self.messages.clone(),
+            original_tokens: self.raw_tokens,
+            compressed_tokens: estimate_tokens(&self.messages),
+            summarization_calls,
+        }
     }
 }
 

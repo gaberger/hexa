@@ -15,7 +15,7 @@ use std::fs::{create_dir_all, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use hexa_core::ports::run_cost::{RunRecord, RunUsage};
+use hexa_core::ports::run_cost::{CacheCheck, RunCaps, RunRecord, RunUsage};
 use serde_json::Value;
 
 /// `~/.hexa`, or `$HEXA_HOME`; `HEXA_STATE_DIR` in managed mode (ADR-2610281500 §6).
@@ -124,15 +124,48 @@ pub fn entries_in(path: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Append one row to `path`. Best-effort: a failed append never fails the
+/// inference that produced it.
+fn append_in(path: &Path, row: &Value) {
+    if let Some(dir) = path.parent() {
+        if create_dir_all(dir).is_err() {
+            return;
+        }
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("{row}\n").as_bytes());
+    }
+}
+
 /// Append one call's row, with its cache tokens and the run it belongs to
 /// (ADR-2611300700 §1).
 pub fn record_call_in(path: &Path, model: &str, usage: &crate::ports::Usage, run_id: Option<&str>, source: &str) {
-    let _ = (path, model, usage, run_id, source);
+    let mut row = serde_json::json!({
+        "model": model,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "cache_read_tokens": usage.cache_read_tokens,
+        "cache_write_tokens": usage.cache_write_tokens,
+        "source": source,
+        "ts": chrono::Utc::now().to_rfc3339(),
+    });
+    if let Some(c) = usage.cost_usd {
+        row["cost_usd"] = serde_json::json!(c);
+    }
+    if let Some(id) = run_id {
+        row["run_id"] = serde_json::json!(id);
+    }
+    append_in(path, &row);
+}
+
+/// [`record_call_in`] on the spend log.
+pub fn record_call(model: &str, usage: &crate::ports::Usage, run_id: Option<&str>, source: &str) {
+    record_call_in(&log_path(), model, usage, run_id, source);
 }
 
 /// Append one run's `"kind":"run"` row (ADR-2611300700 §1).
 pub fn record_run_in(path: &Path, record: &RunRecord) {
-    let _ = (path, record);
+    append_in(path, &record.row(&chrono::Utc::now().to_rfc3339()));
 }
 
 /// [`record_run_in`] on the spend log.
@@ -140,15 +173,64 @@ pub fn record_run(record: &RunRecord) {
     record_run_in(&log_path(), record);
 }
 
-/// A delegate's usage, read out of its JSON answer.
+/// A delegate's usage, read out of its JSON answer: `num_turns`, the four
+/// token counts under `usage`, and `total_cost_usd`. A field the answer does
+/// not carry stays absent (`turns: None`), never a guessed 0 turns.
 pub fn run_usage_of_answer(v: &Value) -> RunUsage {
-    let _ = v;
-    RunUsage::default()
+    let usage = v.get("usage");
+    let tokens = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+    RunUsage {
+        turns: v.get("num_turns").and_then(Value::as_u64).map(|t| t as u32),
+        input_tokens: tokens("input_tokens"),
+        output_tokens: tokens("output_tokens"),
+        cache_read_tokens: tokens("cache_read_input_tokens"),
+        cache_write_tokens: tokens("cache_creation_input_tokens"),
+        reported_cost_usd: v.get("total_cost_usd").and_then(Value::as_f64),
+    }
 }
 
-/// A fresh id for one run.
+/// A fresh id for one run: the time, this process, and a counter, so two
+/// runs in one process or two processes in one instant do not share one.
 pub fn new_run_id() -> String {
-    String::new()
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("run-{}-{}-{n}", chrono::Utc::now().format("%Y%m%dT%H%M%S%.6f"), std::process::id())
+}
+
+/// The run settings a project declares under `inference` in
+/// `<root>/.hexa/project.json` (ADR-2611300700 §3, §4), with the ADR's
+/// defaults for what it leaves out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunSettings {
+    pub caps: RunCaps,
+    pub cache: CacheCheck,
+    pub budget_alert_fraction: f64,
+}
+
+pub fn run_settings_in(root: &Path) -> RunSettings {
+    let inference = std::fs::read_to_string(root.join(".hexa").join("project.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("inference").cloned())
+        .unwrap_or(Value::Null);
+    let num = |k: &str| inference.get(k).and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0);
+    let caps = RunCaps::default();
+    let cache = CacheCheck::default();
+    RunSettings {
+        caps: RunCaps {
+            max_turns: num("max_turns").map_or(caps.max_turns, |t| t as u32),
+            max_run_usd: num("max_run_usd").unwrap_or(caps.max_run_usd),
+        },
+        cache: CacheCheck {
+            min_turns: inference
+                .get("cache_min_turns")
+                .and_then(Value::as_u64)
+                .map_or(cache.min_turns, |t| t as u32),
+            alert_ratio: num("cache_alert_ratio").unwrap_or(cache.alert_ratio),
+        },
+        budget_alert_fraction: num("budget_alert_fraction").filter(|f| *f <= 1.0).unwrap_or(0.8),
+    }
 }
 
 /// `inference.budget_usd_per_day` from `<root>/.hexa/project.json`, if

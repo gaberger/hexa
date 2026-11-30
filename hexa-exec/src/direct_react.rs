@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::compress::{cap_str, prepare_step, CompressOpts};
+use crate::compress::{cap_str, CompressOpts, Transcript};
 use crate::direct_exec::{self, DirectResult, DirectTask, Edit};
 use crate::simple_agent::{
     assistant_turn_content, extract_tool_uses, normalize_tool_input, strip_metadata_fields,
@@ -112,12 +112,83 @@ async fn react_execute(deps: &ExecDeps, task: DirectTask) -> (DirectResult, u32,
     out
 }
 
-/// The ReAct loop body, run inside the resolved workspace (ADR-2606071323).
+/// What one ReAct run used, summed over its model calls (ADR-2611300700 §1).
+struct RunTally {
+    run_id: String,
+    calls: u32,
+    usage: hexa_core::ports::run_cost::RunUsage,
+    /// The one upstream the run's steps go to (§7).
+    pin: hexa_core::ports::run_cost::UpstreamPin,
+    /// The run was ever pinned, so its row says how often it moved.
+    pinned: bool,
+}
+
+impl RunTally {
+    fn add(&mut self, body: &Value) {
+        let n = |k: &str| body.pointer(&format!("/usage/{k}")).and_then(Value::as_u64).unwrap_or(0);
+        self.calls += 1;
+        self.usage.input_tokens += n("input_tokens");
+        self.usage.output_tokens += n("output_tokens");
+        self.usage.cache_read_tokens += n("cache_read_tokens");
+        self.usage.cache_write_tokens += n("cache_write_tokens");
+        self.pin.on_served(body.pointer("/telemetry/upstream").and_then(Value::as_str));
+        self.pinned |= self.pin.pinned().is_some();
+    }
+}
+
+/// The ReAct loop, recorded as one run: its calls carry the run's id, and one
+/// `"kind":"run"` row says how it ended (ADR-2611300700 §1, §4).
 async fn react_attempts(
     deps: &ExecDeps,
     task: &DirectTask,
     repo_root: &std::path::Path,
     factory: bool,
+) -> (DirectResult, u32, String) {
+    let mut tally = RunTally {
+        run_id: hexa_infer::new_run_id(),
+        calls: 0,
+        usage: Default::default(),
+        pin: Default::default(),
+        pinned: false,
+    };
+    let out = react_loop(deps, task, repo_root, factory, &mut tally).await;
+    record_react_run(&tally, &out.0, &out.2);
+    out
+}
+
+/// One run row for a ReAct run that called a model at least once.
+fn record_react_run(tally: &RunTally, result: &DirectResult, model: &str) {
+    use hexa_core::ports::run_cost::{cost, flags, Outcome, RunRecord};
+    if tally.calls == 0 {
+        return;
+    }
+    let outcome = match (result.ok, result.code()) {
+        (true, _) => Outcome::Success,
+        (false, Some("turn-cap")) => Outcome::TurnCap,
+        _ => Outcome::Error,
+    };
+    let mut usage = tally.usage.clone();
+    usage.turns = Some(tally.calls);
+    let settings = hexa_infer::run_settings();
+    hexa_infer::record_run(&RunRecord {
+        run_id: tally.run_id.clone(),
+        source: "react".into(),
+        model: model.to_string(),
+        cost_usd: cost(&usage, hexa_infer::run_rates(model).as_ref()),
+        flags: flags(&usage, outcome, &settings.cache),
+        usage,
+        outcome,
+        upstream_switches: tally.pinned.then(|| tally.pin.switches()),
+    });
+}
+
+/// The ReAct loop body, run inside the resolved workspace (ADR-2606071323).
+async fn react_loop(
+    deps: &ExecDeps,
+    task: &DirectTask,
+    repo_root: &std::path::Path,
+    factory: bool,
+    tally: &mut RunTally,
 ) -> (DirectResult, u32, String) {
     let Some(model) = resolve_react_model(task) else {
         return (
@@ -156,13 +227,14 @@ async fn react_attempts(
     let tools_schema = curated_schema(&registry);
     let system_prompt = build_system_prompt(&tools_schema);
     let seed = build_seed(task, &context_block, &abs_path);
-    let mut messages: Vec<Value> = vec![json!({ "role": "user", "content": seed })];
+    // Clamped on entry and collapsed only at batch points, so each step's
+    // request starts with the last one's and the cache holds (ADR-2611300700 §6).
+    let mut messages = Transcript::new(json!({ "role": "user", "content": seed }), CompressOpts::default());
 
 
     let mut prior_successes: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut steps = 0u32;
     let mut no_progress = 0u32;
-    let opts = CompressOpts::default();
 
     for _ in 0..max_steps {
         // No model call past the managed deadline (ADR-2610281500 §8).
@@ -173,21 +245,36 @@ async fn react_attempts(
         // Compress the transcript before each call; LLM-summarize on overflow,
         // at most once. The `compression` envelope tells hexa-infer this
         // request is already compressed, so it does not compress it again.
-        let step = prepare_step(&messages, &opts, MAX_CTX_TOKENS, |sent| summarize_overflow(&model, sent)).await;
+        let step = messages.prepare(MAX_CTX_TOKENS, |sent| summarize_overflow(&model, sent)).await;
 
-        let req = json!({
+        let mut req = json!({
             "model": model,
             "max_tokens": MAX_TOKENS,
             "system": system_prompt,
             "tools": tools_schema,
             "messages": step.messages,
             hexa_infer::ports::COMPRESSION_KEY: step.envelope(),
+            // One run: each call is recorded under its id (ADR-2611300700 §1),
+            // and the cache marker moves with the transcript (§5).
+            "run_id": tally.run_id,
+            "source": "react",
+            "cache_control": true,
+            "upstream": tally.pin.pinned(),
         });
         // A library call. This was a POST to 127.0.0.1:$HEXA_NEXUS_PORT, which is why the ReAct
         // loop could not run without a daemon up. The request and the reply keep the daemon
         // route's exact JSON shape, so `extract_tool_uses` below is untouched.
-        let body: Value = match hexa_infer::complete_raw(&req).await {
-            Ok(v) => v,
+        let mut reply = hexa_infer::complete_raw(&req).await;
+        // A pinned upstream that fails moves the run, once, to today's routing (§7).
+        if reply.is_err() && tally.pin.on_failure() {
+            req["upstream"] = Value::Null;
+            reply = hexa_infer::complete_raw(&req).await;
+        }
+        let body: Value = match reply {
+            Ok(v) => {
+                tally.add(&v);
+                v
+            }
             Err(e) => {
                 result.error = Some(format!("inference: {}", e));
                 break;
@@ -318,7 +405,12 @@ async fn react_attempts(
     }
 
     if !result.ok && result.error.is_none() {
-        result.error = Some(format!("exhausted {} steps without a passing evidence-gated edit", max_steps));
+        // Out of steps is the loop's turn cap (ADR-2611300700 §4).
+        result.error = Some(format!(
+            "{}exhausted {} steps without a passing evidence-gated edit",
+            direct_exec::TURN_CAP_PREFIX,
+            max_steps
+        ));
     }
     result.attempts = steps;
     (result, steps, model)
@@ -815,7 +907,8 @@ pub async fn react_execute_best_of_n(deps: &ExecDeps, task: DirectTask) -> (Dire
             react_execute(deps, t).await
         };
         total_steps += steps;
-        if result.ok {
+        // A capped run is not handed to the next candidate (ADR-2611300700 §4).
+        if result.ok || matches!(result.code(), Some("turn-cap" | "run-budget")) {
             return (result, total_steps, used);
         }
         outcomes.push((used, result));
@@ -921,7 +1014,7 @@ pub async fn claude_attempts(
         std::env::var("CLAUDE_TIMEOUT_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(300),
     );
 
-    match agent.run(&prompt, repo_root, timeout, "react").await {
+    match agent.run_capped(&prompt, repo_root, timeout, "react", task.max_steps).await {
         // claude finished (or errored); the evidence gate decides. Its usage
         // and cost were recorded by the adapter either way: they were spent.
         Ok(_) => {}
@@ -931,6 +1024,18 @@ pub async fn claude_attempts(
         }
         Err(crate::ports::FrontierError::Spawn(e)) => {
             result.error = Some(format!("claude spawn failed ({e})"));
+            return (result, 1, model);
+        }
+        // A cap reached ends the run without another attempt (ADR-2611300700
+        // §4): its partial work is put back, as for a timeout.
+        Err(e @ (crate::ports::FrontierError::TurnCap(_) | crate::ports::FrontierError::RunBudget(_))) => {
+            snapshot.restore();
+            also_snapshot.restore();
+            let mut msg = e.to_string();
+            if let Err(e) = settle_unlisted(repo_root, task, factory, &start_dirty, &mut result).await {
+                msg.push_str(&format!("; {e}"));
+            }
+            result.error = Some(msg);
             return (result, 1, model);
         }
         Err(crate::ports::FrontierError::Timeout(t)) => {
