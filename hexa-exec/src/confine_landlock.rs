@@ -725,11 +725,32 @@ mod sys {
         s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
     }
 
+    /// The address to bind or connect `sock` at. A unix socket's address
+    /// holds at most 107 bytes, and each confinement a gate starts inside
+    /// another puts its run directory under the outer one's TMPDIR, so a
+    /// nested run's socket outgrows it. A longer path is reached through
+    /// its directory, held open: `/proc/self/fd/<n>/proxy.sock`. Keep the
+    /// returned directory open while the address is in use.
+    pub(super) fn short_sock(sock: &Path) -> std::io::Result<(Option<std::fs::File>, PathBuf)> {
+        use std::os::unix::io::AsRawFd;
+        if sock.as_os_str().len() < 100 {
+            return Ok((None, sock.to_path_buf()));
+        }
+        let (Some(parent), Some(name)) = (sock.parent(), sock.file_name()) else {
+            return Ok((None, sock.to_path_buf()));
+        };
+        let dir = std::fs::File::open(parent)?;
+        let at = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name);
+        Ok((Some(dir), at))
+    }
+
     /// Outside: serve the egress proxy, start the inside process in new
     /// namespaces, and exit as it does.
     pub fn run(spec: &Spec, spec_path: &str) -> i32 {
         let _ = std::fs::remove_file(&spec.sock);
-        let listener = match std::os::unix::net::UnixListener::bind(&spec.sock) {
+        let bound = short_sock(&spec.sock)
+            .and_then(|(_dir, at)| std::os::unix::net::UnixListener::bind(at));
+        let listener = match bound {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("hexa: confinement proxy {}: {e}", spec.sock.display());
@@ -1052,11 +1073,19 @@ mod sys {
             }
         };
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-        let sock = spec.sock.clone();
+        let (dir, sock) = match short_sock(&spec.sock) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("hexa: confinement forwarder {}: {e}", spec.sock.display());
+                return 125;
+            }
+        };
+        let dir = std::sync::Arc::new(dir);
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let Ok(conn) = conn else { continue };
                 let sock = sock.clone();
+                let _dir = dir.clone();
                 std::thread::spawn(move || {
                     if let Ok(up) = std::os::unix::net::UnixStream::connect(&sock) {
                         splice(conn, up);
@@ -1122,6 +1151,36 @@ mod sys {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn a_socket_too_long_to_address_is_bound_and_reached_through_its_directory() {
+            let mut d = std::env::temp_dir().join(format!("hexa-sock-{}", std::process::id()));
+            while d.as_os_str().len() < 120 {
+                d = d.join("nested-run-directory");
+            }
+            std::fs::create_dir_all(&d).unwrap();
+            let sock = d.join("proxy.sock");
+            assert!(
+                std::os::unix::net::UnixListener::bind(&sock).is_err(),
+                "the long path itself is refused"
+            );
+            let (_held, at) = short_sock(&sock).unwrap();
+            assert!(at.as_os_str().len() < 100, "{}", at.display());
+            let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+            assert!(sock.exists(), "the socket is made at its real path");
+            let (_held2, at2) = short_sock(&sock).unwrap();
+            let _c = std::os::unix::net::UnixStream::connect(&at2).unwrap();
+            let (_conn, _) = listener.accept().unwrap();
+            let short = std::env::temp_dir().join("s.sock");
+            assert_eq!(
+                short_sock(&short).unwrap().1,
+                short,
+                "a short path is used as it is"
+            );
+            let _ = std::fs::remove_dir_all(
+                std::env::temp_dir().join(format!("hexa-sock-{}", std::process::id())),
+            );
+        }
 
         const FULL: u64 = (1 << 16) - 1;
         const READ: u64 = EXECUTE | READ_FILE | READ_DIR;
