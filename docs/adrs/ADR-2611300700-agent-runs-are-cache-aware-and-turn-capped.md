@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 > 2026-11-30 Accepted: G commented `/accept ADR-2611300700` on PR #106, and the spec-accept workflow recorded the spec's acceptance (`3ddd838`). Recorded by the drafting agent on G's behalf. Nothing is built; the spec's tests are not yet sealed.
+**Built:** P1, P2 and P3 on 2026-11-30, `c1bcb20` and `3d15d2d`, on `claude/project-thread-lwtkd4`: run records with cache and outcome for `hexa do run`'s delegate, the ReAct loop and `hexa eval run`; `hexa spend --runs` and `--check`; the budget counts each run once; `--max-turns` and `--max-budget-usd` on every `claude -p` run, with `turn-cap` and `run-budget` outcomes that are not retried; the moving cache marker; batch pruning in a kept `Transcript`; one upstream per run. Tests red at `b2a62a3`, sealed at `c399deb`. `hexa spec verify ADR-2611300700`: 45 passed, 0 failed; `--prove`: all 45 red at `b2a62a3`. P4 is not built: it waits on PR #97.
 **Date:** 2026-11-30
 **Drivers:** G, 2026-11-30, on a case study of a production agent loop (iron-mind.ai, "llm-agent-job-cost-prompt-caching-history-pruning", read in full that day): "Draft an ADR for this". The study's jobs went from 60 minutes and $7 to 9 minutes and $1.67, and its figures put the cost of an agent run in two places, the model's price being neither:
 - **Cache.** A cache write costs 1.25 times fresh input and a read 0.1 times. A healthy job read 8 to 56 times what it wrote. One job whose cache broke wrote 3.25M tokens and read 2.23M (a ratio of 0.7), cost $14.11 over 130 turns, and $12.18 of that was cache writes. The breaks came from moving cache markers and from history pruning that rewrote earlier messages (85 prune events in one job), and from a router that could serve consecutive requests from different upstreams, whose caches are not shared.
@@ -154,6 +155,6 @@ Decision 8's supervisor bullet, after PR #97 merges.
 - Pricing the inference log's past rows. Only rows written after P1 carry cache writes.
 - Caching across separate `claude-text` completions beyond what ADR-2610281516 already does.
 
-## Gate (uncounted)
+## Gate
 
-`hexa spec check ADR-2611300700`: while the ADR is proposed, its gate is that the spec covers every decision with an example and a negative. Nothing is built and no test is sealed, so no counted gate exists yet. When a person has accepted the spec and its tests are sealed red, the change that builds P1 re-records the gate as hexa spec verify ADR-2611300700.
+`hexa spec verify ADR-2611300700`: the 45 sealed tests in `hexa-cli/tests/adr_2611300700_spec.rs`, recorded red at `b2a62a3`. (While the ADR was proposed its gate was `hexa spec check ADR-2611300700`, uncounted.)
