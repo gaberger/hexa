@@ -109,7 +109,12 @@ async fn run_claude_with(
         // Its usage and cost are recorded either way: they were spent.
         Ok(Ok(o)) => take_answer(&String::from_utf8_lossy(&o.stdout), source, spend),
         Ok(Err(e)) => Err(FrontierError::Spawn(format!("{binary}: {e}"))),
-        Err(_) => Err(FrontierError::Timeout(timeout)),
+        Err(_) => {
+            // A run that ends for any reason leaves its record (ADR-2611300700 §1);
+            // what it spent before the deadline is not known, so it is absent.
+            spend.record_frontier_run(&Value::Object(Default::default()), source, Outcome::Error);
+            Err(FrontierError::Timeout(timeout))
+        }
     }
 }
 
@@ -198,6 +203,8 @@ impl Frontier for PinnedClaudeCli {
 /// (§4), recorded first: it was spent.
 fn take_answer(stdout: &str, source: &str, spend: &dyn SpendLog) -> Result<String, FrontierError> {
     let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) else {
+        // Not a JSON answer: the run still happened, with nothing reported.
+        spend.record_frontier_run(&Value::Object(Default::default()), source, Outcome::Success);
         return Ok(stdout.to_string());
     };
     let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
@@ -228,6 +235,27 @@ mod tests {
             Ok(())
         }
         fn record_frontier(&self, _: &Value, _: u64, _: u64, _: Option<f64>, _: &str) {}
+    }
+
+    /// Remembers the outcome of each run it is told of.
+    #[derive(Default)]
+    struct Runs(std::sync::Mutex<Vec<Outcome>>);
+    impl SpendLog for Runs {
+        fn check_budget(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn record_frontier(&self, _: &Value, _: u64, _: u64, _: Option<f64>, _: &str) {}
+        fn record_frontier_run(&self, _: &Value, _: &str, outcome: Outcome) {
+            self.0.lock().unwrap().push(outcome);
+        }
+    }
+
+    /// ADR-2611300700 §1: a run leaves its record whatever it printed.
+    #[test]
+    fn an_answer_that_is_not_json_still_leaves_a_run() {
+        let runs = Runs::default();
+        assert_eq!(take_answer("plain text", "test", &runs).unwrap(), "plain text");
+        assert_eq!(*runs.0.lock().unwrap(), vec![Outcome::Success]);
     }
 
     /// ADR-2611160730 §1: a commit made by a claude hexa started carries
@@ -267,15 +295,18 @@ mod tests {
         // A fork in a parallel test can briefly hold the script open for
         // writing (ETXTBSY, "Text file busy"): that is the test's race, not
         // the spawn under test, so try again.
+        let runs = Runs::default();
         let mut r = Err(FrontierError::Spawn(String::new()));
         for _ in 0..20 {
-            r = run_claude_with(&fake.display().to_string(), None, None, "p", dir.path(), Duration::from_millis(1500), "test", &NoSpend).await;
+            r = run_claude_with(&fake.display().to_string(), None, None, "p", dir.path(), Duration::from_millis(1500), "test", &runs).await;
             if !matches!(&r, Err(FrontierError::Spawn(e)) if e.contains("os error 26")) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(matches!(r, Err(FrontierError::Timeout(_))), "{r:?}");
+        // The run that timed out is recorded, its spend unknown (ADR-2611300700 §1).
+        assert_eq!(runs.0.lock().unwrap().last(), Some(&Outcome::Error));
         let pid = std::fs::read_to_string(dir.path().join("pid.txt")).unwrap().trim().to_string();
         assert!(!pid.is_empty());
         // gone, or a zombie waiting to be reaped: either way it runs no more

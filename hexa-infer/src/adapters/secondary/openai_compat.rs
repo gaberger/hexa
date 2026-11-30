@@ -496,7 +496,13 @@ impl IInferencePort for OpenAiCompatAdapter {
             cache_read_tokens: 0,
             cache_write_tokens: 0,
             latency_ms: started.elapsed().as_millis() as u64,
-            telemetry: oai_resp.provider.into_iter().map(|p| ("upstream".to_string(), p)).collect(),
+            telemetry: oai_resp
+                .provider
+                .as_ref()
+                .and_then(|p| p.as_str())
+                .map(|p| ("upstream".to_string(), p.to_string()))
+                .into_iter()
+                .collect(),
         })
     }
 
@@ -638,7 +644,7 @@ struct OaiChatResponse {
     usage: OaiUsage,
     /// The upstream a router served the request from.
     #[serde(default)]
-    provider: Option<String>,
+    provider: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -815,6 +821,16 @@ mod tests {
         assert_eq!(body["temperature"].as_f64().unwrap(), 0.7_f32 as f64);
         assert_eq!(body["max_tokens"].as_u64().unwrap(), 1234);
         assert_eq!(body["model"].as_str().unwrap(), "m");
+    }
+
+    /// ADR-2611300700 §7: a pinned upstream asks for itself alone, with no
+    /// fallback and no route; unpinned is today's routing.
+    #[test]
+    fn a_pinned_router_asks_for_one_upstream() {
+        let a = OpenAiCompatAdapter::openrouter("k".into(), "m".into()).with_upstream(Some("X".into()));
+        let body = a.build_body(&req(""));
+        assert_eq!(body["provider"], serde_json::json!({"order": ["X"], "allow_fallbacks": false}));
+        assert!(body.get("route").is_none());
     }
 
     #[test]

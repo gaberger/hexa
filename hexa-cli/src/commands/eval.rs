@@ -561,13 +561,17 @@ fn one_scenario(
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    let (passed, _) = check_outcome(s, &sb.repo, Some(&sb))?;
+    // The scenario's run, in the spend log with its cache (ADR-2611300700 §8),
+    // before anything else can fail: the money is spent either way.
     let text = std::fs::read_to_string(&tpath)?;
-    // The scenario's run, in the spend log with its cache (ADR-2611300700 §8).
     if let Some(r) = hexa_core::ports::usage_eval::parse_transcript(&text).ok().and_then(|t| t.result) {
         let model = a.model.as_deref().unwrap_or("default");
-        hexa_infer::record_run(&hexa_core::ports::usage_eval::eval_run_record(&r, &hexa_infer::new_run_id(), model));
+        let mut record = hexa_core::ports::usage_eval::eval_run_record(&r, &hexa_infer::new_run_id(), model);
+        record.flags =
+            hexa_core::ports::run_cost::flags(&record.usage, record.outcome, &hexa_infer::run_settings().cache);
+        hexa_infer::record_run(&record);
     }
+    let (passed, _) = check_outcome(s, &sb.repo, Some(&sb))?;
     let rel = format!("{stem}/{name}.jsonl");
     let mut sc = ue::score_transcript(s, &text, Some(passed)).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
     let error = if killed {

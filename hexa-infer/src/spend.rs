@@ -224,7 +224,7 @@ pub fn run_settings_in(root: &Path) -> RunSettings {
         },
         cache: CacheCheck {
             min_turns: inference
-                .get("cache_min_turns")
+                .get("cache_check_min_turns")
                 .and_then(Value::as_u64)
                 .map_or(cache.min_turns, |t| u32::try_from(t).unwrap_or(u32::MAX)),
             alert_ratio: num("cache_alert_ratio").unwrap_or(cache.alert_ratio),

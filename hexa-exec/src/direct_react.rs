@@ -121,6 +121,8 @@ struct RunTally {
     pin: hexa_core::ports::run_cost::UpstreamPin,
     /// The run was ever pinned, so its row says how often it moved.
     pinned: bool,
+    /// The run asked a model at least once, even if no call came back.
+    asked: bool,
 }
 
 impl RunTally {
@@ -150,6 +152,7 @@ async fn react_attempts(
         usage: Default::default(),
         pin: Default::default(),
         pinned: false,
+        asked: false,
     };
     let out = react_loop(deps, task, repo_root, factory, &mut tally).await;
     record_react_run(&tally, &out.0, &out.2);
@@ -159,7 +162,9 @@ async fn react_attempts(
 /// One run row for a ReAct run that called a model at least once.
 fn record_react_run(tally: &RunTally, result: &DirectResult, model: &str) {
     use hexa_core::ports::run_cost::{cost, flags, Outcome, RunRecord};
-    if tally.calls == 0 {
+    // A run that never reached a model spent nothing and leaves no row; one
+    // whose first call failed still ended, and says so (§1).
+    if !tally.asked {
         return;
     }
     let outcome = match (result.ok, result.code()) {
@@ -264,6 +269,7 @@ async fn react_loop(
         // A library call. This was a POST to 127.0.0.1:$HEXA_NEXUS_PORT, which is why the ReAct
         // loop could not run without a daemon up. The request and the reply keep the daemon
         // route's exact JSON shape, so `extract_tool_uses` below is untouched.
+        tally.asked = true;
         let mut reply = hexa_infer::complete_raw(&req).await;
         // A pinned upstream that fails moves the run, once, to today's routing (§7).
         if reply.is_err() && tally.pin.on_failure() {
@@ -658,10 +664,12 @@ async fn summarize_overflow(model: &str, messages: Vec<Value>) -> Vec<Value> {
         if joined.is_empty() { None } else { Some(joined) }
     });
 
-    let mut out = vec![seed];
-    if let Some(s) = summary {
-        out.push(json!({ "role": "user", "content": format!("[Earlier exploration, summarized]\n{}", s) }));
-    }
+    // A failed summary keeps the transcript whole: the loop keeps what this
+    // returns (ADR-2611300700 §6), so dropping the region here would lose it.
+    let Some(s) = summary else {
+        return messages;
+    };
+    let mut out = vec![seed, json!({ "role": "user", "content": format!("[Earlier exploration, summarized]\n{}", s) })];
     out.extend_from_slice(tail);
     out
 }
@@ -1014,7 +1022,7 @@ pub async fn claude_attempts(
         std::env::var("CLAUDE_TIMEOUT_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(300),
     );
 
-    match agent.run_capped(&prompt, repo_root, timeout, "react", task.max_steps).await {
+    match agent.run_capped(&prompt, repo_root, timeout, "react", task.max_steps.map(|s| s.max(1))).await {
         // claude finished (or errored); the evidence gate decides. Its usage
         // and cost were recorded by the adapter either way: they were spent.
         Ok(_) => {}

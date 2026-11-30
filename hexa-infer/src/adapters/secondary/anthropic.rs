@@ -119,9 +119,9 @@ impl AnthropicAdapter {
                     if let Some(text) = last.get("content").and_then(|c| c.as_str()).map(str::to_string) {
                         last["content"] = serde_json::json!([{ "type": "text", "text": text }]);
                     }
-                    if let Some(block) = last.get_mut("content").and_then(|c| c.as_array_mut()).and_then(|b| b.last_mut())
-                    {
-                        block["cache_control"] = serde_json::json!({ "type": "ephemeral" });
+                    let block = last.get_mut("content").and_then(|c| c.as_array_mut()).and_then(|b| b.last_mut());
+                    if let Some(block) = block.and_then(|b| b.as_object_mut()) {
+                        block.insert("cache_control".into(), serde_json::json!({ "type": "ephemeral" }));
                     }
                 }
             }
@@ -591,6 +591,18 @@ mod tests {
         let body = a.build_request_body(&req(), false);
         assert_eq!(body["system"].as_str().unwrap(), "sys");
         assert!(body.get("thinking").is_none());
+    }
+
+    /// ADR-2611300700 §5: a newest block that is not an object takes no
+    /// marker, and nothing panics.
+    #[test]
+    fn a_newest_block_that_is_not_an_object_takes_no_marker() {
+        let mut body = serde_json::json!({"messages": [{"role": "user", "content": ["text"]}]});
+        AnthropicAdapter::place_cache_markers(&mut body, true);
+        assert_eq!(body["messages"][0]["content"], serde_json::json!(["text"]));
+        let mut body = serde_json::json!({"messages": [{"role": "user", "content": "plain"}]});
+        AnthropicAdapter::place_cache_markers(&mut body, true);
+        assert_eq!(body["messages"][0]["content"][0]["cache_control"]["type"], "ephemeral");
     }
 
     #[test]
