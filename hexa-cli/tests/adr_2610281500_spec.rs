@@ -154,6 +154,8 @@ fn run(rig: &Rig, url: &str, evidence: &str, over: &[(&str, Option<String>)]) ->
         .current_dir(&rig.repo)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap())
+        // Inside a confined gate only its own TMPDIR is writable (ADR-2611291346).
+        .env("TMPDIR", std::env::temp_dir())
         .env("HOME", &rig.home)
         .env("GIT_AUTHOR_NAME", "hexa").env("GIT_AUTHOR_EMAIL", "hexa@test")
         .env("GIT_COMMITTER_NAME", "hexa").env("GIT_COMMITTER_EMAIL", "hexa@test")
