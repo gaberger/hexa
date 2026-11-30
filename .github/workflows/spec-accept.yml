@@ -1,0 +1,333 @@
+name: Accept a spec
+
+# A person's sign-off on a spec, from a phone. `hexa spec accept` is the one
+# step an agent never takes (ADR-2610221540 §3). The repository owner signs
+# in one of two ways, and that act is the acceptance:
+#
+#   1. a comment on the pull request that holds the spec, whose first line is
+#      `/accept ADR-2610281500` (several ids may follow, separated by spaces);
+#      the branch is the pull request's own head branch;
+#   2. Run workflow on the Actions tab, with the ADR ids and the branch.
+#
+# Why these count as the owner and not an agent acting with the owner's
+# token: an agent's GitHub integration cannot start a workflow run, and every
+# comment it writes is marked with its app (`performed_via_github_app`). A
+# comment that carries an app is refused here. Both facts hold only while no
+# agent holds a personal token; proposal 2611291520 states them.
+#
+# The run accepts the named ADRs' specs on that branch, records the owner as
+# the one who accepted, commits only the spec files and pushes. It refuses
+# anyone but the owner, refuses the default branch and branches from forks,
+# never force-pushes, and builds hexa from the default branch: no code from
+# the branch it accepts on is ever run, so neither the write token nor the
+# default branch's cache is in its reach. The branch is read as data, and the
+# job that pushes runs only git and pushes nothing but spec files.
+#
+# GitHub runs this file from the default branch for both triggers. A push
+# made with GITHUB_TOKEN does not start other workflows, so a pull request's
+# checks do not rerun on the acceptance commit by themselves; the next push
+# to the branch reruns them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      adr:
+        description: 'ADR id to accept, e.g. ADR-2610281500. Several may be given, separated by spaces.'
+        required: true
+        type: string
+      branch:
+        description: 'Branch that holds the spec. Never the default branch.'
+        required: true
+        type: string
+  issue_comment:
+    types: [created]
+
+# One acceptance at a time per branch or pull request: two runs would race to push.
+concurrency:
+  group: spec-accept-${{ inputs.branch || github.event.issue.number }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Who asked, and for what. No checkout, nothing built.
+  check:
+    # Every comment on the repository starts this workflow; only an `/accept`
+    # comment on a pull request runs the job. Others show as skipped.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request && startsWith(github.event.comment.body, '/accept'))
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write         # react to an /accept comment on an issue
+      pull-requests: write  # read the pull request's head branch, and react
+                            # to a comment on it (a pull request's comments
+                            # need this, not issues: write)
+    outputs:
+      adrs: ${{ steps.inputs.outputs.adrs }}
+      branch: ${{ steps.inputs.outputs.branch }}
+    steps:
+      # `actor` started the run; `triggering_actor` is who re-ran it, if
+      # anyone did. Both must be the owner, so a re-run by someone else cannot
+      # reuse the owner's act. A comment must also carry no app: an agent's
+      # comments always do.
+      - name: Only the repository owner may accept
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          OWNER: ${{ github.repository_owner }}
+          EVENT: ${{ github.event_name }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_APP: ${{ github.event.comment.performed_via_github_app.slug }}
+        run: |
+          if [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then
+            echo "::error::Refused: only $OWNER may accept a spec. This run was started by $ACTOR (triggered by $TRIGGERING_ACTOR)."
+            exit 1
+          fi
+          if [ "$EVENT" = "issue_comment" ]; then
+            if [ "$COMMENT_AUTHOR" != "$OWNER" ]; then
+              echo "::error::Refused: the comment is by $COMMENT_AUTHOR, not $OWNER."
+              exit 1
+            fi
+            if [ -n "$COMMENT_APP" ]; then
+              echo "::error::Refused: the comment was written through the app '$COMMENT_APP', so it is not the owner's own act. An agent never signs off; the owner comments in the GitHub app or on the website."
+              exit 1
+            fi
+          fi
+          echo "Started by $ACTOR, the repository owner, by $EVENT."
+
+      # Inputs reach the shell only through env, never interpolated into the
+      # script, and are checked before they are used.
+      - name: Check the inputs
+        id: inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DISPATCH_ADR: ${{ inputs.adr }}
+          DISPATCH_BRANCH: ${{ inputs.branch }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$EVENT" = "issue_comment" ]; then
+            first=$(printf '%s\n' "$COMMENT_BODY" | head -n1 | tr -d '\r')
+            case "$first" in
+              "/accept "*) adr_input=${first#/accept } ;;
+              *) echo "::error::The comment's first line must be '/accept' followed by ADR ids, e.g. /accept ADR-2610281500."; exit 1 ;;
+            esac
+            pr=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+            branch=$(printf '%s' "$pr" | jq -r '.head.ref')
+            head_repo=$(printf '%s' "$pr" | jq -r '.head.repo.full_name')
+            if [ "$head_repo" != "$REPO" ]; then
+              echo "::error::Refused: pull request #$PR_NUMBER comes from $head_repo, not $REPO."
+              exit 1
+            fi
+          else
+            adr_input=$DISPATCH_ADR
+            branch=$DISPATCH_BRANCH
+          fi
+          adrs=$(printf '%s' "$adr_input" | tr ',' ' ' | xargs -n1 | tr '[:lower:]' '[:upper:]' | sort -u | xargs)
+          if [ -z "$adrs" ]; then
+            echo "::error::No ADR id given."
+            exit 1
+          fi
+          for a in $adrs; do
+            if ! printf '%s' "$a" | grep -Eq '^ADR-[0-9]+$'; then
+              echo "::error::'$a' is not an ADR id (expected ADR- and digits, e.g. ADR-2610281500)."
+              exit 1
+            fi
+          done
+          if ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
+            echo "::error::'$branch' is not a valid branch name."
+            exit 1
+          fi
+          if [ "$branch" = "$DEFAULT_BRANCH" ] || [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
+            echo "::error::Refused: specs are accepted on a work branch, never on $branch."
+            exit 1
+          fi
+          echo "adrs=$adrs" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      # A reaction is a courtesy: if it fails, the acceptance still runs.
+      - name: Acknowledge the comment
+        if: github.event_name == 'issue_comment'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content=eyes >/dev/null
+
+  # Accept with hexa built from the default branch, reading the branch only
+  # as data. No code from the branch runs anywhere in this workflow, so its
+  # write token and the default branch's cache are out of the branch's
+  # reach. `hexa spec accept` reads the ADR and spec files and runs only git.
+  accept:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.accept.outputs.commit }}
+      base: ${{ steps.accept.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: hexa-src
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hexa-src
+
+      - name: Build hexa from the default branch
+        working-directory: hexa-src
+        run: cargo build -p hexa-cli --profile ci --locked
+
+      # Full history: accept compares against the spec as last accepted in
+      # history, not only HEAD (ADR-2610281628 §1).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.branch }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Accept
+        id: accept
+        working-directory: work
+        env:
+          ADRS: ${{ needs.check.outputs.adrs }}
+          BRANCH: ${{ needs.check.outputs.branch }}
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          hexa="$GITHUB_WORKSPACE/hexa-src/target/ci/hexa"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = "issue_comment" ]; then how="/accept comment"; else how="Run workflow"; fi
+          by="$ACTOR ($how on GitHub, run $RUN_ID)"
+          for a in $ADRS; do
+            echo "::group::hexa spec accept $a"
+            "$hexa" spec accept "$a" --by "$by"
+            echo "::endgroup::"
+          done
+
+          # accept refuses an untracked spec, so a tracked file's diff is all it can change.
+          changed=$(git diff --name-only)
+          if [ -z "$changed" ]; then
+            echo "Nothing changed: every spec named was already accepted as it stands."
+            echo "Nothing changed on \`$BRANCH\`: every spec named was already accepted as it stands." >> "$GITHUB_STEP_SUMMARY"
+            echo "commit=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for f in $changed; do
+            case "$f" in
+              docs/specs/*.json|.hexa/specs/*.json|docs/adr/*.spec.json) ;;
+              *) echo "::error::Refused: accept changed $f, which is not a spec file. Nothing was committed."; exit 1 ;;
+            esac
+          done
+
+          {
+            echo "## Accepted on \`$BRANCH\` by $ACTOR"
+            echo
+            echo "| ADR | sha256 | file |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for f in $changed; do
+            adr=$(jq -r '.adr' "$f")
+            sha=$(jq -r '.accepted.sha256' "$f")
+            echo "Accepted $adr sha256 $sha ($f)"
+            echo "| $adr | \`$sha\` | \`$f\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+          git config user.name "$ACTOR"
+          git config user.email "$ACTOR_ID+$ACTOR@users.noreply.github.com"
+          git add -- $changed
+          git commit -m "spec: accept $ADRS" -m "Accepted by $ACTOR, who started $RUN_URL" -q
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/acceptance"
+          git format-patch -1 --stdout HEAD > "$RUNNER_TEMP/acceptance/accept.patch"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.accept.outputs.commit != ''
+        with:
+          name: acceptance
+          path: ${{ runner.temp }}/acceptance/accept.patch
+          retention-days: 7
+
+  # Push the acceptance. Runs no code from the branch: it checks out the
+  # branch at the commit the accept job started from, applies the patch only
+  # if it touches nothing but spec files, and pushes. A plain push: if the
+  # branch moved since, it fails rather than overwrite.
+  push:
+    needs: [check, accept]
+    if: needs.accept.outputs.commit != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.accept.outputs.base }}
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: acceptance
+          path: ${{ runner.temp }}/acceptance
+
+      - name: Push
+        env:
+          BRANCH: ${{ needs.check.outputs.branch }}
+        run: |
+          patch="$RUNNER_TEMP/acceptance/accept.patch"
+          files=$(git apply --numstat "$patch" | cut -f3)
+          if [ -z "$files" ]; then
+            echo "::error::The acceptance patch changes nothing."
+            exit 1
+          fi
+          for f in $files; do
+            case "$f" in
+              docs/specs/*.json|.hexa/specs/*.json|docs/adr/*.spec.json) ;;
+              *) echo "::error::Refused: the acceptance patch changes $f, which is not a spec file. Nothing was pushed."; exit 1 ;;
+            esac
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git am --committer-date-is-author-date "$patch"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "Pushed $(git rev-parse --short HEAD) to $BRANCH."
+          echo "Pushed \`$(git rev-parse --short HEAD)\` to \`$BRANCH\`." >> "$GITHUB_STEP_SUMMARY"
+
+  report:
+    needs: [check, accept, push]
+    if: always() && github.event_name == 'issue_comment' && needs.check.result != 'skipped'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Report on the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          CHECK: ${{ needs.check.result }}
+          ACCEPT: ${{ needs.accept.result }}
+          PUSH: ${{ needs.push.result }}
+        run: |
+          if [ "$CHECK" = success ] && [ "$ACCEPT" = success ] && { [ "$PUSH" = success ] || [ "$PUSH" = skipped ]; }; then
+            content='+1'
+          else
+            content='-1'
+          fi
+          gh api -X POST "repos/$REPO/issues/comments/$COMMENT_ID/reactions" -f content="$content" >/dev/null
