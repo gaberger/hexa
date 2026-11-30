@@ -12,9 +12,9 @@ no(){ echo "  FAIL $1"; FAIL=1; }
 cleanup(){ [ -n "${SRV:-}" ] && kill "$SRV" 2>/dev/null; wait "${SRV:-}" 2>/dev/null; rm -rf "$STORE"; }
 trap cleanup EXIT
 
-start(){ bun run src/main.ts serve --port "$PORT" >/tmp/gate-srv.$$ 2>&1 & SRV=$!
+start(){ bun run src/main.ts serve --port "$PORT" >"${TMPDIR:-/tmp}"/gate-srv.$$ 2>&1 & SRV=$!
   for _ in $(seq 1 60); do curl -s -o /dev/null "http://127.0.0.1:$PORT/_" && return 0; sleep 0.5; done
-  echo "server never came up:"; tail -5 /tmp/gate-srv.$$; return 1; }
+  echo "server never came up:"; tail -5 "${TMPDIR:-/tmp}"/gate-srv.$$; return 1; }
 
 start || { no "server start"; exit 1; }
 
@@ -44,8 +44,8 @@ CLI=$(bun run src/main.ts shorten "https://cli.example/z" 2>/dev/null | tail -1 
 RES=$(bun run src/main.ts resolve "$CLI" 2>/dev/null | tail -1 | tr -d '[:space:]')
 [ "$RES" = "https://cli.example/z" ] && ok "CLI resolve round-trips" || no "CLI resolve gave '$RES'"
 
-bun run src/main.ts resolve zzzznope >/tmp/gate-un.$$ 2>/dev/null
-UEC=$?; USOUT=$(cat /tmp/gate-un.$$); rm -f /tmp/gate-un.$$
+bun run src/main.ts resolve zzzznope >"${TMPDIR:-/tmp}"/gate-un.$$ 2>/dev/null
+UEC=$?; USOUT=$(cat "${TMPDIR:-/tmp}"/gate-un.$$); rm -f "${TMPDIR:-/tmp}"/gate-un.$$
 { [ "$UEC" != "0" ] && [ -z "$USOUT" ]; } && ok "CLI resolve unknown exits nonzero, silent" \
   || no "CLI resolve unknown exit=$UEC stdout='$USOUT'"
 

@@ -17,12 +17,12 @@ BENCH="$PWD"
 [ $# -ge 1 ] || { echo "usage: score.sh <dir> [dir...]    (optional: BASE=<rev>)"; exit 2; }
 
 echo "== 1. the instrument"
-./selftest.sh >/tmp/score-st.$$ 2>&1
+./selftest.sh >"${TMPDIR:-/tmp}"/score-st.$$ 2>&1
 if [ $? -ne 0 ]; then
   echo "   REFUSING TO SCORE — the probe battery failed its own self-test:"
-  sed 's/^/   /' /tmp/score-st.$$; rm -f /tmp/score-st.$$; exit 2
+  sed 's/^/   /' "${TMPDIR:-/tmp}"/score-st.$$; rm -f "${TMPDIR:-/tmp}"/score-st.$$; exit 2
 fi
-tail -1 /tmp/score-st.$$ | sed 's/^/   /'; rm -f /tmp/score-st.$$
+tail -1 "${TMPDIR:-/tmp}"/score-st.$$ | sed 's/^/   /'; rm -f "${TMPDIR:-/tmp}"/score-st.$$
 
 for T in "$@"; do
   A="$(cd "$T" 2>/dev/null && pwd)" || { echo; echo "== $T: no such directory"; continue; }
@@ -31,19 +31,19 @@ for T in "$@"; do
   echo "== $NAME  ($A)"
 
   printf '   %-18s ' "gate"
-  if "$BENCH/gate.sh" "$A" >/tmp/score-g.$$ 2>&1; then echo "PASS"; else
-    echo "FAIL"; grep -E '^  FAIL' /tmp/score-g.$$ | sed 's/^/     /' | head -4
+  if "$BENCH/gate.sh" "$A" >"${TMPDIR:-/tmp}"/score-g.$$ 2>&1; then echo "PASS"; else
+    echo "FAIL"; grep -E '^  FAIL' "${TMPDIR:-/tmp}"/score-g.$$ | sed 's/^/     /' | head -4
   fi
-  rm -f /tmp/score-g.$$
+  rm -f "${TMPDIR:-/tmp}"/score-g.$$
 
   DEF=0; SKIP=0
   for p in probes/p*.sh; do
-    "$p" "$A" >/tmp/score-p.$$ 2>&1; rc=$?
+    "$p" "$A" >"${TMPDIR:-/tmp}"/score-p.$$ 2>&1; rc=$?
     case $rc in
-      1) DEF=$((DEF+1)); printf '   %-18s %s\n' "defect" "$(sed 's/^[^ ]* *DEFECT *//' /tmp/score-p.$$ | head -1)";;
+      1) DEF=$((DEF+1)); printf '   %-18s %s\n' "defect" "$(sed 's/^[^ ]* *DEFECT *//' "${TMPDIR:-/tmp}"/score-p.$$ | head -1)";;
       2) SKIP=$((SKIP+1));;
     esac
-    rm -f /tmp/score-p.$$
+    rm -f "${TMPDIR:-/tmp}"/score-p.$$
   done
   printf '   %-18s %d defect(s) over %d probe(s)%s\n' "probes" "$DEF" "$(ls probes/p*.sh | wc -l)" \
     "$([ $SKIP -gt 0 ] && echo ", $SKIP skipped")"
