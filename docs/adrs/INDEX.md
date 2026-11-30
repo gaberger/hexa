@@ -6,7 +6,7 @@
 > [`ARCHITECTURE.md`](../../ARCHITECTURE.md); for *why* a decision was made,
 > read the ADR itself.
 
-**90 ADRs** across 1 epochs.
+**96 ADRs** across 1 epochs.
 
 ## Epoch: `single-agent` — **current**
 
@@ -16,6 +16,12 @@ _One gateway-mediated agent loop; code-graph context as the differentiator_
 |-----|--------|-------|---------------|
 | ADR-2611291345 | accepted | ADR-2611291345: Repeated evals measure a change against its noise floor |  |
 | ADR-2611291346 | accepted | ADR-2611291346: A gate runs model-written code inside a confinement |  |
+| ADR-2611291404 | accepted | ADR-2611291404: The do-loop hands a failed attempt forward, and samples cheap candidates in parallel |  |
+| ADR-2611291405 | accepted | ADR-2611291405: Every hook decision is recorded, and real sessions' compliance is reported |  |
+| ADR-2611291406 | accepted | ADR-2611291406: The do-loop reads a symbol from the code graph |  |
+| ADR-2611291407 | accepted | ADR-2611291407: Each numbered ADR decision is a node in the code graph |  |
+| ADR-2611291408 | accepted | ADR-2611291408: An opt-in canary tells whether an inference endpoint leaks prompts |  |
+| ADR-2611291409 | accepted | ADR-2611291409: `hexa hey` and the prompt hook say when they are unsure |  |
 | ADR-2611250845 | accepted | ADR-2611250845: `hexa adr features` lists every feature the decisions name, with where each stands |  |
 | ADR-2611240900 | accepted | ADR-2611240900: The lifecycle runs its gates where the project says tests run |  |
 | ADR-2611231400 | accepted | ADR-2611231400: A remote gate commits red or green, tries itself first, and says what it did in one object |  |
@@ -44,11 +50,11 @@ _One gateway-mediated agent loop; code-graph context as the differentiator_
 | ADR-2610301500 | accepted | ADR-2610301500: A dead end gives a guide, and the guide records the gap |  |
 | ADR-2610281011 | accepted | ADR-2610281011: design is the first stage of the hexa loop |  |
 | ADR-2610281442 | accepted | ADR-2610281442: a sealed test can pass, and its writer sees the API it tests |  |
-| ADR-2610281500 | accepted | ADR-2610281500: managed mode, hexa driven by a harness that owns every model call |  |
+| ADR-2610281500 | proposed | ADR-2610281500: managed mode, hexa driven by a harness that owns every model call |  |
 | ADR-2610281516 | accepted | ADR-2610281516: inference is measured, cached, and repaired rather than repeated |  |
 | ADR-2610281552 | accepted | ADR-2610281552: a new project is consistent on day one |  |
 | ADR-2610281628 | accepted | ADR-2610281628: an amended decision is re-proved where it changed |  |
-| ADR-2610281700 | accepted | ADR-2610281700: `hexa do apply`, a gated change without a model |  |
+| ADR-2610281700 | proposed | ADR-2610281700: `hexa do apply`, a gated change without a model |  |
 | ADR-2610270853 | accepted | ADR-2610270853: hexa knows which build it is and says when it is behind |  |
 | ADR-2610270901 | accepted | ADR-2610270901: `claude-text` serves Claude as a tool-less completion |  |
 | ADR-2610271110 | accepted | ADR-2610271110: A decision not yet built is declared, and the declaration may only shrink |  |

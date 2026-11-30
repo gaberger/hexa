@@ -1,0 +1,143 @@
+{
+  "adr": "ADR-2611291408",
+  "feature": "inference-canary",
+  "description": "An opt-in canary tells whether an inference endpoint leaks prompts",
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46322428258)",
+    "sha256": "3c1480812373134e74df1e58c10a3df7f1d4b29df06f36dc899e38813fad6233"
+  },
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A canary prompt carries a fresh token in the person's URL template",
+      "given": "inference.canary.url_template https://canary.example/{token} and a registered endpoint e1 served by a stub",
+      "when": "hexa config inference canary e1 --send",
+      "then": "the stub received one prompt containing https://canary.example/<token> with a token not used before"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "No template, no canary",
+      "given": "no url_template configured",
+      "when": "hexa config inference canary e1 --send",
+      "then": "it exits non-zero with the code no-canary-service and sends nothing"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "Without --send it shows what it would send",
+      "given": "the template and endpoint e1",
+      "when": "hexa config inference canary e1",
+      "then": "it prints the endpoint, the exact prompt and the token, exits 0, and the stub received nothing"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "Nothing is recorded without --send",
+      "given": "the same",
+      "when": "hexa config inference canary e1",
+      "then": "~/.hexa/canaries.jsonl is unchanged"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "The prompt holds no credential-shaped text",
+      "given": "any send",
+      "when": "the prompt is built",
+      "then": "it contains no string shaped like an API key or access key; the only token is the URL's random id"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "Each send is recorded",
+      "given": "a send to e1",
+      "when": "the record is read",
+      "then": "one line with the time, endpoint e1, the model, the token and the template's host"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "The record holds no key and no response",
+      "given": "an endpoint whose key is in the environment",
+      "when": "a send and the record is read",
+      "then": "the line holds neither the key nor any of the response text"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "A hit names the endpoint",
+      "given": "a recorded send of token t1 to e1",
+      "when": "hexa config inference canary --hit t1",
+      "then": "it prints e1, the model and when it was sent"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "An unknown token is said to be unknown",
+      "given": "no record of token t9",
+      "when": "hexa config inference canary --hit t9",
+      "then": "it exits non-zero saying no send carried t9, and calls no outside service"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "Nothing else sends a canary",
+      "given": "the sources of hexa-cli, hexa-exec and hexa-infer",
+      "when": "the callers of the canary send are listed",
+      "then": "the only caller is the canary verb"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "The send and the record live in hexa-infer",
+      "given": "the sources",
+      "when": "the canary module is located",
+      "then": "it is under hexa-infer/src, and the verb in hexa-cli calls it"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "Each send's token is a fresh random id in the URL",
+      "given": "two sends with the same template",
+      "when": "the two prompts are compared",
+      "then": "each holds a URL whose token is a random id of at least 128 bits, and the two tokens differ"
+    }
+  ]
+}
