@@ -2464,7 +2464,7 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
                 let (ok, out) = match unconfined.get(&id) {
                     Some(why) => {
                         println!("  {} {} runs unconfined: {}", "\u{2b21}".dimmed(), name, why);
-                        hexa_exec::direct_exec::run_evidence_unconfined(&shell, &root).await
+                        hexa_exec::direct_exec::run_evidence_unconfined(&shell, &root, why).await
                     }
                     None => hexa_exec::direct_exec::run_evidence(&shell, &root).await,
                 };

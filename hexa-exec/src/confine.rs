@@ -172,8 +172,29 @@ pub fn caches(dir: &Path, home: &Path) -> Vec<PathBuf> {
     v
 }
 
-/// The policy for a command in `dir`, with `extra`'s hosts.
-fn policy_for(dir: &Path, extra: &Extra) -> Result<ConfinementPolicy, ConfinementError> {
+/// Set by a caller that runs one command unconfined by the person's choice
+/// (`hexa adr gates` for an `adr.unconfined` entry), to the reason. A hexa
+/// started under it runs its own gates unconfined too, so a gate whose tests
+/// start a confinement (`hexa spec verify`) is not refused one level down.
+/// Only the process it is set for reads it: the gates it starts get the
+/// allowlisted environment, which leaves it out. Inside a confinement it
+/// lifts nothing, because the kernel's rules on the outer command still hold.
+pub const UNCONFINED_BY: &str = "HEXA_UNCONFINED_BY";
+
+fn unconfined_by() -> Option<String> {
+    std::env::var(UNCONFINED_BY)
+        .ok()
+        .map(|w| w.trim().to_string())
+        .filter(|w| !w.is_empty())
+}
+
+/// The policy for a command in `dir`, with `extra`'s hosts, and
+/// `unconfined`, the reason [`UNCONFINED_BY`] gave.
+fn policy_for_with(
+    dir: &Path,
+    extra: &Extra,
+    unconfined: Option<&str>,
+) -> Result<ConfinementPolicy, ConfinementError> {
     let root = extra
         .config_root
         .clone()
@@ -189,6 +210,9 @@ fn policy_for(dir: &Path, extra: &Extra) -> Result<ConfinementPolicy, Confinemen
     }
     if let Some(a) = &extra.adapter {
         policy.adapter = a.clone();
+        policy.named = true;
+    } else if unconfined.is_some() {
+        policy.adapter = "none".into();
         policy.named = true;
     }
     Ok(policy)
@@ -218,10 +242,21 @@ pub fn resolve(
     dir: &Path,
     extra: &Extra,
 ) -> Result<(ConfinementPolicy, Resolution), ConfinementError> {
-    let policy = policy_for(&absolute(dir), extra)?;
+    resolve_with(dir, extra, unconfined_by().as_deref())
+}
+
+fn resolve_with(
+    dir: &Path,
+    extra: &Extra,
+    unconfined: Option<&str>,
+) -> Result<(ConfinementPolicy, Resolution), ConfinementError> {
+    let policy = policy_for_with(&absolute(dir), extra, unconfined)?;
     let adapters = crate::confinements();
     let managed = hexa_infer::managed::active().is_some();
-    let r = resolve_adapter(&policy, platform(), managed, &|n| probe_of(&adapters, n))?;
+    let mut r = resolve_adapter(&policy, platform(), managed, &|n| probe_of(&adapters, n))?;
+    if let (None, None, Some(why)) = (&extra.adapter, &r.note, unconfined) {
+        r.note = Some(format!("runs unconfined: {why}"));
+    }
     Ok((policy, r))
 }
 
@@ -362,13 +397,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn under_unconfined_by_a_gate_runs_under_none_and_says_why() {
+        let dir = std::env::temp_dir();
+        let (p, r) = resolve_with(&dir, &Extra::default(), Some("the owner chose it")).unwrap();
+        assert_eq!((p.adapter.as_str(), p.named), ("none", true));
+        assert_eq!(
+            r.note.as_deref(),
+            Some("runs unconfined: the owner chose it")
+        );
+        let own = Extra {
+            adapter: Some("landlock".into()),
+            ..Default::default()
+        };
+        let p = policy_for_with(&dir, &own, Some("x")).unwrap();
+        assert_eq!(p.adapter, "landlock", "a caller's own adapter wins");
+        let p = policy_for_with(&dir, &Extra::default(), None).unwrap();
+        assert!(!(p.adapter == "none" && p.named), "unset lifts nothing");
+    }
+
+    #[test]
     fn a_callers_adapter_replaces_the_projects_and_is_recorded_as_named() {
         let dir = std::env::temp_dir();
         let extra = Extra {
             adapter: Some("none".into()),
             ..Default::default()
         };
-        let p = policy_for(&dir, &extra).unwrap();
+        let p = policy_for_with(&dir, &extra, None).unwrap();
         assert_eq!(p.adapter, "none");
         assert!(p.named);
         let (_, r) = resolve(&dir, &extra).unwrap();
