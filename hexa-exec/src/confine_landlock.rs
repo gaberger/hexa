@@ -799,10 +799,45 @@ mod sys {
             .collect();
         add_beneath(rule, Path::new("/"), &deny, read, SPLIT_READ, true);
         for w in &spec.writable {
-            let Ok(w) = std::fs::canonicalize(w) else {
+            let Some(w) = existing(w) else {
                 continue;
             };
             add_beneath(rule, &w, &deny, fs, SPLIT_WRITE, true);
+        }
+    }
+
+    /// `w`, canonical, made first when it does not exist yet: a rule attaches
+    /// only to a path that exists, and its parent is not writable inside, so
+    /// a first-run cache (`~/.cargo`, `~/go`) or a `write_allow` entry left
+    /// out here could never be made at all. A name with an extension
+    /// (`~/.claude.json`) is made as an empty file, anything else as a
+    /// directory. One that cannot be made is said, not dropped silently.
+    fn existing(w: &Path) -> Option<PathBuf> {
+        if let Ok(c) = std::fs::canonicalize(w) {
+            return Some(c);
+        }
+        let made = if w.extension().is_some() {
+            w.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(w)
+                        .map(drop)
+                })
+        } else {
+            std::fs::create_dir_all(w)
+        };
+        match made.and_then(|()| std::fs::canonicalize(w)) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                eprintln!(
+                    "hexa: confinement: writable path {} does not exist and cannot be made: {e}",
+                    w.display()
+                );
+                None
+            }
         }
     }
 
@@ -1007,6 +1042,32 @@ mod sys {
             let r = collect(&spec(vec![d.join("w")], vec![d.clone()]));
             // A file can only be granted file rights; READ_DIR on it is inert.
             assert_eq!(granted(&r, &d.join("w/f")) & FILE_ONLY, 0);
+        }
+
+        #[test]
+        fn a_writable_path_that_does_not_exist_yet_is_made_and_granted() {
+            let t = tempfile::tempdir().unwrap();
+            let h = std::fs::canonicalize(t.path()).unwrap();
+            let cache = h.join(".cache/go-build");
+            let file = h.join(".claude.json");
+            let r = collect(&spec(
+                vec![h.join(".cargo"), cache.clone(), file.clone()],
+                vec![],
+            ));
+            for dir in [h.join(".cargo"), cache] {
+                assert!(dir.is_dir(), "{} was not made", dir.display());
+                assert_eq!(
+                    granted(&r, &dir.join("registry")) & FULL,
+                    FULL,
+                    "{}",
+                    dir.display()
+                );
+            }
+            assert!(file.is_file(), "{} was not made", file.display());
+            let g = granted(&r, &file);
+            assert!(g & WRITE_FILE != 0 && g & READ_FILE != 0, "{g:#x}");
+            // Only the named paths: their parent stays read-only.
+            assert_eq!(granted(&r, &h) & (MAKE_REG | MAKE_DIR | WRITE_FILE), 0);
         }
 
         #[test]
