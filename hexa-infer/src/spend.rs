@@ -180,7 +180,7 @@ pub fn run_usage_of_answer(v: &Value) -> RunUsage {
     let usage = v.get("usage");
     let tokens = |k: &str| usage.and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
     RunUsage {
-        turns: v.get("num_turns").and_then(Value::as_u64).map(|t| t as u32),
+        turns: v.get("num_turns").and_then(Value::as_u64).map(|t| u32::try_from(t).unwrap_or(u32::MAX)),
         input_tokens: tokens("input_tokens"),
         output_tokens: tokens("output_tokens"),
         cache_read_tokens: tokens("cache_read_input_tokens"),
@@ -219,14 +219,14 @@ pub fn run_settings_in(root: &Path) -> RunSettings {
     let cache = CacheCheck::default();
     RunSettings {
         caps: RunCaps {
-            max_turns: num("max_turns").map_or(caps.max_turns, |t| t as u32),
+            max_turns: num("max_turns").map_or(caps.max_turns, |t| t.trunc().min(f64::from(u32::MAX)) as u32),
             max_run_usd: num("max_run_usd").unwrap_or(caps.max_run_usd),
         },
         cache: CacheCheck {
             min_turns: inference
                 .get("cache_min_turns")
                 .and_then(Value::as_u64)
-                .map_or(cache.min_turns, |t| t as u32),
+                .map_or(cache.min_turns, |t| u32::try_from(t).unwrap_or(u32::MAX)),
             alert_ratio: num("cache_alert_ratio").unwrap_or(cache.alert_ratio),
         },
         budget_alert_fraction: num("budget_alert_fraction").filter(|f| *f <= 1.0).unwrap_or(0.8),

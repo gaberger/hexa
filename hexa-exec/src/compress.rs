@@ -86,54 +86,6 @@ fn is_observation_turn(m: &Value) -> bool {
             .unwrap_or(false)
 }
 
-/// Mechanically compress the transcript: cap every observation to head+tail, and
-/// collapse all but the last `keep_recent` observation turns to a one-line gist.
-/// The first message (the task/seed) and assistant reasoning turns pass through.
-pub(crate) fn compress_messages(messages: &[Value], opts: &CompressOpts) -> Vec<Value> {
-    // Index the observation turns so we can keep only the most recent K full.
-    let obs_indices: Vec<usize> =
-        messages.iter().enumerate().filter(|(_, m)| is_observation_turn(m)).map(|(i, _)| i).collect();
-    let keep_from = obs_indices.len().saturating_sub(opts.keep_recent);
-    let recent_obs: std::collections::HashSet<usize> =
-        obs_indices.iter().skip(keep_from).copied().collect();
-
-    messages
-        .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            if !is_observation_turn(m) {
-                // Cap non-observations if they are not very recent (keep last 2).
-                if i < messages.len().saturating_sub(2) {
-                    return cap_message(m.clone(), opts);
-                }
-                return m.clone();
-            }
-            let blocks = m.get("content").and_then(|c| c.as_array()).cloned().unwrap_or_default();
-            if recent_obs.contains(&i) {
-                // Recent: keep, but cap every block's payload.
-                let capped: Vec<Value> = blocks
-                    .into_iter()
-                    .map(|b| cap_block(b, opts.obs_head, opts.obs_tail))
-                    .collect();
-                json!({ "role": "user", "content": capped })
-            } else {
-                // Old: collapse tool_results to gists, cap everything else.
-                let gists: Vec<Value> = blocks
-                    .into_iter()
-                    .map(|b| {
-                        if b.get("type").and_then(|v| v.as_str()) == Some("tool_result") {
-                            gist_tool_result(b)
-                        } else {
-                            cap_block(b, opts.obs_head, opts.obs_tail)
-                        }
-                    })
-                    .collect();
-                json!({ "role": "user", "content": gists })
-            }
-        })
-        .collect()
-}
-
 fn cap_block(mut b: Value, head: usize, tail: usize) -> Value {
     if let Some(s) = b.get("content").and_then(|v| v.as_str()) {
         let capped = cap_str(s, head, tail);
@@ -217,24 +169,6 @@ impl PreparedStep {
     }
 }
 
-/// One step's compression: the mechanical pass, then — only when the result is
-/// still over `budget` — one call to `summarize`. `FnOnce`, so a step cannot
-/// make a second summarization call.
-pub async fn prepare_step<F, Fut>(messages: &[Value], opts: &CompressOpts, budget: usize, summarize: F) -> PreparedStep
-where
-    F: FnOnce(Vec<Value>) -> Fut,
-    Fut: std::future::Future<Output = Vec<Value>>,
-{
-    let original_tokens = estimate_tokens(messages);
-    let mut sent = compress_messages(messages, opts);
-    let mut summarization_calls = 0;
-    if estimate_tokens(&sent) > budget {
-        sent = summarize(sent).await;
-        summarization_calls = 1;
-    }
-    PreparedStep { compressed_tokens: estimate_tokens(&sent), messages: sent, original_tokens, summarization_calls }
-}
-
 // `str::floor_char_boundary`/`ceil_char_boundary` are unstable; provide local ones.
 fn floor_char_boundary(s: &str, mut i: usize) -> usize {
     if i >= s.len() {
@@ -300,20 +234,20 @@ fn is_gist_turn(m: &Value) -> bool {
 pub struct Transcript {
     messages: Vec<Value>,
     opts: CompressOpts,
-    /// The estimate of everything pushed, before any clamp or collapse.
-    raw_tokens: usize,
+    /// The characters of everything pushed, before any clamp or collapse.
+    raw_chars: usize,
     /// A summary was made since the last batch point.
     summarized: bool,
 }
 
 impl Transcript {
     pub fn new(seed: Value, opts: CompressOpts) -> Self {
-        let raw_tokens = estimate_tokens(std::slice::from_ref(&seed));
-        Transcript { messages: vec![seed], opts, raw_tokens, summarized: false }
+        let raw_chars = content_chars(seed.get("content").unwrap_or(&Value::Null));
+        Transcript { messages: vec![seed], opts, raw_chars, summarized: false }
     }
 
     pub fn push(&mut self, m: Value) {
-        self.raw_tokens += estimate_tokens(std::slice::from_ref(&m));
+        self.raw_chars += content_chars(m.get("content").unwrap_or(&Value::Null));
         self.messages.push(clamp_observation(&m, &self.opts));
     }
 
@@ -357,7 +291,7 @@ impl Transcript {
         }
         PreparedStep {
             messages: self.messages.clone(),
-            original_tokens: self.raw_tokens,
+            original_tokens: self.raw_chars / 4,
             compressed_tokens: estimate_tokens(&self.messages),
             summarization_calls,
         }
@@ -412,8 +346,9 @@ mod tests {
             msgs.push(json!({"role":"assistant","content":[{"type":"text","text":format!("step {}",i)}]}));
             msgs.push(json!({"role":"user","content":[{"type":"tool_result","tool_use_id":format!("t{}",i),"content":big.clone()}]}));
         }
-        let opts = CompressOpts { obs_head: 200, obs_tail: 200, keep_recent: 2, prune_batch: 16 };
-        let out = compress_messages(&msgs, &opts);
+        // A batch of 4 past keep_recent is due at 6 observations.
+        let opts = CompressOpts { obs_head: 200, obs_tail: 200, keep_recent: 2, prune_batch: 4 };
+        let out = block_on(transcript_of(msgs, opts).prepare(usize::MAX, |m| async move { m })).messages;
 
         let obs: Vec<&Value> = out.iter().filter(|m| is_observation_turn(m)).collect();
         assert_eq!(obs.len(), 6);
@@ -439,7 +374,8 @@ mod tests {
             msgs.push(json!({"role":"user","content":[{"type":"tool_result","tool_use_id":format!("t{}",i),"content":big.clone()}]}));
         }
         let before = estimate_tokens(&msgs);
-        let out = compress_messages(&msgs, &CompressOpts::default());
+        let out = block_on(transcript_of(msgs, CompressOpts::default()).prepare(usize::MAX, |m| async move { m }))
+            .messages;
         let after = estimate_tokens(&out);
         assert!(after < before / 2, "compression should roughly halve+: {} -> {}", before, after);
     }
@@ -452,6 +388,18 @@ mod tests {
     /// A ReAct transcript after `steps` tool calls of ~6k chars each. Each
     /// call is a `propose_edit` carrying ~4k chars of new text: tool inputs
     /// are not capped by the mechanical pass, so a long run outgrows it.
+    /// A [`Transcript`] holding `ms`, pushed one by one as the loop does.
+    fn transcript_of(ms: Vec<Value>, opts: CompressOpts) -> Transcript {
+        let mut it = ms.into_iter();
+        let mut t = Transcript::new(it.next().expect("a seed"), opts);
+        it.for_each(|m| t.push(m));
+        t
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(f)
+    }
+
     fn react_transcript(steps: usize) -> Vec<Value> {
         let mut m = vec![json!({"role": "user", "content": "TASK: fix src/lib.rs"})];
         for i in 0..steps {
@@ -471,11 +419,13 @@ mod tests {
     #[tokio::test]
     async fn under_budget_no_summarization_call_is_made() {
         let calls = AtomicUsize::new(0);
-        let step = prepare_step(&react_transcript(2), &CompressOpts::default(), LOOP_BUDGET_TOKENS, |m| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            async move { m }
-        })
-        .await;
+        let mut t = transcript_of(react_transcript(2), CompressOpts::default());
+        let step = t
+            .prepare(LOOP_BUDGET_TOKENS, |m| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async move { m }
+            })
+            .await;
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert_eq!(step.summarization_calls, 0);
         assert_eq!(step.envelope()["already_compressed"], true);
@@ -486,11 +436,13 @@ mod tests {
     async fn over_budget_exactly_one_summarization_call_is_made() {
         let calls = AtomicUsize::new(0);
         // A budget the mechanical pass cannot meet.
-        let step = prepare_step(&react_transcript(10), &CompressOpts::default(), 500, |m: Vec<Value>| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            async move { vec![m[0].clone(), json!({"role": "user", "content": "summary"})] }
-        })
-        .await;
+        let mut t = transcript_of(react_transcript(10), CompressOpts::default());
+        let step = t
+            .prepare(500, |m: Vec<Value>| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async move { vec![m[0].clone(), json!({"role": "user", "content": "summary"})] }
+            })
+            .await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(step.summarization_calls, 1);
         let e = step.envelope();
@@ -549,17 +501,21 @@ mod tests {
         let second_layer = Arc::new(AtomicUsize::new(0));
         let compressor = CountingCompressor(second_layer.clone());
         let mut over_budget_steps = 0;
+        let all = react_transcript(40);
+        let mut t = transcript_of(vec![all[0].clone()], CompressOpts::default());
         for steps in 1..=40 {
-            let transcript = react_transcript(steps);
-            let loop_calls = AtomicUsize::new(0);
-            let step = prepare_step(&transcript, &CompressOpts::default(), LOOP_BUDGET_TOKENS, |m: Vec<Value>| {
-                loop_calls.fetch_add(1, Ordering::SeqCst);
-                async move { m }
-            })
-            .await;
-            if estimate_tokens(&compress_messages(&transcript, &CompressOpts::default())) > LOOP_BUDGET_TOKENS {
+            t.push(all[2 * steps - 1].clone());
+            t.push(all[2 * steps].clone());
+            if estimate_tokens(t.messages()) > LOOP_BUDGET_TOKENS {
                 over_budget_steps += 1;
             }
+            let loop_calls = AtomicUsize::new(0);
+            let step = t
+                .prepare(LOOP_BUDGET_TOKENS, |m: Vec<Value>| {
+                    loop_calls.fetch_add(1, Ordering::SeqCst);
+                    async move { m }
+                })
+                .await;
             let req = json!({
                 "model": "m", "max_tokens": 16, "messages": step.messages,
                 hexa_infer::ports::COMPRESSION_KEY: step.envelope(),

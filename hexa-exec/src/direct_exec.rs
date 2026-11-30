@@ -800,7 +800,7 @@ impl DirectResult {
 /// The error prefix of a run that reached its turn cap.
 pub const TURN_CAP_PREFIX: &str = "turn-cap: ";
 /// The error prefix of a run that reached its dollar cap.
-pub const RUN_BUDGET_PREFIX: &str = "run-budget: ";
+const RUN_BUDGET_PREFIX: &str = "run-budget: ";
 
 /// The result code of an inference failure, from its message: `auth` (401), `budget` (402),
 /// else `model_error` (ADR-2610281500 §5).
