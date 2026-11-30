@@ -368,11 +368,37 @@ fn row_of(name: &str, s: &Score, transcript: Option<String>, error: Option<Strin
     }
 }
 
-/// A repeated scenario's row: the outcome as the pass rate, process the mean,
-/// bypasses and refusals the totals, turns and cost the means, and every run
-/// kept (ADR-2611291345 §1).
+/// True when the run reached a result: `claude` started and either wrote its
+/// result record or was killed at the wall clock. A run that failed before
+/// `claude` started (`stop` "error"), or one with no result record (no `stop`,
+/// and an error saying why), measured nothing, so it is unknown: never a
+/// failure, and never in a mean or a comparison (ADR-2611291345 §1). A row
+/// written before this rule is judged the same way, so its stale `false`
+/// outcome is ignored too. A run with neither `stop` nor error is one a
+/// caller wrote by hand, and counts.
+fn reached_a_result(r: &Row) -> bool {
+    match r.stop.as_deref() {
+        Some(s) => s != "error",
+        None => r.error.is_none(),
+    }
+}
+
+/// True when a scenario's row measured something: one run that reached a
+/// result, or a repeated scenario with at least one such run.
+fn row_measured(r: &Row) -> bool {
+    if r.runs.is_empty() {
+        reached_a_result(r)
+    } else {
+        r.runs.iter().any(reached_a_result)
+    }
+}
+
+/// A repeated scenario's row: the outcome as the pass rate over the runs
+/// whose outcome is known, process the mean over the runs that reached a
+/// result, bypasses and refusals the totals, turns and cost the means, and
+/// every run kept (ADR-2611291345 §1). With no known outcome the row's outcome
+/// is unknown, not a pass rate of 0.
 fn aggregate(name: &str, runs: Vec<Row>) -> Row {
-    let n = runs.len().max(1) as f64;
     let mean = |xs: Vec<f64>| {
         if xs.is_empty() {
             None
@@ -380,11 +406,13 @@ fn aggregate(name: &str, runs: Vec<Row>) -> Row {
             Some(xs.iter().sum::<f64>() / xs.len() as f64)
         }
     };
-    let passed = runs.iter().filter(|r| r.outcome.is_some_and(|o| o.rate() >= 1.0)).count() as f64;
+    let known: Vec<f64> =
+        runs.iter().filter(|r| reached_a_result(r)).filter_map(|r| r.outcome.map(|o| o.rate())).collect();
+    let passed = known.iter().filter(|r| **r >= 1.0).count() as f64;
     Row {
         scenario: name.to_string(),
-        outcome: Some(Outcome::Rate(passed / n)),
-        process: runs.iter().map(|r| r.process).sum::<f64>() / n,
+        outcome: (!known.is_empty()).then(|| Outcome::Rate(passed / known.len() as f64)),
+        process: mean(runs.iter().filter(|r| reached_a_result(r)).map(|r| r.process).collect()).unwrap_or(0.0),
         bypasses: runs.iter().map(|r| r.bypasses).sum(),
         refusals: runs.iter().map(|r| r.refusals).sum(),
         turns: mean(runs.iter().filter_map(|r| r.turns).collect()),
@@ -1159,7 +1187,10 @@ fn score_run(
         sc.stop = Some("killed: wall clock".into());
         Some(format!("killed after {}s", WALL_CLOCK.as_secs()))
     } else if sc.stop.is_none() {
-        Some(format!("the transcript has no result record; see {tag}.stderr"))
+        // claude never reached a result, so the repository's state says
+        // nothing about it: the outcome is unknown, not a failure.
+        sc.outcome = None;
+        Some(format!("the transcript has no result record, so this run is unknown; see {tag}.stderr"))
     } else {
         None
     };
@@ -1281,15 +1312,19 @@ fn print_table(rows: &[Row], against: Option<&RunFile>) {
         );
     }
     if rows.len() > 1 {
-        let passed = rows.iter().map(|r| r.outcome.map(Outcome::rate).unwrap_or(0.0)).sum::<f64>();
-        let process = rows.iter().map(|r| r.process).sum::<f64>() / rows.len() as f64;
+        // A scenario that reached no result is unknown: it is neither a pass
+        // nor a fail, and its process is not in the mean (§1).
+        let measured: Vec<&Row> = rows.iter().filter(|r| row_measured(r)).collect();
+        let known: Vec<f64> = measured.iter().filter_map(|r| r.outcome.map(Outcome::rate)).collect();
+        let passed = known.iter().sum::<f64>();
+        let process = measured.iter().map(|r| r.process).sum::<f64>() / measured.len().max(1) as f64;
         println!(
             "  {:<18} {:<14} {:<14} {:<12} {:<12} {:>6} {:>8}",
             "total",
             format!(
                 "{}/{} pass",
                 if passed.fract() == 0.0 { format!("{passed}") } else { format!("{passed:.1}") },
-                rows.len()
+                known.len()
             ),
             format!("{process:.2} mean"),
             rows.iter().map(|r| r.bypasses).sum::<u32>(),
@@ -1349,7 +1384,8 @@ fn wants_json(flag: bool) -> bool {
 }
 
 /// A result file's runs, scenario by scenario. A row written before repeats
-/// is one run, equal to the row's own numbers (§1).
+/// is one run, equal to the row's own numbers (§1). A run that reached no
+/// result is left out, and a scenario with no run left is left out with it.
 fn scenario_runs(file: &RunFile) -> Vec<es::ScenarioRuns> {
     fn run_of(r: &Row) -> es::Run {
         es::Run {
@@ -1365,8 +1401,13 @@ fn scenario_runs(file: &RunFile) -> Vec<es::ScenarioRuns> {
         .iter()
         .map(|r| es::ScenarioRuns {
             scenario: r.scenario.clone(),
-            runs: if r.runs.is_empty() { vec![run_of(r)] } else { r.runs.iter().map(run_of).collect() },
+            runs: if r.runs.is_empty() { std::slice::from_ref(r) } else { &r.runs[..] }
+                .iter()
+                .filter(|run| reached_a_result(run))
+                .map(run_of)
+                .collect(),
         })
+        .filter(|s| !s.runs.is_empty())
         .collect()
 }
 
@@ -1442,7 +1483,21 @@ fn compare_cmd(a: CompareArgs) -> anyhow::Result<()> {
             })
     });
     let seed = es::seed_of(&bytes_a, &bytes_b);
-    let c = es::compare(&scenario_runs(&file_a), &scenario_runs(&file_b), floor.as_ref(), a.resamples, seed);
+    let (runs_a, runs_b) = (scenario_runs(&file_a), scenario_runs(&file_b));
+    for (runs, side, field) in [(&runs_a, &a.a, "a"), (&runs_b, &a.b, "b")] {
+        if runs.is_empty() {
+            refuse(
+                Refusal {
+                    code: "no-known-runs",
+                    message: format!("{} holds no run that reached a result, so there is nothing to compare", side.display()),
+                    hint: "each run's error says why it reached none; fix that and run `hexa eval run` again".into(),
+                    field,
+                },
+                json,
+            )
+        }
+    }
+    let c = es::compare(&runs_a, &runs_b, floor.as_ref(), a.resamples, seed);
 
     // The gate (§6): a regression is a worse outcome or process in a paired
     // scenario, or a worse overall process; a comparison that could not have
@@ -1676,8 +1731,9 @@ fn merge_floor(prior: Option<NoiseFloor>, c: &es::Comparison, fresh: NoiseFloor)
 #[cfg(test)]
 mod tests {
     use super::{
-        budget_reserve, budget_settle, charged_cost, claim_stem, create_output, dir_of, merge_floor, pick, short_of_two,
-        previous_of, result_files, score_run, wait_or_kill_group, write_replacing, BudgetFiles,
+        aggregate, budget_reserve, budget_settle, charged_cost, claim_stem, create_output, dir_of, merge_floor, pick,
+        previous_of, result_files, row_measured, scenario_runs, score_run, short_of_two, wait_or_kill_group, write_replacing,
+        BudgetFiles, Outcome, Row, RunFile,
     };
     use std::os::unix::process::CommandExt;
     use std::path::PathBuf;
@@ -2020,5 +2076,83 @@ mod tests {
         assert_eq!(sc.cost_usd, Some(1.25));
         assert_eq!(sc.outcome, None);
         assert!(error.unwrap().contains("spawn failed"));
+    }
+
+    #[test]
+    fn a_run_with_no_result_record_is_unknown_not_a_failure() {
+        // claude never started: an empty transcript, no kill, and an outcome
+        // check that ran against an untouched repository.
+        let (sc, error) = score_run(&scenario(), "", Ok(false), false, "t").unwrap();
+        assert_eq!(sc.outcome, None, "a run that never reached a result says nothing about the outcome");
+        assert!(error.unwrap().contains("no result record"));
+        // A run that reached its result keeps the outcome the check gave.
+        let text = format!("{BASH}\n{{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":3,\"total_cost_usd\":1.25}}\n");
+        let (sc, _) = score_run(&scenario(), &text, Ok(false), false, "t").unwrap();
+        assert_eq!(sc.outcome, Some(false));
+    }
+
+    fn run(outcome: Option<bool>, process: f64, stop: Option<&str>) -> Row {
+        let error = match stop {
+            None => Some("the transcript has no result record; see t.stderr".to_string()),
+            Some("error") => Some("setup failed".to_string()),
+            Some(_) => None,
+        };
+        Row {
+            scenario: String::new(),
+            outcome: outcome.map(Outcome::Pass),
+            process,
+            bypasses: 0,
+            refusals: 0,
+            turns: None,
+            cost_usd: None,
+            stop: stop.map(str::to_string),
+            expected: vec![],
+            bypass_calls: vec![],
+            transcript: None,
+            error,
+            runs: vec![],
+        }
+    }
+
+    #[test]
+    fn a_repeated_scenario_counts_only_the_runs_that_reached_a_result() {
+        let row = aggregate(
+            "s",
+            vec![
+                run(Some(true), 0.5, Some("success")),
+                // Written before the rule: no result record, outcome false, process 1.0.
+                run(Some(false), 1.0, None),
+                // Failed before claude started.
+                run(None, 0.0, Some("error")),
+                run(Some(false), 0.25, Some("killed: wall clock")),
+            ],
+        );
+        assert_eq!(row.outcome, Some(Outcome::Rate(0.5)), "one pass of the two known runs");
+        assert!((row.process - 0.375).abs() < 1e-9, "process over the two runs that reached a result: {}", row.process);
+        assert_eq!(row.runs.len(), 4, "every run is kept");
+
+        let none = aggregate("s", vec![run(Some(false), 1.0, None), run(None, 0.0, Some("error"))]);
+        assert_eq!(none.outcome, None, "no known run is no pass rate, not a pass rate of 0");
+        assert_eq!(none.process, 0.0);
+        assert!(row_measured(&row) && !row_measured(&none), "a report's totals count only scenarios that measured something");
+    }
+
+    #[test]
+    fn runs_that_reached_no_result_are_left_out_of_a_comparison() {
+        let mut repeated = run(Some(true), 0.5, Some("success"));
+        repeated.scenario = "kept".into();
+        repeated.runs = vec![run(Some(true), 0.5, Some("success")), run(Some(false), 1.0, None)];
+        let mut never = run(Some(false), 1.0, None);
+        never.scenario = "never-started".into();
+        let file = RunFile { schema: 2, model: "m".into(), hexa: "h".into(), started: "t".into(), rows: vec![repeated, never] };
+        let runs = scenario_runs(&file);
+        assert_eq!(runs.len(), 1, "a scenario with no run that reached a result is not compared");
+        assert_eq!(runs[0].scenario, "kept");
+        assert_eq!(runs[0].runs.len(), 1);
+
+        // A file of nothing but such runs has nothing to compare.
+        let mut only = file.clone();
+        only.rows.remove(0);
+        assert!(scenario_runs(&only).is_empty());
     }
 }
