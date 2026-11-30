@@ -1,6 +1,7 @@
 # ADR-2611300700: An agent run is measured by its turns and its cache, capped, and kept cache-safe where hexa runs the loop
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-11-30 Accepted: G commented `/accept ADR-2611300700` on PR #106, and the spec-accept workflow recorded the spec's acceptance (`3ddd838`). Recorded by the drafting agent on G's behalf. Nothing is built; the spec's tests are not yet sealed.
 **Date:** 2026-11-30
 **Drivers:** G, 2026-11-30, on a case study of a production agent loop (iron-mind.ai, "llm-agent-job-cost-prompt-caching-history-pruning", read in full that day): "Draft an ADR for this". The study's jobs went from 60 minutes and $7 to 9 minutes and $1.67, and its figures put the cost of an agent run in two places, the model's price being neither:
 - **Cache.** A cache write costs 1.25 times fresh input and a read 0.1 times. A healthy job read 8 to 56 times what it wrote. One job whose cache broke wrote 3.25M tokens and read 2.23M (a ratio of 0.7), cost $14.11 over 130 turns, and $12.18 of that was cache writes. The breaks came from moving cache markers and from history pruning that rewrote earlier messages (85 prune events in one job), and from a router that could serve consecutive requests from different upstreams, whose caches are not shared.
