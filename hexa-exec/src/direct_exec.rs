@@ -1566,11 +1566,21 @@ pub async fn run_evidence_writing(
 /// whose own tests start a confinement, which cannot start inside another
 /// one, and which the person has chosen to run unconfined (ADR-2611291346,
 /// addendum of 2026-11-30).
-pub async fn run_evidence_unconfined(cmd: &str, repo_root: &std::path::Path, why: &str) -> (bool, String) {
-    // The command's own hexa runs its gates unconfined too (`UNCONFINED_BY`).
+///
+/// `hexa_why`: the reason, handed to the command as `UNCONFINED_BY` when the
+/// command is hexa itself, whose own gates are then unconfined too. `None`
+/// for any other command: a test it runs must see the usual environment, or
+/// a hexa that test starts would not confine what the test checks.
+pub async fn run_evidence_unconfined(
+    cmd: &str,
+    repo_root: &std::path::Path,
+    hexa_why: Option<&str>,
+) -> (bool, String) {
     let extra = crate::confine::Extra {
         adapter: Some("none".into()),
-        env: vec![(crate::confine::UNCONFINED_BY.into(), why.into())],
+        env: hexa_why
+            .map(|w| vec![(crate::confine::UNCONFINED_BY.into(), w.into())])
+            .unwrap_or_default(),
         ..Default::default()
     };
     let (ok, out, _) = run_evidence_confined_with(cmd, repo_root, &extra).await;

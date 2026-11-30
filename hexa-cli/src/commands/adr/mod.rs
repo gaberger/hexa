@@ -2464,7 +2464,8 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
                 let (ok, out) = match unconfined.get(&id) {
                     Some(why) => {
                         println!("  {} {} runs unconfined: {}", "\u{2b21}".dimmed(), name, why);
-                        hexa_exec::direct_exec::run_evidence_unconfined(&shell, &root, why).await
+                        let hexa_why = is_one_hexa_command(&cmd).then_some(why.as_str());
+                        hexa_exec::direct_exec::run_evidence_unconfined(&shell, &root, hexa_why).await
                     }
                     None => hexa_exec::direct_exec::run_evidence(&shell, &root).await,
                 };
@@ -2583,6 +2584,15 @@ fn read_unconfined(root: &std::path::Path) -> std::collections::BTreeMap<String,
         .unwrap_or_default()
 }
 
+/// Whether `cmd` is one hexa invocation and nothing else: the only gate whose
+/// own program confines what it runs, so the only one told to stop. A chain
+/// (`hexa … && cargo test`) would hand the variable to the rest as well.
+fn is_one_hexa_command(cmd: &str) -> bool {
+    let cmd = cmd.trim();
+    cmd.split_whitespace().next() == Some("hexa")
+        && !["&&", "||", ";", "|", "`", "$(", "\n"].iter().any(|op| cmd.contains(op))
+}
+
 /// An `adr.unconfined` entry that names no ADR with a recorded gate, or
 /// gives no reason, is an error: an exemption nobody can read the reason
 /// for, or one that outlived its gate, is not a decision anyone made.
@@ -2606,7 +2616,17 @@ fn unconfined_errors(
 
 #[cfg(test)]
 mod adr_gates {
-    use super::{gate_command, looks_runnable, program_exists, read_unconfined, unconfined_errors};
+    use super::{gate_command, is_one_hexa_command, looks_runnable, program_exists, read_unconfined, unconfined_errors};
+
+    #[test]
+    fn only_a_lone_hexa_command_is_told_to_run_its_own_gates_unconfined() {
+        assert!(is_one_hexa_command("hexa spec verify ADR-2611291346"));
+        assert!(!is_one_hexa_command("cargo test --workspace"));
+        assert!(!is_one_hexa_command("hexa spec verify X && cargo test"));
+        assert!(!is_one_hexa_command("hexa a; cargo test"));
+        assert!(!is_one_hexa_command("hexa a | tee log"));
+        assert!(!is_one_hexa_command("hexab run"));
+    }
 
     #[test]
     fn an_unconfined_entry_needs_a_recorded_gate_and_a_reason() {
