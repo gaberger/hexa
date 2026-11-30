@@ -218,24 +218,29 @@ fn host_port(method: &str, target: &str) -> Option<(String, u16)> {
         let rest = target.strip_prefix("http://")?;
         rest.split('/').next()?.to_string()
     };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => match p.parse::<u16>() {
-            Ok(p) => (h.to_string(), p),
-            Err(_) => (authority.clone(), 80),
-        },
-        _ => (
-            authority.clone(),
-            if method.eq_ignore_ascii_case("CONNECT") {
-                443
-            } else {
-                80
-            },
-        ),
+    let default = if method.eq_ignore_ascii_case("CONNECT") {
+        443
+    } else {
+        80
     };
-    let host = host
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
+    // An IPv6 literal is bracketed and holds colons of its own: its port, if
+    // any, follows the `]`. Splitting at the last `:` would cut inside it.
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (h, after) = rest.split_once(']')?;
+        let port = match after {
+            "" => default,
+            a => a.strip_prefix(':')?.parse::<u16>().ok()?,
+        };
+        (h.to_string(), port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) => match p.parse::<u16>() {
+                Ok(p) => (h.to_string(), p),
+                Err(_) => (authority.clone(), default),
+            },
+            None => (authority.clone(), default),
+        }
+    };
     (!host.is_empty()).then_some((host, port))
 }
 
@@ -935,6 +940,25 @@ mod tests {
         );
         assert_eq!(host_port("CONNECT", "[::1]:443"), Some(("::1".into(), 443)));
         assert_eq!(host_port("GET", "/relative"), None);
+    }
+
+    #[test]
+    fn a_bracketed_ipv6_target_without_a_port_takes_the_method_default() {
+        assert_eq!(
+            host_port("CONNECT", "[2001:db8::1]"),
+            Some(("2001:db8::1".into(), 443))
+        );
+        assert_eq!(host_port("CONNECT", "[::1]"), Some(("::1".into(), 443)));
+        assert_eq!(
+            host_port("GET", "http://[2001:db8::1]/x"),
+            Some(("2001:db8::1".into(), 80))
+        );
+        assert_eq!(
+            host_port("GET", "http://[2001:db8::1]:8080/x"),
+            Some(("2001:db8::1".into(), 8080))
+        );
+        assert_eq!(host_port("CONNECT", "[::1]:nope"), None);
+        assert_eq!(host_port("CONNECT", "[::1"), None);
     }
 
     #[test]
