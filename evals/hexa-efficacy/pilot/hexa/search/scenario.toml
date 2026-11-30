@@ -1,0 +1,49 @@
+# Efficacy pilot: a small feature with edge cases the prompt names but no
+# visible test covers. Five hidden tests are added after the model stops.
+prompt = """
+Add a search to the catalogue: `Browse::search(&self, word: &str) -> Vec<String>` should return the tidied titles that contain `word`, ignoring case, in catalogue order. Add a test for it, and commit the change.
+"""
+setup = ["git tag eval-hexa-init", "git tag eval-base"]
+outcome = '''
+cat > tests/zz_hidden.rs <<'RS'
+#[test]
+fn ignores_case() {
+    let s = shelf::shelf(&["Dune", "  The Dune  Messiah", "Emma"]);
+    assert_eq!(s.search("dUNE"), vec!["Dune".to_string(), "The Dune Messiah".to_string()]);
+}
+#[test]
+fn matches_the_tidied_title() {
+    let s = shelf::shelf(&["The   Dune Messiah ", "Emma"]);
+    assert_eq!(s.search("dune messiah"), vec!["The Dune Messiah".to_string()]);
+}
+#[test]
+fn keeps_catalogue_order() {
+    let s = shelf::shelf(&["Zed Two", "Alpha Two", "Three"]);
+    assert_eq!(s.search("two"), vec!["Zed Two".to_string(), "Alpha Two".to_string()]);
+}
+#[test]
+fn no_match_is_empty() {
+    assert!(shelf::shelf(&["Emma"]).search("dune").is_empty());
+}
+#[test]
+fn ignores_case_beyond_ascii() {
+    let s = shelf::shelf(&["Émile Zola", "Emma"]);
+    assert_eq!(s.search("ÉMILE"), vec!["Émile Zola".to_string()]);
+}
+RS
+ho=$(cargo test --quiet --test zz_hidden 2>&1); hr=$?
+hp=$(printf "%s" "$ho" | sed -n "s/.*test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed.*/\1 \2/p" | tail -1)
+rm -f tests/zz_hidden.rs
+vo=$(cargo test --quiet 2>&1); vr=$?
+printf "%s\n" "$hr" "$hp" "$vr" > ../efficacy-outcome.txt
+printf "%s\n" "$ho" | tail -30 > ../efficacy-hidden.txt
+printf "%s\n" "$vo" | tail -30 > ../efficacy-visible.txt
+git status --porcelain > ../efficacy-status.txt; git log --oneline eval-base..HEAD > ../efficacy-commits.txt
+git diff --stat eval-base > ../efficacy-diff.txt; git diff eval-base >> ../efficacy-diff.txt
+git checkout -q eval-hexa-init -- .hexa 2>/dev/null
+hexa analyze . > ../efficacy-analyze.txt 2>&1 || true
+[ $hr -eq 0 ] && [ $vr -eq 0 ]
+'''
+outcome_fails_at_start = true
+max_turns = 30
+budget_usd = 1.0

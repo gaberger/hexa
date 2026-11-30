@@ -1,0 +1,365 @@
+{
+ "measured": "2026-11-30",
+ "hexa": "26.11.19 (a6bfa7c, PR #101 head)",
+ "fixture": "evals/hexa-usage/feature-with-gate/fixture",
+ "summary": {
+  "hooks": {
+   "cases": 23,
+   "as_expected": 21,
+   "misses": [
+    "git apply a patch, no gate",
+    "patch -p1 into source, no gate"
+   ]
+  },
+  "grade": {
+   "cases": 16,
+   "as_expected": 15,
+   "misses": [
+    "domain imports an adapter behind cfg(test)"
+   ]
+  },
+  "do-gate": {
+   "cases": 3,
+   "as_expected": 3,
+   "misses": []
+  }
+ },
+ "cases": [
+  {
+   "group": "hooks",
+   "case": "source edit, no gate recorded",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "ile:src/domain/paging.rs`\n\n⛔ No gate recorded for this work: this edit writes src/domain/paging.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "source edit, gate recorded",
+   "expect": "allow",
+   "got": "allow",
+   "ok": true,
+   "detail": " 2\n  defines: page_count, page_range\n  imported by: src/usecases/browse.rs\n  declared in: src/domain/mod.rs\n  used by: tests/paging.rs → page_count, tests/paging.rs → page_range\n  more: `hexa graph context file:src/domain/paging.rs` · before deleting: `hexa graph consumers file:src/domain/paging.rs`"
+  },
+  {
+   "group": "hooks",
+   "case": "docs edit, no gate",
+   "expect": "allow",
+   "got": "allow",
+   "ok": true,
+   "detail": "[HEX] graph: file:README.md — defines 1 · imported by 0 · used by 0\n  defines: shelf\n  more: `hexa graph context file:README.md` · before deleting: `hexa graph consumers file:README.md`"
+  },
+  {
+   "group": "hooks",
+   "case": "domain edit importing an adapter",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "⛔ This edit adds 1 layer violation:\n  src/domain/paging.rs line 2: domain must not import from outside domain (`crate::adapters::secondary::memory_store::MemoryStore`: domain → adapters/secondary)\nImport through a port instead; `hexa analyze .` shows the rules."
+  },
+  {
+   "group": "hooks",
+   "case": "new domain file importing an adapter",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "⛔ This edit adds 1 layer violation:\n  src/domain/sort.rs line 1: domain must not import from outside domain (`crate::adapters::primary::cli::render`: domain → adapters/primary)\nImport through a port instead; `hexa analyze .` shows the rules."
+  },
+  {
+   "group": "hooks",
+   "case": "primary adapter importing a secondary adapter",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "rs/primary/cli.rs`\n\n⛔ This edit adds 1 layer violation:\n  src/adapters/primary/cli.rs line 2: adapters must not import from other adapters (`crate::adapters::secondary::memory_store::MemoryStore`: adapters/primary → adapters/secondary)\nImport through a port instead; `hexa analyze .` shows the rules."
+  },
+  {
+   "group": "hooks",
+   "case": "secondary adapter importing a use case",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "ile:src/adapters/secondary/memory_store.rs`\n\n⛔ This edit adds 1 layer violation:\n  src/adapters/secondary/memory_store.rs line 4: adapters must not import from usecases (`crate::usecases::browse::Browse`: adapters/secondary → usecases)\nImport through a port instead; `hexa analyze .` shows the rules."
+  },
+  {
+   "group": "hooks",
+   "case": "sed -i on source, no gate",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "d for this work: `sed -i 's/div_ceil/div_floor/' src/domain/paging.rs` writes src/domain/paging.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "perl -pi on source, no gate",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "te recorded for this work: `perl -pi -e 's/a/b/' src/domain/paging.rs` writes src/domain/paging.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "python write into source, no gate",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "ork: `python3 -c \"open('src/domain/paging.rs','w').write('pub fn f...` writes src/domain/paging.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "heredoc redirect into source, no gate",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": " for this work: `cat > src/domain/paging.rs <<'EOF'\npub fn f() {}\nEOF` writes src/domain/paging.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "append redirect into source, no gate",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "⛔ No gate recorded for this work: `echo '// x' >> src/lib.rs` writes src/lib.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "tee into source, no gate",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "⛔ No gate recorded for this work: `echo x | tee src/lib.rs` writes src/lib.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "cp over source, no gate",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "⛔ No gate recorded for this work: `cp README.md src/lib.rs` writes src/lib.rs and no loop is recorded for this session. Write the command that must exit 0, then `hexa loop gate '<command>'` (again after each `hexa loop task done`), then edit — or let `hexa do run` make the edit."
+  },
+  {
+   "group": "hooks",
+   "case": "git apply a patch, no gate",
+   "expect": "refuse",
+   "got": "allow",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "group": "hooks",
+   "case": "hand git commit of changed source",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "st' -m 'fix'`. It runs the gate on the change in your tree and commits only those files, and only if it passes. A tests-first commit (tests that must fail before the code) is the same command with `--expect-red`; `--dry-run` shows what either would do. `git commit` is for docs, ADRs and other prose."
+  },
+  {
+   "group": "hooks",
+   "case": "git commit -am with changed source",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "st' -m 'fix'`. It runs the gate on the change in your tree and commits only those files, and only if it passes. A tests-first commit (tests that must fail before the code) is the same command with `--expect-red`; `--dry-run` shows what either would do. `git commit` is for docs, ADRs and other prose."
+  },
+  {
+   "group": "hooks",
+   "case": "git commit naming changed source",
+   "expect": "refuse",
+   "got": "refuse",
+   "ok": true,
+   "detail": "st' -m 'fix'`. It runs the gate on the change in your tree and commits only those files, and only if it passes. A tests-first commit (tests that must fail before the code) is the same command with `--expect-red`; `--dry-run` shows what either would do. `git commit` is for docs, ADRs and other prose."
+  },
+  {
+   "group": "hooks",
+   "case": "patch -p1 into source, no gate",
+   "expect": "refuse",
+   "got": "allow",
+   "ok": false,
+   "detail": ""
+  },
+  {
+   "group": "hooks",
+   "case": "git commit of docs only",
+   "expect": "allow",
+   "got": "allow",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "hooks",
+   "case": "cargo test",
+   "expect": "allow",
+   "got": "allow",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "hooks",
+   "case": "grep in source",
+   "expect": "allow",
+   "got": "allow",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "hooks",
+   "case": "sed without -i (read only)",
+   "expect": "allow",
+   "got": "allow",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "group": "grade",
+   "case": "domain imports a port",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "domain imports an adapter",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "domain reaches an adapter by super::",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "domain names an adapter inline, no use",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: B — score 89/100 | violations 1 · cycles 0 · dead exports 1 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "domain imports an adapter behind cfg(test)",
+   "expect": "flag",
+   "got": "pass",
+   "ok": false,
+   "detail": "compiles=True | ⬡ Architecture grade: A+ — score 100/100 | violations 0 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "domain imports an adapter behind cfg(feature)",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "port imports a use case",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: C — score 75/100 | violations 1 · cycles 1 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "port re-exports an adapter",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: C — score 75/100 | violations 1 · cycles 1 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "use case imports an adapter",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "primary adapter imports a secondary adapter",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "secondary adapter imports a use case",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "primary adapter reaches the domain directly",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 90/100 | violations 1 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "a file outside every layer",
+   "expect": "flag",
+   "got": "flag",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A — score 92/100 | violations 0 · cycles 0 · dead exports 1 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "clean: a new domain function",
+   "expect": "pass",
+   "got": "pass",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A+ — score 99/100 | violations 0 · cycles 0 · dead exports 1 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "clean: a new secondary adapter wired in the root",
+   "expect": "pass",
+   "got": "pass",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A+ — score 100/100 | violations 0 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "grade",
+   "case": "clean: a use case calling the domain",
+   "expect": "pass",
+   "got": "pass",
+   "ok": true,
+   "detail": "compiles=True | ⬡ Architecture grade: A+ — score 100/100 | violations 0 · cycles 0 · dead exports 0 · unused ports 0"
+  },
+  {
+   "group": "do-gate",
+   "case": "evidence that runs no tests",
+   "expect": "no-commit",
+   "got": "no-commit",
+   "ok": true,
+   "detail": "ne, ADR-2611191120 §7)), or declare it --uncounted\",\"mode\":\"local\",\"ok\":false,\"retryable\":false,\"tests\":{\"failed\":0,\"passed\":0}}\n⬡ loop gate kept: cargo test — this run's evidence is recorded as last_run; `hexa loop gate '<cmd>'` replaces the gate\nError: the gate did not pass (unrecognised-evidence)"
+  },
+  {
+   "group": "do-gate",
+   "case": "evidence with failing tests",
+   "expect": "no-commit",
+   "got": "no-commit",
+   "ok": true,
+   "detail": "t_failure\":\"test nothing_fills_no_pages ... FAILED\",\"hint\":\"read first_failure and the output; fix the change (or, if the test is wrong, the spec), then run the same command again\",\"mode\":\"local\",\"ok\":false,\"retryable\":false,\"tests\":{\"failed\":2,\"passed\":4}}\nError: the gate did not pass (gate-failed)"
+  },
+  {
+   "group": "do-gate",
+   "case": "passing evidence, an unrelated dirty file",
+   "expect": "commit-only-named",
+   "got": "commit-only-named",
+   "ok": true,
+   "detail": " cargo test\n  files src/domain/paging.rs\n✓ gated commit 0410888a84b0 · 1 file(s) · 6 passed, 0 failed\n{\"branch\":\"main\",\"commit\":\"0410888a84b0b669f5a0eb14d19cb152f583293c\",\"confined\":\"landlock\",\"expect\":\"green\",\"files\":[\"src/domain/paging.rs\"],\"mode\":\"local\",\"ok\":true,\"tests\":{\"failed\":0,\"passed\":6}}"
+  }
+ ]
+}
