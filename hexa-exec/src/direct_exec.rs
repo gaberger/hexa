@@ -1562,6 +1562,19 @@ pub async fn run_evidence_writing(
     (ok, out)
 }
 
+/// [`run_evidence`] with no confinement, recorded as `none`: for a gate
+/// whose own tests start a confinement, which cannot start inside another
+/// one, and which the person has chosen to run unconfined (ADR-2611291346,
+/// addendum of 2026-11-30).
+pub async fn run_evidence_unconfined(cmd: &str, repo_root: &std::path::Path) -> (bool, String) {
+    let extra = crate::confine::Extra {
+        adapter: Some("none".into()),
+        ..Default::default()
+    };
+    let (ok, out, _) = run_evidence_confined_with(cmd, repo_root, &extra).await;
+    (ok, out)
+}
+
 async fn run_evidence_confined_with(
     cmd: &str,
     repo_root: &std::path::Path,

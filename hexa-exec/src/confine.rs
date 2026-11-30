@@ -30,6 +30,10 @@ pub struct Extra {
     pub config_root: Option<PathBuf>,
     /// Paths this command alone may write, beside the policy's.
     pub writable: Vec<PathBuf>,
+    /// The adapter this command alone runs under, in place of the
+    /// project's, as a choice the person made: recorded as named, so `none`
+    /// is never mistaken for `auto` finding nothing (decision 8).
+    pub adapter: Option<String>,
 }
 
 /// A run's private directories: `tmp/` (the command's `TMPDIR`, writable to
@@ -182,6 +186,10 @@ fn policy_for(dir: &Path, extra: &Extra) -> Result<ConfinementPolicy, Confinemen
         if !policy.writable.contains(w) {
             policy.writable.push(w.clone());
         }
+    }
+    if let Some(a) = &extra.adapter {
+        policy.adapter = a.clone();
+        policy.named = true;
     }
     Ok(policy)
 }
@@ -347,4 +355,23 @@ pub(crate) fn managed_child_env_removals() -> Vec<String> {
             .filter(|k| k.starts_with("ANTHROPIC_")),
     );
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_callers_adapter_replaces_the_projects_and_is_recorded_as_named() {
+        let dir = std::env::temp_dir();
+        let extra = Extra {
+            adapter: Some("none".into()),
+            ..Default::default()
+        };
+        let p = policy_for(&dir, &extra).unwrap();
+        assert_eq!(p.adapter, "none");
+        assert!(p.named);
+        let (_, r) = resolve(&dir, &extra).unwrap();
+        assert_eq!((r.adapter.as_str(), r.confined.as_str()), ("none", "none"));
+    }
 }
