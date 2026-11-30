@@ -13,7 +13,7 @@
       "description": "The implementation merged in 47b9c33 and its named gate tests pass on main.",
       "gate": {
         "type": "test",
-        "command": "cargo test -p hexa-cli --test adr_2610281700_spec",
+        "command": "cargo test -p hexa-cli --test adr_2610281700_do_apply",
         "blocking": true
       },
       "tasks": [
@@ -25,7 +25,7 @@
             "hexa-cli/src/commands/direct.rs"
           ],
           "status": "done",
-          "description": "Gate: hexa-cli/tests/adr_2610281700_spec.rs (8 pass)."
+          "description": "Gate: hexa-cli/tests/adr_2610281700_do_apply.rs (8 pass)."
         }
       ]
     },
@@ -66,7 +66,7 @@
             "P2.1"
           ],
           "files": [
-            "hexa-cli/tests/adr_2610281700_spec.rs"
+            "hexa-cli/tests/adr_2610281700_do_apply.rs"
           ],
           "status": "todo"
         },
