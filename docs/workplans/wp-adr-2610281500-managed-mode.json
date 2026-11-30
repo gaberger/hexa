@@ -1,0 +1,140 @@
+{
+  "id": "wp-adr-2610281500-managed-mode",
+  "feature": "Managed mode: hexa run under a harness",
+  "adr": "ADR-2610281500",
+  "status": "in_progress",
+  "description": "Managed mode (HEXA_MANAGED and its variables) and hexa do run --json. Built; Completed waits on the accepted spec and every scenario bound to a passing test.",
+  "created_at": "2026-11-29",
+  "created_by": "hexa-coder",
+  "phases": [
+    {
+      "id": "P1",
+      "name": "Built and gated",
+      "description": "The implementation merged in 47b9c33 and its named gate tests pass on main.",
+      "gate": {
+        "type": "test",
+        "command": "cargo test -p hexa-infer --test adr_2610281500_spec --test adr_2610281500_wiring_spec && cargo test -p hexa-cli --test adr_2610281500_spec",
+        "blocking": true
+      },
+      "tasks": [
+        {
+          "id": "P1.1",
+          "name": "Managed-mode resolution in hexa-infer",
+          "layer": "secondary",
+          "files": [
+            "hexa-infer/src/managed.rs",
+            "hexa-infer/src/wiring.rs"
+          ],
+          "status": "done",
+          "description": "Gate: hexa-infer/tests/adr_2610281500_spec.rs (14 pass) and adr_2610281500_wiring_spec.rs (1 pass)."
+        },
+        {
+          "id": "P1.2",
+          "name": "hexa do run --json and the managed refusals",
+          "layer": "primary",
+          "files": [
+            "hexa-cli/src/commands/direct.rs"
+          ],
+          "status": "done",
+          "description": "Gate: hexa-cli/tests/adr_2610281500_spec.rs (6 pass)."
+        }
+      ]
+    },
+    {
+      "id": "P2",
+      "name": "Spec accepted by the maintainer",
+      "description": "An agent never accepts a spec. A person reads the scenarios and runs hexa spec accept.",
+      "tasks": [
+        {
+          "id": "P2.1",
+          "name": "Maintainer runs hexa spec accept ADR-2610281500",
+          "layer": "ports",
+          "description": "docs/specs/ADR-2610281500.json was drafted by hexa spec draft --model claude-text from the ADR alone (37 scenarios). It needs a person's acceptance.",
+          "files": [
+            "docs/specs/ADR-2610281500.json"
+          ],
+          "status": "todo",
+          "agent": "human"
+        }
+      ]
+    },
+    {
+      "id": "P3",
+      "name": "Every scenario bound to a test, then sealed",
+      "description": "Each accepted scenario is bound to a test that was red before the code, or a new sealed test is generated for it.",
+      "gate": {
+        "type": "test",
+        "command": "hexa spec verify ADR-2610281500",
+        "blocking": true
+      },
+      "tasks": [
+        {
+          "id": "P3.1",
+          "name": "Bind the 37 scenarios to tests",
+          "layer": "primary",
+          "description": "Bind each scenario the existing tests cover with hexa spec red; generate sealed tests for the rest with hexa spec tests. A scenario no test covers stays open here.",
+          "deps": [
+            "P2.1"
+          ],
+          "files": [
+            "hexa-infer/tests/adr_2610281500_spec.rs",
+            "hexa-infer/tests/adr_2610281500_wiring_spec.rs",
+            "hexa-cli/tests/adr_2610281500_spec.rs"
+          ],
+          "status": "todo"
+        },
+        {
+          "id": "P3.2",
+          "name": "Seal the bound tests",
+          "layer": "primary",
+          "description": "hexa spec seal ADR-2610281500, then hexa spec verify ADR-2610281500 passes with no pending scenario.",
+          "deps": [
+            "P3.1"
+          ],
+          "status": "todo",
+          "files": [
+            "docs/specs/ADR-2610281500.json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P4",
+      "name": "Completed",
+      "description": "Only when P1 to P3 are done and every test passes.",
+      "gate": {
+        "type": "test",
+        "command": "cargo test --workspace",
+        "blocking": true
+      },
+      "tasks": [
+        {
+          "id": "P4.1",
+          "name": "Add the Built line to the ADR",
+          "layer": "ports",
+          "description": "Phases, date, commit and test count from the passing run.",
+          "deps": [
+            "P3.2"
+          ],
+          "files": [
+            "docs/adrs/ADR-2610281500-managed-mode.md"
+          ],
+          "status": "todo"
+        },
+        {
+          "id": "P4.2",
+          "name": "hexa adr complete ADR-2610281500, without --force",
+          "layer": "ports",
+          "description": "Set this workplan to done first; the verb refuses otherwise, and that refusal is not bypassed.",
+          "deps": [
+            "P4.1"
+          ],
+          "status": "todo",
+          "files": [
+            "docs/adrs/ADR-2610281500-managed-mode.md"
+          ]
+        }
+      ]
+    }
+  ]
+}
