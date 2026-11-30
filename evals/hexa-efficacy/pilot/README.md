@@ -25,7 +25,7 @@ scenario's `.hexa/` config in both arms), the status, the commits and the
 diff. Run with `--keep` to read them. The outcome passes only when every
 hidden test and the visible suite pass.
 
-Needs hexa with `--repeat` and `compare` (ADR-2611291345, PR #101), and a
+Needs hexa with `--repeat` and `compare` (PR #101, not merged yet), and a
 machine where `claude` runs with permission prompts off (not root):
 
     hexa eval run --dir evals/hexa-efficacy/pilot/hexa --model <model id> --repeat 3 --keep

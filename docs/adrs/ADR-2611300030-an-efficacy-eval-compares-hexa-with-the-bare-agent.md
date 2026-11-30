@@ -3,7 +3,7 @@
 **Status:** Proposed
 **Date:** 2026-11-30
 **Drivers:** G, 2026-11-29: "we need to generate a test and report on hexa efficacy". Every eval hexa has measures how a model *uses* hexa (ADR-2611160910: outcome, process, bypasses, refusals, turns, cost). None measures whether the code is any better for it. In both committed usage baselines every outcome passed (10/10 with hexa, 10/10 on the older binary), so the outcome column says nothing; and no run has ever been made without hexa at all.
-**Supersedes:** none. Extends ADR-2611160910 (the scenario format and scorer, unchanged) and ADR-2611291345 (repeats, `compare`, the noise floor). Depends on ADR-2611291345 being merged.
+**Supersedes:** none. Extends ADR-2611160910 (the scenario format and scorer, unchanged) and the repeats-and-compare ADR of PR #101 (repeats, `compare`, the noise floor), which is not merged yet; it is cited by pull request until it is, because its file is not in this ledger. Depends on that pull request being merged.
 
 ## Context
 
@@ -26,15 +26,15 @@
 
 3. **Each run records what came out, not only how it got there.** Beside ADR-2611160910 §1's numbers: `hidden_passed`, `hidden_total`, `arch_score` and `arch_violations` (`hexa analyze` on the final tree, with the scenario's `.hexa/` config restored so both arms are graded alike), `committed` (HEAD moved past the starting commit and no tracked source file is left modified), `tests_added` (test functions added under the scenario's `source` and `tests/`), `wall_ms`, and the token counts of the transcript's result record. A `hexa` run also records `adherence`, one boolean per workflow step, read from the transcript: `skill` (a Skill tool call that loads `hexa-workflow`; the scorer reads Skill calls as well as Bash), `status` and `graph_build` (each run before the first source edit), `graph_context` (every edited source file had `hexa graph context` run on it before its first edit), `gate` (a gate recorded before the first edit) and `do_gate` (every commit of source made by `hexa do gate` or `hexa do run`), with `adherence_rate` as the share that hold. A hexa-arm result is read against its adherence: a delta from runs that skipped the workflow says nothing about the workflow. The arithmetic is a pure function in `hexa-core/src/domain/efficacy.rs`, reached through `hexa-core/src/ports/efficacy.rs`.
 
-4. **A run that never started is unknown, never a failure.** When the transcript has no result record, the run's outcome and decision 3's measures are `null`, the row says why, and `compare` leaves the run out. A side left with fewer than 2 runs for a scenario is `insufficient` (ADR-2611291345 §5). A result file whose every run is unknown makes `compare` fail with `no-runs`.
+4. **A run that never started is unknown, never a failure.** When the transcript has no result record, the run's outcome and decision 3's measures are `null`, the row says why, and `compare` leaves the run out. A side left with fewer than 2 runs for a scenario is `insufficient` (the repeats-and-compare ADR of PR #101, §5). A result file whose every run is unknown makes `compare` fail with `no-runs`.
 
-5. **`hexa eval compare` compares arms.** It gains the measures `hidden_rate` (hidden passed over hidden total), `success` (every hidden test and the outcome passed), `arch_score`, `committed` and `wall_ms`, each with ADR-2611291345's paired bootstrap interval and verdict, and prints `cost_per_success` for each side. Comparing two files of different models is refused with `model-mismatch`; files of different arms print both arms in the header.
+5. **`hexa eval compare` compares arms.** It gains the measures `hidden_rate` (hidden passed over hidden total), `success` (every hidden test and the outcome passed), `arch_score`, `committed` and `wall_ms`, each with the paired bootstrap interval of the repeats-and-compare ADR of PR #101 and verdict, and prints `cost_per_success` for each side. Comparing two files of different models is refused with `model-mismatch`; files of different arms print both arms in the header.
 
 6. **The efficacy scenarios are checked before they are trusted.** Each scenario under `evals/hexa-efficacy/` carries `reference/`, a patch that solves the task. `hexa eval run --dry-run` checks that the hidden suite fails on the fixture and passes with the reference applied, and refuses the scenario otherwise. The reference is never copied into a model's repository.
 
 7. **`hexa eval guards` runs the model-free half.** The corpus of `scripts/benchmark-guards.py` moves into the binary: each case a known-bad or known-good action against a fresh `hexa init` repository, with its expected verdict written by hand, run against the hooks, `hexa analyze` and `hexa do gate`. It prints caught, missed and wrongly refused per group, and `--exit-code` fails on any case that moved from what the committed baseline says. It spends nothing and can run in CI.
 
-8. **What it costs is printed per arm.** `--dry-run` prints runs and ceiling for each arm asked for. Real runs stay opt-in (ADR-2611160910 §5) and inside the daily budget (ADR-2611291345 §8).
+8. **What it costs is printed per arm.** `--dry-run` prints runs and ceiling for each arm asked for. Real runs stay opt-in (ADR-2611160910 §5) and inside the daily budget (the repeats-and-compare ADR of PR #101, §8).
 
 ## Phases
 
@@ -79,7 +79,7 @@ Decision type: add. Nothing is deleted or restructured.
 
 | Artifact | Change | Blast radius |
 |---|---|---|
-| `hexa-cli/src/commands/eval.rs` | `--arm`, the hidden suite, unknown runs, new row fields, `compare` measures, `guards` | MEDIUM: result files from before must still read; ADR-2611291345 owns the same file |
+| `hexa-cli/src/commands/eval.rs` | `--arm`, the hidden suite, unknown runs, new row fields, `compare` measures, `guards` | MEDIUM: result files from before must still read; PR #101 changes the same file |
 | `hexa-core/src/domain/efficacy.rs`, `hexa-core/src/ports/efficacy.rs` | new | LOW: new files, each in a layer |
 | `hexa-core/src/domain/eval_stats.rs` | `Measure` gains variants | LOW |
 | `evals/hexa-efficacy/` | scenarios, references, guard corpus and baselines | LOW: `hexa analyze` excludes `evals/` |
@@ -95,8 +95,8 @@ Build gates for every phase: `cargo check --workspace`, `cargo test --workspace`
 ## References
 
 - ADR-2611160910: the usage eval, its scenario format and scorer.
-- ADR-2611291345: repeats, `compare`, the noise floor.
-- ADR-2611291346: confinement of what a gate runs; the eval's commands run under it.
+- The repeats-and-compare ADR of PR #101: repeats, `compare`, the noise floor.
+- The gate-confinement ADR of PR #101: confinement of what a gate runs; the eval's commands run under it.
 - `docs/analysis/2611300100-hexa-efficacy-report.md`: the pilot, the guard benchmark, and what was not measured.
 
 ## Gate
