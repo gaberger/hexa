@@ -61,7 +61,7 @@
           "id": "P3.1",
           "name": "Bind the 23 scenarios to tests",
           "layer": "primary",
-          "description": "18 of 23 scenarios sealed in hexa-cli/tests/adr_2610281700_spec_2.rs, red before the code. S18 found do runs did not show the model; fixed. S03 fails: an already-applied diff is accepted with exit 0, where section 3 says a diff that does not apply is refused with exit 2; open, the maintainer decides which is right. S05, S11, S12, S13, S20 are guards that pass before the code, so hexa spec tests cannot prove them red (hexa gap guard-test-is-a-mirror); pending.",
+          "description": "18 of 23 scenarios sealed in hexa-cli/tests/adr_2610281700_spec_2.rs, red before the code. S18 found do runs did not show the model; fixed. S03 found an already-applied diff accepted with exit 0, against section 3; the maintainer chose section 3, and it is now refused with exit 2 (4b40cf4). 18 of 18 sealed scenarios pass. S05, S11, S12, S13, S20 are guards that pass before the code, so hexa spec tests cannot prove them red (hexa gap guard-test-is-a-mirror); pending.",
           "deps": [
             "P2.1"
           ],
