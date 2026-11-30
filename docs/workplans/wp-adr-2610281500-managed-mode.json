@@ -49,11 +49,11 @@
           "id": "P2.1",
           "name": "Maintainer runs hexa spec accept ADR-2610281500",
           "layer": "ports",
-          "description": "docs/specs/ADR-2610281500.json was drafted by hexa spec draft --model claude-text from the ADR alone (37 scenarios). It needs a person's acceptance.",
+          "description": "docs/specs/ADR-2610281500.json was drafted by hexa spec draft --model claude-text from the ADR alone (37 scenarios). It needs a person's acceptance. Accepted by the maintainer (5b13c8c).",
           "files": [
             "docs/specs/ADR-2610281500.json"
           ],
-          "status": "todo",
+          "status": "done",
           "agent": "human"
         }
       ]
@@ -72,26 +72,25 @@
           "id": "P3.1",
           "name": "Bind the 37 scenarios to tests",
           "layer": "primary",
-          "description": "Bind each scenario the existing tests cover with hexa spec red; generate sealed tests for the rest with hexa spec tests. A scenario no test covers stays open here.",
+          "description": "All 37 scenarios sealed in hexa-cli/tests/adr_2610281500_spec_2.rs by hexa spec tests, each proved red at 36ade1d (before the code). S30 found a real leak: git children saw HEXA_MANAGED_TOKEN_FD; fixed in hexa-infer/src/managed.rs.",
           "deps": [
             "P2.1"
           ],
           "files": [
-            "hexa-infer/tests/adr_2610281500_spec.rs",
-            "hexa-infer/tests/adr_2610281500_wiring_spec.rs",
-            "hexa-cli/tests/adr_2610281500_spec.rs"
+            "hexa-cli/tests/adr_2610281500_spec_2.rs",
+            "hexa-infer/src/managed.rs"
           ],
-          "status": "todo"
+          "status": "done"
         },
         {
           "id": "P3.2",
           "name": "Seal the bound tests",
           "layer": "primary",
-          "description": "hexa spec seal ADR-2610281500, then hexa spec verify ADR-2610281500 passes with no pending scenario.",
+          "description": "hexa spec verify ADR-2610281500: 37 passed, 0 pending.",
           "deps": [
             "P3.1"
           ],
-          "status": "todo",
+          "status": "done",
           "files": [
             "docs/specs/ADR-2610281500.json"
           ]
