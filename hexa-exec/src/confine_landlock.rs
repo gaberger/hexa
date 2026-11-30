@@ -250,15 +250,21 @@ fn allowed(spec: &Spec, host: &str) -> bool {
 }
 
 /// Whether hexa reaches `host` without its own proxy: loopback always, and
-/// what its `NO_PROXY` names (a name, a `.suffix`, or `*`).
+/// what its `NO_PROXY` names (`*`, or a domain). As curl and reqwest read
+/// it, a domain matches itself and every host under it, with or without a
+/// leading dot: `corp.example` and `.corp.example` both cover `a.corp.example`.
 fn goes_direct(spec: &Spec, host: &str) -> bool {
     let h = host.trim_end_matches('.').to_ascii_lowercase();
     if h == "localhost" || h == "::1" || h.starts_with("127.") {
         return true;
     }
     spec.direct.iter().any(|d| {
-        let d = d.trim_start_matches('*');
-        d.is_empty() || h == d.trim_start_matches('.') || (d.starts_with('.') && h.ends_with(d))
+        let d = d.trim().to_ascii_lowercase();
+        let d = d
+            .trim_start_matches('*')
+            .trim_start_matches('.')
+            .trim_end_matches('.');
+        d.is_empty() || h == d || h.strip_suffix(d).is_some_and(|rest| rest.ends_with('.'))
     })
 }
 
@@ -986,6 +992,40 @@ mod tests {
                 && goes_direct(&spec, "a.internal")
                 && !goes_direct(&spec, "crates.io")
         );
+    }
+
+    #[test]
+    fn a_no_proxy_domain_without_a_dot_covers_its_subdomains_as_curl_does() {
+        let spec = |d: &str| Spec {
+            shell: String::new(),
+            dir: PathBuf::new(),
+            tmp: PathBuf::new(),
+            writable: vec![],
+            deny_read: vec![],
+            allow_hosts: vec![],
+            sock: PathBuf::new(),
+            upstream: None,
+            direct: vec![d.into()],
+        };
+        for d in [
+            "corp.example",
+            ".corp.example",
+            "*.corp.example",
+            "Corp.Example.",
+        ] {
+            let s = spec(d);
+            assert!(goes_direct(&s, "corp.example"), "{d} covers itself");
+            assert!(goes_direct(&s, "a.corp.example"), "{d} covers a subdomain");
+            assert!(
+                goes_direct(&s, "b.a.CORP.example."),
+                "{d} covers a deep subdomain"
+            );
+            assert!(
+                !goes_direct(&s, "evilcorp.example"),
+                "{d} matches on a label boundary only"
+            );
+            assert!(!goes_direct(&s, "corp.example.net"));
+        }
     }
 
     #[test]
