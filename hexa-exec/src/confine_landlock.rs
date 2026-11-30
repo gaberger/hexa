@@ -730,12 +730,23 @@ mod sys {
         }
     }
 
-    /// Read rules for everything under `dir` except the denied paths:
-    /// where nothing below is denied, one rule; otherwise one per entry,
-    /// leaving the denied ones out. Symlinks get no rule of their own: what
-    /// they point to is governed by its own.
-    fn add_reads(ruleset: i32, dir: &Path, deny: &[PathBuf], read: u64, follow: bool) {
-        if deny.iter().any(|d| d == dir) {
+    /// Rules granting `access` to everything under `dir` except the denied
+    /// paths: where nothing below is denied, one rule; otherwise one per
+    /// entry, leaving the denied ones out, and `dir` itself gets only
+    /// `split`. Landlock rules add up and an ancestor's rule covers all
+    /// beneath it, so a rule on any ancestor of a denied path would grant it
+    /// back: `split` must hold only rights that touch no existing file's
+    /// contents. Symlinks get no rule of their own: what they point to is
+    /// governed by its own. `rule` receives (path, access, follow).
+    fn add_beneath(
+        rule: &mut dyn FnMut(&Path, u64, bool),
+        dir: &Path,
+        deny: &[PathBuf],
+        access: u64,
+        split: u64,
+        follow: bool,
+    ) {
+        if deny.iter().any(|d| dir.starts_with(d)) {
             return;
         }
         let below: Vec<PathBuf> = deny
@@ -744,8 +755,11 @@ mod sys {
             .cloned()
             .collect();
         if below.is_empty() {
-            add_rule(ruleset, dir, read, follow);
+            rule(dir, access, follow);
             return;
+        }
+        if split & access != 0 {
+            rule(dir, split & access, follow);
         }
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
@@ -757,10 +771,32 @@ mod sys {
                 continue;
             }
             if ft.is_dir() {
-                add_reads(ruleset, &p, &below, read, false);
+                add_beneath(rule, &p, &below, access, split, false);
             } else if !below.contains(&p) {
-                add_rule(ruleset, &p, read, false);
+                rule(&p, access, false);
             }
+        }
+    }
+
+    /// What an ancestor of a denied path keeps of a writable rule: listing
+    /// it and making new entries, never reading, writing, truncating or
+    /// removing what is already there.
+    const SPLIT_WRITE: u64 = READ_DIR | MAKE_DIR | MAKE_REG | MAKE_SOCK | MAKE_FIFO | MAKE_SYM;
+
+    /// The rules for a spec, before any is added: reads everywhere and full
+    /// access under the writable paths, denied paths excepted from both.
+    fn rules(spec: &Spec, read: u64, fs: u64, rule: &mut dyn FnMut(&Path, u64, bool)) {
+        let deny: Vec<PathBuf> = spec
+            .deny_read
+            .iter()
+            .filter_map(|d| std::fs::canonicalize(d).ok())
+            .collect();
+        add_beneath(rule, Path::new("/"), &deny, read, 0, true);
+        for w in &spec.writable {
+            let Ok(w) = std::fs::canonicalize(w) else {
+                continue;
+            };
+            add_beneath(rule, &w, &deny, fs, SPLIT_WRITE, true);
         }
     }
 
@@ -795,21 +831,9 @@ mod sys {
             ))
         })?;
         let read = (EXECUTE | READ_FILE | READ_DIR) & fs;
-        let deny: Vec<PathBuf> = spec
-            .deny_read
-            .iter()
-            .filter_map(|d| std::fs::canonicalize(d).ok())
-            .collect();
-        add_reads(rs, Path::new("/"), &deny, read, true);
-        for w in &spec.writable {
-            let Ok(w) = std::fs::canonicalize(w) else {
-                continue;
-            };
-            if deny.iter().any(|d| w.starts_with(d)) {
-                continue;
-            }
-            add_rule(rs, &w, fs, true);
-        }
+        rules(spec, read, fs, &mut |p, access, follow| {
+            add_rule(rs, p, access, follow)
+        });
         for dev in [
             "/dev/null",
             "/dev/zero",
@@ -904,6 +928,78 @@ mod sys {
                 eprintln!("hexa: confinement: cannot start bash under Landlock: {e}");
                 126
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const FULL: u64 = (1 << 16) - 1;
+        const READ: u64 = EXECUTE | READ_FILE | READ_DIR;
+
+        fn spec(writable: Vec<PathBuf>, deny_read: Vec<PathBuf>) -> Spec {
+            Spec {
+                shell: String::new(),
+                dir: PathBuf::new(),
+                tmp: PathBuf::new(),
+                writable,
+                deny_read,
+                allow_hosts: vec![],
+                sock: PathBuf::new(),
+                upstream: None,
+                direct: vec![],
+            }
+        }
+
+        /// The access the rules grant `target`: Landlock adds up every rule
+        /// on the path itself or any ancestor.
+        fn granted(rules: &[(PathBuf, u64)], target: &Path) -> u64 {
+            rules
+                .iter()
+                .filter(|(p, _)| target.starts_with(p))
+                .fold(0, |a, (_, r)| a | r)
+        }
+
+        fn collect(s: &Spec) -> Vec<(PathBuf, u64)> {
+            let mut out = vec![];
+            rules(s, READ, FULL, &mut |p, a, _| out.push((p.to_path_buf(), a)));
+            out
+        }
+
+        #[test]
+        fn a_denied_path_inside_a_writable_one_is_neither_read_nor_written() {
+            let t = tempfile::tempdir().unwrap();
+            let w = std::fs::canonicalize(t.path()).unwrap();
+            std::fs::create_dir_all(w.join("src")).unwrap();
+            std::fs::create_dir_all(w.join(".ssh")).unwrap();
+            std::fs::write(w.join("src/a.rs"), "").unwrap();
+            std::fs::write(w.join(".env"), "TOKEN=x").unwrap();
+            std::fs::write(w.join(".ssh/id"), "key").unwrap();
+            let s = spec(vec![w.clone()], vec![w.join(".env"), w.join(".ssh")]);
+            let r = collect(&s);
+            for denied in [w.join(".env"), w.join(".ssh"), w.join(".ssh/id")] {
+                let g = granted(&r, &denied);
+                assert_eq!(
+                    g & (READ_FILE | WRITE_FILE | TRUNCATE | REMOVE_FILE | REMOVE_DIR | REFER),
+                    0,
+                    "{} is denied but granted {g:#x}",
+                    denied.display()
+                );
+            }
+            assert_eq!(granted(&r, &w.join("src/a.rs")) & FULL, FULL);
+            let root = granted(&r, &w);
+            assert!(root & MAKE_REG != 0 && root & READ_FILE == 0, "{root:#x}");
+        }
+
+        #[test]
+        fn a_writable_path_inside_a_denied_one_gets_nothing() {
+            let t = tempfile::tempdir().unwrap();
+            let d = std::fs::canonicalize(t.path()).unwrap();
+            std::fs::create_dir_all(d.join("w")).unwrap();
+            std::fs::write(d.join("w/f"), "").unwrap();
+            let r = collect(&spec(vec![d.join("w")], vec![d.clone()]));
+            assert_eq!(granted(&r, &d.join("w/f")), 0);
         }
     }
 }
