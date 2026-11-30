@@ -783,6 +783,12 @@ mod sys {
     /// removing what is already there.
     const SPLIT_WRITE: u64 = READ_DIR | MAKE_DIR | MAKE_REG | MAKE_SOCK | MAKE_FIFO | MAKE_SYM;
 
+    /// What an ancestor of a denied path keeps of the read rule: listing it.
+    /// Without it `/`, `/home` and `$HOME` cannot be opened as directories
+    /// (`ls ~`, `find /`), since a rule on a child never covers its parent.
+    /// It lists the denied path's names too, never their contents.
+    const SPLIT_READ: u64 = READ_DIR;
+
     /// The rules for a spec, before any is added: reads everywhere and full
     /// access under the writable paths, denied paths excepted from both.
     fn rules(spec: &Spec, read: u64, fs: u64, rule: &mut dyn FnMut(&Path, u64, bool)) {
@@ -791,7 +797,7 @@ mod sys {
             .iter()
             .filter_map(|d| std::fs::canonicalize(d).ok())
             .collect();
-        add_beneath(rule, Path::new("/"), &deny, read, 0, true);
+        add_beneath(rule, Path::new("/"), &deny, read, SPLIT_READ, true);
         for w in &spec.writable {
             let Ok(w) = std::fs::canonicalize(w) else {
                 continue;
@@ -999,7 +1005,29 @@ mod sys {
             std::fs::create_dir_all(d.join("w")).unwrap();
             std::fs::write(d.join("w/f"), "").unwrap();
             let r = collect(&spec(vec![d.join("w")], vec![d.clone()]));
-            assert_eq!(granted(&r, &d.join("w/f")), 0);
+            // A file can only be granted file rights; READ_DIR on it is inert.
+            assert_eq!(granted(&r, &d.join("w/f")) & FILE_ONLY, 0);
+        }
+
+        #[test]
+        fn every_ancestor_of_a_denied_path_can_still_be_listed() {
+            let t = tempfile::tempdir().unwrap();
+            let h = std::fs::canonicalize(t.path()).unwrap();
+            std::fs::create_dir_all(h.join(".ssh")).unwrap();
+            std::fs::write(h.join(".ssh/id"), "key").unwrap();
+            let r = collect(&spec(vec![], vec![h.join(".ssh")]));
+            let mut a = Some(h.as_path());
+            while let Some(dir) = a {
+                assert!(
+                    granted(&r, dir) & READ_DIR != 0,
+                    "{} is an ancestor of a denied path and cannot be listed",
+                    dir.display()
+                );
+                a = dir.parent();
+            }
+            for denied in [h.join(".ssh"), h.join(".ssh/id")] {
+                assert_eq!(granted(&r, &denied) & READ_FILE, 0, "{}", denied.display());
+            }
         }
     }
 }
