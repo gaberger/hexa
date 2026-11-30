@@ -156,6 +156,15 @@ The four phases above, in order. S1 changes no kernel state and is testable anyw
 - ADR-2611291345: repeated evals; the confined eval of decision 6 runs under it.
 - The research review, technique 2: OpenShell, nono, Agent Substrate, Docker Sandboxes and SPACE, as summarised in the AI Research Index (as of 2026-11-27).
 
+## Addendum, 2026-11-30: what hardening the landlock adapter settled
+
+`hexa harden` on `hexa-exec/src/confine_landlock.rs` confirmed 11 findings and fixed 9. Three of the fixes made a choice this ADR did not, recorded here so a later reader can revisit them:
+
+- **A `deny_read` path inside a writable one.** Landlock rules add up down the tree, so a writable rule on the worktree also reached a denied path inside it. The adapter now grants writable directories their rights below the denied path's ancestors only in part (making entries, never reading or writing existing files), so a denied path stays unreadable. Make-rights are still inherited into a denied directory: a command can create a new file there, but cannot read what was there. Strictly narrower than before, when a denied path inside a writable one was fully open.
+- **Listing the ancestors of a denied path.** Ancestors keep `READ_DIR`, so `ls /` and `ls $HOME` work. A denied directory's entry names are therefore listable; its contents are not.
+- **Writable paths that do not exist yet** are created before the rules are made (a name with an extension as an empty file, otherwise a directory), since Landlock can only grant a path that exists. First-run caches such as `~/.cargo` then work.
+- **Not decided:** a confined gate cannot start a confinement itself (the nested user namespace refuses the uid_map write), so this ADR's own ledger gate cannot be proven under `hexa adr gates --ci` with confinement on; and `.git/hooks` inside the writable worktree lets a gate plant a hook that runs unconfined. Both are recorded as gaps (`confined-gate-cannot-confine`, `confined-gate-writes-git-hooks`) for a later decision.
+
 ## Gate
 
 `hexa spec verify ADR-2611291346`.
