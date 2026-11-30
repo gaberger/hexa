@@ -49,6 +49,24 @@ pub struct Spec {
     pub direct: Vec<String>,
 }
 
+/// The confined command's `NO_PROXY`. Loopback is always allowed inside
+/// (the ADR's policy), so a test's own server on `127.0.0.1` or `::1` is
+/// reached directly in the confinement's namespace, not handed to the egress
+/// proxy, which dials from outside it. A loopback address the policy names
+/// in `allow_hosts` means the launcher's loopback instead, so it stays on
+/// the proxy.
+fn inner_no_proxy(allow_hosts: &[String]) -> String {
+    let named = |h: &str| {
+        allow_hosts.iter().any(|a| {
+            a.trim_matches(|c| c == '[' || c == ']')
+                .eq_ignore_ascii_case(h)
+        })
+    };
+    let mut v = vec!["localhost"];
+    v.extend(["127.0.0.1", "::1"].into_iter().filter(|h| !named(h)));
+    v.join(",")
+}
+
 /// hexa's own `NO_PROXY`, as hosts and `.suffix`es.
 fn no_proxy() -> Vec<String> {
     ["NO_PROXY", "no_proxy"]
@@ -1068,7 +1086,8 @@ mod sys {
         ] {
             c.env(k, &proxy);
         }
-        c.env("NO_PROXY", "localhost").env("no_proxy", "localhost");
+        let direct = super::inner_no_proxy(&spec.allow_hosts);
+        c.env("NO_PROXY", &direct).env("no_proxy", &direct);
         // SAFETY: prctl and landlock_restrict_self are async-signal-safe syscalls.
         unsafe {
             c.pre_exec(move || {
@@ -1320,6 +1339,13 @@ mod tests {
                 && goes_direct(&spec, "a.internal")
                 && !goes_direct(&spec, "crates.io")
         );
+    }
+
+    #[test]
+    fn loopback_goes_direct_inside_unless_the_policy_names_it() {
+        assert_eq!(inner_no_proxy(&[]), "localhost,127.0.0.1,::1");
+        let named = vec!["127.0.0.1".to_string(), "[::1]".to_string()];
+        assert_eq!(inner_no_proxy(&named), "localhost");
     }
 
     #[test]
