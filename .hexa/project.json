@@ -125,7 +125,8 @@
   "adr": {
     "unbuilt": {
       "ADR-2610161730": "the delegate_scope test its gate names was never written; the delegate allowlist is not built",
-      "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet"
+      "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet",
+      "ADR-2611300700": "proposed and not built; its gate is its spec, drafted and not yet accepted, so no sealed test exists"
     }
   },
   "supervise": {
