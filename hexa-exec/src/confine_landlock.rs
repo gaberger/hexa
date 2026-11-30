@@ -257,21 +257,91 @@ fn goes_direct(spec: &Spec, host: &str) -> bool {
     })
 }
 
+/// The `host:port` to dial for hexa's own proxy URL, with the port its scheme
+/// implies when the URL names none (80 for `http://`, 443 for `https://`),
+/// and the base64 `user:pass` for `Proxy-Authorization` when it carries one.
+fn upstream_parts(up: &str) -> (String, Option<String>) {
+    let up = up.trim();
+    let (rest, default_port) = match up.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => (rest, 443),
+        Some((_, rest)) => (rest, 80),
+        None => (up, 80),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (userinfo, hostport) = match authority.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, authority),
+    };
+    let has_port = match hostport.rsplit_once(':') {
+        Some((h, p)) => {
+            (!h.starts_with('[') || h.ends_with(']')) && !p.is_empty() && p.parse::<u16>().is_ok()
+        }
+        None => false,
+    };
+    let addr = if has_port {
+        hostport.to_string()
+    } else {
+        format!("{}:{default_port}", hostport.trim_end_matches(':'))
+    };
+    let auth = userinfo
+        .filter(|u| !u.is_empty())
+        .map(|u| base64(&percent_decode(u)));
+    (addr, auth)
+}
+
+/// `%XX` escapes in a URL's userinfo, decoded to the bytes they stand for.
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Standard base64 with padding, for an HTTP Basic credential.
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        for (k, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if k <= c.len() {
+                out.push(T[(n >> shift & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// A TCP connection to `host:port`, through hexa's own proxy when it has one.
 fn dial(spec: &Spec, host: &str, port: u16) -> std::io::Result<std::net::TcpStream> {
     use std::io::Write;
     let Some(up) = spec.upstream.as_ref().filter(|_| !goes_direct(spec, host)) else {
         return std::net::TcpStream::connect((host, port));
     };
-    let addr = up
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/');
-    let addr = addr.rsplit_once('@').map(|(_, a)| a).unwrap_or(addr);
-    let mut s = std::net::TcpStream::connect(addr)?;
+    let (addr, auth) = upstream_parts(up);
+    let mut s = std::net::TcpStream::connect(addr.as_str())?;
+    let auth = auth
+        .map(|a| format!("Proxy-Authorization: Basic {a}\r\n"))
+        .unwrap_or_default();
     write!(
         s,
-        "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n"
+        "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{auth}\r\n"
     )?;
     let head = read_head(&mut s)?;
     let status = String::from_utf8_lossy(&head.raw)
@@ -886,5 +956,74 @@ mod tests {
                 && goes_direct(&spec, "a.internal")
                 && !goes_direct(&spec, "crates.io")
         );
+    }
+
+    #[test]
+    fn an_upstream_proxy_keeps_its_credentials_and_gets_its_schemes_port() {
+        assert_eq!(
+            upstream_parts("http://proxy"),
+            ("proxy:80".into(), None),
+            "a socket address needs a port"
+        );
+        assert_eq!(upstream_parts("https://proxy/"), ("proxy:443".into(), None));
+        assert_eq!(upstream_parts("proxy:3128"), ("proxy:3128".into(), None));
+        assert_eq!(upstream_parts("http://[::1]"), ("[::1]:80".into(), None));
+        assert_eq!(
+            upstream_parts("http://[::1]:3128"),
+            ("[::1]:3128".into(), None)
+        );
+        assert_eq!(
+            upstream_parts("http://u:p@proxy:3128"),
+            ("proxy:3128".into(), Some("dTpw".into()))
+        );
+        assert_eq!(
+            upstream_parts("http://us%40er:p%3Ass@proxy"),
+            ("proxy:80".into(), Some(base64(b"us@er:p:ss")))
+        );
+        assert_eq!(
+            base64(b"Aladdin:open sesame"),
+            "QWxhZGRpbjpvcGVuIHNlc2FtZQ=="
+        );
+        assert_eq!(base64(b"ab"), "YWI=");
+    }
+
+    #[test]
+    fn the_connect_to_an_authenticated_upstream_carries_its_credentials() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let head = read_head(&mut s).unwrap();
+            let text = String::from_utf8_lossy(&head.raw).to_string();
+            let ok = text
+                .lines()
+                .any(|l| l.eq_ignore_ascii_case("Proxy-Authorization: Basic dTpw"));
+            let reply: &[u8] = if ok {
+                b"HTTP/1.1 200 Connection established\r\n\r\n"
+            } else {
+                b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"
+            };
+            s.write_all(reply).unwrap();
+            text
+        });
+        let spec = Spec {
+            shell: String::new(),
+            dir: PathBuf::new(),
+            tmp: PathBuf::new(),
+            writable: vec![],
+            deny_read: vec![],
+            allow_hosts: vec!["crates.io".into()],
+            sock: PathBuf::new(),
+            upstream: Some(format!("http://u:p@127.0.0.1:{port}")),
+            direct: vec![],
+        };
+        let r = dial(&spec, "crates.io", 443);
+        let sent = server.join().unwrap();
+        assert!(
+            sent.starts_with("CONNECT crates.io:443 HTTP/1.1\r\n"),
+            "{sent}"
+        );
+        assert!(r.is_ok(), "upstream answered: {:?}\nsent: {sent}", r.err());
     }
 }
