@@ -268,7 +268,8 @@ fn tail(out: &str, n: usize) -> String {
 pub fn judge(p: &Planned, ok: bool, out: &str) -> TestRun {
     if let Some(line) = out.lines().find(|l| l.contains(NOT_PROVEN_HERE)) {
         let reason = line.split(NOT_PROVEN_HERE).nth(1).unwrap_or("").trim();
-        return TestRun::NotProvenHere(reason.trim_matches(|c| c == '"' || c == '\'').to_string());
+        let reason = reason.trim_matches(|c| c == '"' || c == '\'');
+        return TestRun::NotProvenHere(with_context(reason, out, line));
     }
     let verdict = match &p.judge {
         Judge::Cargo { module } => return judge_cargo(*module, ok, out),
@@ -282,6 +283,28 @@ pub fn judge(p: &Planned, ok: bool, out: &str) -> TestRun {
         Verdict::Vacuous => TestRun::Vacuous,
         Verdict::Ambiguous(n) => TestRun::Ambiguous(n),
         Verdict::Unreadable(why) => TestRun::Broken { compile: false, tail: format!("{why}\n{}", tail(out, 10)) },
+    }
+}
+
+/// A case that refuses to skip often prints what was missing on the lines
+/// after its reason (a refused gate's error, say). Up to four of them follow
+/// the reason, each cut to 160 characters, so the one line a ledger shows
+/// says why, not only that.
+fn with_context(reason: &str, out: &str, line: &str) -> String {
+    let after: Vec<String> = out
+        .lines()
+        .skip_while(|l| *l != line)
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("note: run with `RUST_BACKTRACE"))
+        .take_while(|l| !l.starts_with("test result:") && !l.starts_with("failures:"))
+        .take(4)
+        .map(|l| l.chars().take(160).collect())
+        .collect();
+    if after.is_empty() {
+        reason.to_string()
+    } else {
+        format!("{reason} · {}", after.join(" · "))
     }
 }
 
@@ -811,6 +834,18 @@ pub async fn gate_patch_remote(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_not_proven_reason_carries_the_lines_that_say_what_was_missing() {
+        let out = "running 1 test\nthread 't' panicked at x.rs:1:\nnot proven here: landlock cannot confine: \u{2717} not committed\n\nhexa: confinement proxy: path too long\nnote: run with `RUST_BACKTRACE=1` to see a backtrace\n\nfailures:\n    t\n";
+        let line = out.lines().find(|l| l.contains(NOT_PROVEN_HERE)).unwrap();
+        assert_eq!(
+            with_context("landlock cannot confine: \u{2717} not committed", out, line),
+            "landlock cannot confine: \u{2717} not committed \u{b7} hexa: confinement proxy: path too long"
+        );
+        let bare = "not proven here: no frobnicator\n";
+        assert_eq!(with_context("no frobnicator", bare, bare.trim_end()), "no frobnicator");
+    }
     use super::*;
 
     #[test]
