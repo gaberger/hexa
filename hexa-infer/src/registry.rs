@@ -64,6 +64,13 @@ fn load_from(path: &std::path::Path) -> Vec<Endpoint> {
 /// Exact element match, never substring: a substring search routes a request
 /// for `llama-3` to any provider whose list happens to contain
 /// `meta-llama/llama-3.3-70b-instruct`.
+/// The operator's prices for `model`, from the `rates` of the endpoint that
+/// serves it (ADR-2611300700 §2). hexa ships none.
+pub fn rates_in(path: &std::path::Path, model: &str) -> Option<hexa_core::ports::run_cost::Rates> {
+    let _ = (path, model);
+    None
+}
+
 pub fn serving(endpoints: &[Endpoint], model: &str) -> Option<Endpoint> {
     endpoints
         .iter()

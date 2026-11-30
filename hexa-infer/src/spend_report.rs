@@ -62,3 +62,9 @@ pub fn budget_verdict(rows: &[Value], budget: Option<f64>) -> Result<(), String>
     }
     Ok(())
 }
+
+/// Dollars spent since `since`, counting each run once (ADR-2611300700 §8).
+pub fn spent_since(rows: &[Value], since: &str) -> f64 {
+    let _ = (rows, since);
+    0.0
+}

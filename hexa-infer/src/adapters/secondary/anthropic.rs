@@ -95,7 +95,13 @@ impl AnthropicAdapter {
         }
     }
 
-    fn build_request_body(&self, request: &InferenceRequest, stream: bool) -> serde_json::Value {
+    /// Where caching moves each step: the system, the last tool and the
+    /// newest message, and nowhere else in the messages (ADR-2611300700 §5).
+    pub fn place_cache_markers(body: &mut serde_json::Value, use_cache: bool) {
+        let _ = (body, use_cache);
+    }
+
+    pub fn build_request_body(&self, request: &InferenceRequest, stream: bool) -> serde_json::Value {
         let model = self.resolve_model(&request.model);
         let use_cache = request.cache_control || self.enable_cache;
 

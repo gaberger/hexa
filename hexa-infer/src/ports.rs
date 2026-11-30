@@ -258,6 +258,8 @@ pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    /// Tokens written to the provider's cache (ADR-2611300700 §1).
+    pub cache_write_tokens: u64,
     pub cost_usd: Option<f64>,
 }
 
@@ -268,6 +270,7 @@ impl Usage {
             input_tokens: response.input_tokens,
             output_tokens: response.output_tokens,
             cache_read_tokens: response.cache_read_tokens,
+            cache_write_tokens: 0,
             cost_usd: None,
         }
     }

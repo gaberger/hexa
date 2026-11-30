@@ -50,9 +50,29 @@ pub struct OpenAiCompatAdapter {
     api_key: String,
     base_url: String,
     model: String,
+    router: bool,
+    upstream: Option<String>,
 }
 
 impl OpenAiCompatAdapter {
+    /// Treat this endpoint as a router of upstreams (ADR-2611300700 §7).
+    pub fn with_router(mut self, router: bool) -> Self {
+        self.router = router;
+        self
+    }
+
+    /// Ask the router for this upstream alone; `None` is today's routing.
+    pub fn with_upstream(mut self, upstream: Option<String>) -> Self {
+        self.upstream = upstream;
+        self
+    }
+
+    /// The `provider` block and `route` a request sends.
+    pub fn routing(upstream: Option<&str>) -> (serde_json::Value, Option<&'static str>) {
+        let _ = upstream;
+        (serde_json::json!({}), None)
+    }
+
     /// The base a request is posted under.
     ///
     /// Every convenience constructor here appends `/v1`; the registry path
@@ -84,6 +104,8 @@ impl OpenAiCompatAdapter {
             api_key,
             base_url: Self::normalise_base_url(&base_url),
             model,
+            router: false,
+            upstream: None,
         }
     }
 

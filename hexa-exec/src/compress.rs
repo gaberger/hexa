@@ -28,11 +28,13 @@ pub struct CompressOpts {
     /// How many of the most-recent observation turns to keep verbatim (capped).
     /// Older observation turns collapse to a one-line gist.
     pub keep_recent: usize,
+    /// Observations collapsed at once, past `keep_recent` (ADR-2611300700 §6).
+    pub prune_batch: usize,
 }
 
 impl Default for CompressOpts {
     fn default() -> Self {
-        Self { obs_head: 1024, obs_tail: 1024, keep_recent: 4 }
+        Self { obs_head: 1024, obs_tail: 1024, keep_recent: 4, prune_batch: 16 }
     }
 }
 
@@ -254,6 +256,53 @@ fn ceil_char_boundary(s: &str, mut i: usize) -> usize {
     i
 }
 
+/// One observation, clamped to `obs_head` + `obs_tail` (ADR-2611300700 §6).
+pub fn clamp_observation(m: &Value, opts: &CompressOpts) -> Value {
+    let _ = (m, opts);
+    todo!("ADR-2611300700 §6")
+}
+
+/// An observation collapsed to its one-line gist (ADR-2611300700 §6).
+pub fn gist(m: &Value) -> Value {
+    let _ = m;
+    todo!("ADR-2611300700 §6")
+}
+
+/// A ReAct run's transcript (ADR-2611300700 §6). For now it re-compresses
+/// the whole history every step, as `prepare_step` does.
+pub struct Transcript {
+    messages: Vec<Value>,
+    opts: CompressOpts,
+}
+
+impl Transcript {
+    pub fn new(seed: Value, opts: CompressOpts) -> Self {
+        Transcript { messages: vec![seed], opts }
+    }
+
+    pub fn push(&mut self, m: Value) {
+        self.messages.push(m);
+    }
+
+    pub fn messages(&self) -> &[Value] {
+        &self.messages
+    }
+
+    /// Observations not yet collapsed.
+    pub fn whole_observations(&self) -> usize {
+        self.messages.iter().filter(|m| is_observation_turn(m)).count()
+    }
+
+    /// What the next step sends.
+    pub async fn prepare<F, Fut>(&mut self, budget: usize, summarize: F) -> PreparedStep
+    where
+        F: FnOnce(Vec<Value>) -> Fut,
+        Fut: std::future::Future<Output = Vec<Value>>,
+    {
+        prepare_step(&self.messages, &self.opts, budget, summarize).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,7 +351,7 @@ mod tests {
             msgs.push(json!({"role":"assistant","content":[{"type":"text","text":format!("step {}",i)}]}));
             msgs.push(json!({"role":"user","content":[{"type":"tool_result","tool_use_id":format!("t{}",i),"content":big.clone()}]}));
         }
-        let opts = CompressOpts { obs_head: 200, obs_tail: 200, keep_recent: 2 };
+        let opts = CompressOpts { obs_head: 200, obs_tail: 200, keep_recent: 2, prune_batch: 16 };
         let out = compress_messages(&msgs, &opts);
 
         let obs: Vec<&Value> = out.iter().filter(|m| is_observation_turn(m)).collect();

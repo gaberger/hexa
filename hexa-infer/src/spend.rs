@@ -15,6 +15,7 @@ use std::fs::{create_dir_all, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use hexa_core::ports::run_cost::{RunRecord, RunUsage};
 use serde_json::Value;
 
 /// `~/.hexa`, or `$HEXA_HOME`; `HEXA_STATE_DIR` in managed mode (ADR-2610281500 §6).
@@ -117,10 +118,37 @@ pub fn entries() -> Vec<Value> {
     entries_in(&log_path())
 }
 
-fn entries_in(path: &Path) -> Vec<Value> {
+pub fn entries_in(path: &Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .map(|s| s.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
         .unwrap_or_default()
+}
+
+/// Append one call's row, with its cache tokens and the run it belongs to
+/// (ADR-2611300700 §1).
+pub fn record_call_in(path: &Path, model: &str, usage: &crate::ports::Usage, run_id: Option<&str>, source: &str) {
+    let _ = (path, model, usage, run_id, source);
+}
+
+/// Append one run's `"kind":"run"` row (ADR-2611300700 §1).
+pub fn record_run_in(path: &Path, record: &RunRecord) {
+    let _ = (path, record);
+}
+
+/// [`record_run_in`] on the spend log.
+pub fn record_run(record: &RunRecord) {
+    record_run_in(&log_path(), record);
+}
+
+/// A delegate's usage, read out of its JSON answer.
+pub fn run_usage_of_answer(v: &Value) -> RunUsage {
+    let _ = v;
+    RunUsage::default()
+}
+
+/// A fresh id for one run.
+pub fn new_run_id() -> String {
+    String::new()
 }
 
 /// `inference.budget_usd_per_day` from `<root>/.hexa/project.json`, if

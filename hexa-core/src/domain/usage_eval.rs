@@ -198,6 +198,11 @@ pub struct RunResult {
     pub turns: Option<u32>,
     pub cost_usd: Option<f64>,
     pub is_error: bool,
+    /// The result's cache tokens, when it reported them (ADR-2611300700 §8).
+    #[serde(default)]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default)]
+    pub cache_write_tokens: Option<u64>,
 }
 
 /// Everything the scorer reads from a transcript.
@@ -321,6 +326,8 @@ pub fn parse_transcript(text: &str) -> Result<Transcript, String> {
                     turns: v.get("num_turns").and_then(Value::as_u64).map(|x| x as u32),
                     cost_usd: v.get("total_cost_usd").and_then(Value::as_f64),
                     is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+                    cache_read_tokens: None,
+                    cache_write_tokens: None,
                 });
             }
             _ => {}
@@ -546,6 +553,12 @@ pub fn score(s: &Scenario, t: &Transcript, outcome: Option<bool>, is_match: &dyn
         expected,
         bypass_calls,
     }
+}
+
+/// An eval scenario's run, as the spend log records it (ADR-2611300700 §8).
+pub fn eval_run_record(r: &RunResult, run_id: &str, model: &str) -> crate::domain::run_cost::RunRecord {
+    let _ = (r, run_id, model);
+    todo!("ADR-2611300700 §8")
 }
 
 #[cfg(test)]
