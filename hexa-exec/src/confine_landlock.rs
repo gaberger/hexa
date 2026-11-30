@@ -73,10 +73,17 @@ fn err(code: &str, reason: String) -> ConfinementError {
 
 /// The proxy hexa itself goes through, from its own environment: the
 /// confined command never sees it, the launcher's egress proxy uses it.
+///
+/// A value whose scheme `dial` does not speak (`socks4://`, say) is passed
+/// over for the next variable rather than handed on to fail every dial.
 fn upstream_proxy() -> Option<String> {
     ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
         .iter()
-        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+        .find_map(|k| {
+            std::env::var(k)
+                .ok()
+                .filter(|v| !v.trim().is_empty() && upstream_kind(v).is_some())
+        })
 }
 
 impl Confinement for Landlock {
@@ -268,13 +275,41 @@ fn goes_direct(spec: &Spec, host: &str) -> bool {
     })
 }
 
+/// How hexa's own proxy is spoken to, from its URL's scheme: HTTP `CONNECT`
+/// (`http://`, `https://`, or no scheme) or SOCKS5 (`socks5://`, `socks5h://`,
+/// `socks://`, as `ALL_PROXY` often holds). `None` for a scheme `dial` cannot speak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpstreamKind {
+    Http,
+    Socks5,
+}
+
+fn upstream_kind(up: &str) -> Option<UpstreamKind> {
+    match up.trim().split_once("://") {
+        None => Some(UpstreamKind::Http),
+        Some((scheme, _)) => match scheme.to_ascii_lowercase().as_str() {
+            "http" | "https" => Some(UpstreamKind::Http),
+            "socks5" | "socks5h" | "socks" => Some(UpstreamKind::Socks5),
+            _ => None,
+        },
+    }
+}
+
 /// The `host:port` to dial for hexa's own proxy URL, with the port its scheme
-/// implies when the URL names none (80 for `http://`, 443 for `https://`),
-/// and the base64 `user:pass` for `Proxy-Authorization` when it carries one.
+/// implies when the URL names none (80 for `http://`, 443 for `https://`,
+/// 1080 for `socks*://`), and the base64 `user:pass` for
+/// `Proxy-Authorization` when it carries one.
 fn upstream_parts(up: &str) -> (String, Option<String>) {
+    let (addr, userinfo) = upstream_split(up);
+    (addr, userinfo.map(|u| base64(&percent_decode(u))))
+}
+
+/// The `host:port` to dial and the raw (still percent-encoded) userinfo.
+fn upstream_split(up: &str) -> (String, Option<&str>) {
     let up = up.trim();
     let (rest, default_port) = match up.split_once("://") {
         Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => (rest, 443),
+        Some((scheme, rest)) if scheme.to_ascii_lowercase().starts_with("socks") => (rest, 1080),
         Some((_, rest)) => (rest, 80),
         None => (up, 80),
     };
@@ -294,10 +329,92 @@ fn upstream_parts(up: &str) -> (String, Option<String>) {
     } else {
         format!("{}:{default_port}", hostport.trim_end_matches(':'))
     };
-    let auth = userinfo
-        .filter(|u| !u.is_empty())
-        .map(|u| base64(&percent_decode(u)));
-    (addr, auth)
+    (addr, userinfo.filter(|u| !u.is_empty()))
+}
+
+/// A SOCKS5 `CONNECT` (RFC 1928) to `host:port` over `s`, already connected to
+/// the proxy, with username/password auth (RFC 1929) when the URL carries it.
+/// The host goes by name, so the proxy resolves it (as `socks5h` asks; a
+/// `socks5` proxy accepts a name as well).
+fn socks5_connect(
+    s: &mut std::net::TcpStream,
+    userinfo: Option<&str>,
+    host: &str,
+    port: u16,
+) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let refused =
+        |what: String| std::io::Error::other(format!("upstream socks proxy refused: {what}"));
+    let creds = userinfo.map(|u| {
+        let (user, pass) = u.split_once(':').unwrap_or((u, ""));
+        (percent_decode(user), percent_decode(pass))
+    });
+    s.write_all(if creds.is_some() {
+        &[5, 2, 0, 2]
+    } else {
+        &[5, 1, 0]
+    })?;
+    let mut pick = [0u8; 2];
+    s.read_exact(&mut pick)?;
+    match (pick, &creds) {
+        ([5, 0], _) => {}
+        ([5, 2], Some((user, pass))) => {
+            if user.len() > 255 || pass.len() > 255 {
+                return Err(refused("credentials longer than 255 bytes".into()));
+            }
+            let mut m = vec![1, user.len() as u8];
+            m.extend_from_slice(user);
+            m.push(pass.len() as u8);
+            m.extend_from_slice(pass);
+            s.write_all(&m)?;
+            let mut r = [0u8; 2];
+            s.read_exact(&mut r)?;
+            if r[1] != 0 {
+                return Err(refused("authentication failed".into()));
+            }
+        }
+        (p, _) => return Err(refused(format!("no acceptable auth method ({p:?})"))),
+    }
+    let mut req = vec![5, 1, 0];
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                req.push(1);
+                req.extend_from_slice(&v4.octets());
+            }
+            std::net::IpAddr::V6(v6) => {
+                req.push(4);
+                req.extend_from_slice(&v6.octets());
+            }
+        }
+    } else {
+        if host.len() > 255 {
+            return Err(refused("host name longer than 255 bytes".into()));
+        }
+        req.push(3);
+        req.push(host.len() as u8);
+        req.extend_from_slice(host.as_bytes());
+    }
+    req.extend_from_slice(&port.to_be_bytes());
+    s.write_all(&req)?;
+    let mut rep = [0u8; 4];
+    s.read_exact(&mut rep)?;
+    if rep[0] != 5 || rep[1] != 0 {
+        return Err(refused(format!("reply code {}", rep[1])));
+    }
+    let bound = match rep[3] {
+        1 => 4,
+        4 => 16,
+        3 => {
+            let mut n = [0u8; 1];
+            s.read_exact(&mut n)?;
+            n[0] as usize
+        }
+        t => return Err(refused(format!("address type {t}"))),
+    };
+    let mut rest = vec![0u8; bound + 2];
+    s.read_exact(&mut rest)?;
+    Ok(())
 }
 
 /// `%XX` escapes in a URL's userinfo, decoded to the bytes they stand for.
@@ -345,6 +462,12 @@ fn dial(spec: &Spec, host: &str, port: u16) -> std::io::Result<std::net::TcpStre
     let Some(up) = spec.upstream.as_ref().filter(|_| !goes_direct(spec, host)) else {
         return std::net::TcpStream::connect((host, port));
     };
+    if upstream_kind(up) == Some(UpstreamKind::Socks5) {
+        let (addr, userinfo) = upstream_split(up);
+        let mut s = std::net::TcpStream::connect(addr.as_str())?;
+        socks5_connect(&mut s, userinfo, host, port)?;
+        return Ok(s);
+    }
     let (addr, auth) = upstream_parts(up);
     let mut s = std::net::TcpStream::connect(addr.as_str())?;
     let auth = auth
@@ -1280,6 +1403,48 @@ mod tests {
             "{sent}"
         );
         assert!(r.is_ok(), "upstream answered: {:?}\nsent: {sent}", r.err());
+    }
+
+    #[test]
+    fn a_socks5_upstream_is_spoken_to_as_socks5_with_its_credentials() {
+        use std::io::{Read, Write};
+        assert_eq!(upstream_kind("socks5h://proxy"), Some(UpstreamKind::Socks5));
+        assert_eq!(upstream_kind("SOCKS5://proxy"), Some(UpstreamKind::Socks5));
+        assert_eq!(upstream_kind("http://proxy"), Some(UpstreamKind::Http));
+        assert_eq!(upstream_kind("socks4://proxy"), None);
+        assert_eq!(upstream_split("socks5h://proxy").0, "proxy:1080");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut greet = [0u8; 4];
+            s.read_exact(&mut greet).unwrap();
+            assert_eq!(greet, [5, 2, 0, 2], "offers no-auth and user/pass");
+            s.write_all(&[5, 2]).unwrap();
+            let mut auth = [0u8; 7];
+            s.read_exact(&mut auth).unwrap();
+            assert_eq!(&auth, b"\x01\x01u\x03p@s");
+            s.write_all(&[1, 0]).unwrap();
+            let mut req = [0u8; 4 + 1 + 9 + 2];
+            s.read_exact(&mut req).unwrap();
+            s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+            req.to_vec()
+        });
+        let spec = Spec {
+            shell: String::new(),
+            dir: PathBuf::new(),
+            tmp: PathBuf::new(),
+            writable: vec![],
+            deny_read: vec![],
+            allow_hosts: vec!["crates.io".into()],
+            sock: PathBuf::new(),
+            upstream: Some(format!("socks5h://u:p%40s@127.0.0.1:{port}")),
+            direct: vec![],
+        };
+        let r = dial(&spec, "crates.io", 443);
+        let req = server.join().unwrap();
+        assert!(r.is_ok(), "{:?}", r.err());
+        assert_eq!(req, b"\x05\x01\x00\x03\x09crates.io\x01\xbb");
     }
 
     #[test]
