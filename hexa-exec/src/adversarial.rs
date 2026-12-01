@@ -12,7 +12,7 @@
 //! must exit 0) is the only authority on whether a fix counts — the same
 //! evidence-gate discipline as the do-loop.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
 
@@ -123,6 +123,97 @@ fn fix_units(confirmed: &[Finding], clusters: &[ClusterAnswer]) -> Option<Vec<Fi
 
 fn singletons(confirmed: &[Finding]) -> Vec<FixUnit> {
     confirmed.iter().map(|f| FixUnit { finding: f.clone(), group: None }).collect()
+}
+
+/// The leave-behind call's answer (ADR-2611152035 §3): a rule a pattern can
+/// find the class with, a lesson when none can, or neither.
+#[derive(Deserialize, Debug, PartialEq, Default)]
+struct LeaveEnvelope {
+    #[serde(default)]
+    rule: Option<ProposedRule>,
+    #[serde(default)]
+    lesson: Option<ProposedLesson>,
+}
+
+/// A rule in `.hexa/ADR-rules.toml`'s `[[adr_rules]]` form: a line in a file
+/// whose name ends with one of `file_patterns` (any file when empty) and that
+/// contains one of `violation_patterns` is a violation. Comment lines are not.
+#[derive(Deserialize, Serialize, Debug, PartialEq, Clone)]
+pub struct ProposedRule {
+    pub id: String,
+    pub message: String,
+    #[serde(default)]
+    pub file_patterns: Vec<String>,
+    pub violation_patterns: Vec<String>,
+}
+
+impl ProposedRule {
+    /// How many lines of `text`, the content of `path`, the rule fires on.
+    pub fn fires(&self, path: &str, text: &str) -> usize {
+        if !self.file_patterns.is_empty() && !self.file_patterns.iter().any(|p| path.ends_with(p.as_str())) {
+            return 0;
+        }
+        text.lines()
+            .filter(|line| {
+                let t = line.trim();
+                !(t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') || t.starts_with('#'))
+            })
+            .filter(|line| self.violation_patterns.iter().any(|p| !p.is_empty() && line.contains(p.as_str())))
+            .count()
+    }
+
+    /// The rule as an `[[adr_rules]]` entry, its incident named.
+    pub fn as_toml(&self, incident: &str) -> String {
+        #[derive(Serialize)]
+        struct Entry<'a> {
+            adr: &'a str,
+            id: &'a str,
+            message: String,
+            severity: &'a str,
+            file_patterns: &'a [String],
+            violation_patterns: &'a [String],
+        }
+        #[derive(Serialize)]
+        struct File<'a> {
+            adr_rules: Vec<Entry<'a>>,
+        }
+        let entry = Entry {
+            adr: "ADR-2611152035",
+            id: &self.id,
+            message: format!("{} (proposed by hexa harden: {incident})", self.message),
+            severity: "warning",
+            file_patterns: &self.file_patterns,
+            violation_patterns: &self.violation_patterns,
+        };
+        toml::to_string(&File { adr_rules: vec![entry] }).unwrap_or_default()
+    }
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+struct ProposedLesson {
+    key: String,
+    text: String,
+}
+
+/// What a group fixed in this run left behind (ADR-2611152035 §3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftBehind {
+    /// The group's members, joined.
+    pub group: String,
+    pub kept: Kept,
+    /// A rule that was proposed and dropped, and why.
+    pub dropped: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kept {
+    /// A rule, as an `[[adr_rules]]` entry: it fired on the code before the
+    /// fix and not after. A proposal, never written into the rules file.
+    Rule { id: String, toml: String },
+    /// A lesson for project memory, and the line proposed for CLAUDE.md.
+    Lesson { key: String, text: String },
+    /// Nothing: a gap, and why.
+    Nothing(String),
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -295,6 +386,8 @@ pub struct ReviewReport {
     /// Findings fixed as one unit because they share a cause
     /// (ADR-2611152035 §2): each group's cause and its members' titles.
     pub groups: Vec<(String, Vec<String>)>,
+    /// What each fixed group left behind (ADR-2611152035 §3).
+    pub left_behind: Vec<LeftBehind>,
 }
 
 /// One batch of fast-gated fixes and what its full gate said
@@ -347,6 +440,7 @@ impl Default for ReviewReport {
             test_only: Vec::new(),
             refuted: Vec::new(),
             groups: Vec::new(),
+            left_behind: Vec::new(),
         }
     }
 }
@@ -1924,7 +2018,6 @@ async fn review(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 async fn review_at(
     frontier: Arc<dyn Frontier>,
     history: Option<Arc<dyn GitHistory>>,
@@ -2223,7 +2316,7 @@ async fn review_pass(
                             report.groups.push((cause.clone(), members.clone()));
                         }
                     }
-                    group.finish(format!("{}", plural(units.len(), "fix unit")));
+                    group.finish(plural(units.len(), "fix unit"));
                     units
                 }
                 None => {
@@ -2265,6 +2358,7 @@ async fn review_pass(
     let under = if batching.is_some() { "the fast gate, each batch under the full gate" } else { "the gate" };
     let fix = Phase::start(&reporter, "fix", format!("{} to fix, one at a time, each under {under}", plural(units.len(), "unit")), HEARTBEAT);
     let confirmed = report.confirmed.clone();
+    let fix_base = head(repo_root).await;
     // Fixes that failed the gate one after another: two in a row ask whether
     // the tree is red without any fix (ADR-2611151645 §5).
     let mut failed_in_a_row = 0u32;
@@ -2486,6 +2580,16 @@ async fn review_pass(
         }
     }
 
+    // ── Leave something behind (ADR-2611152035 §3) ───────────────────────────
+    for unit in &units {
+        let Some((cause, members)) = &unit.group else { continue };
+        if !report.fixed.contains(&unit.finding.title) {
+            continue;
+        }
+        let left = leave_behind(&*frontier, &unit.finding, cause, members, fix_base.as_deref(), &code, truncated, repo_root).await;
+        report.left_behind.push(left);
+    }
+
     // ── Final gate ───────────────────────────────────────────────────────────
     // The last full gate is the final gate when it ran on this very tree
     // (ADR-2610160756 §7): the same HEAD, and the same uncommitted changes —
@@ -2513,6 +2617,94 @@ async fn review_pass(
     report.gate_run = true;
     final_gate.finish(if passed { "passed" } else { "FAILED" });
     report
+}
+
+/// The commit that fixed `title` in this run: the newest commit since `base`
+/// whose subject is the fix's, as `commit_result` writes it.
+fn fix_commit(repo_root: &Path, base: Option<&str>, title: &str) -> Option<String> {
+    let subject: String = format!("fix(harden): {title}").chars().take(72).collect();
+    let range = base.map(|b| format!("{b}..HEAD")).unwrap_or_else(|| "HEAD".to_string());
+    let grep = format!("--grep={subject}");
+    git_out(repo_root, &["log", "-F", &grep, "--format=%H", "-1", &range]).filter(|s| !s.is_empty())
+}
+
+/// How many lines `rule` fires on across `paths`, at `rev`. A file that does
+/// not exist at `rev` has none.
+fn fires_at(repo_root: &Path, rule: &ProposedRule, rev: &str, paths: &[String]) -> usize {
+    paths
+        .iter()
+        .filter_map(|p| git_out(repo_root, &["show", &format!("{rev}:{p}")]).map(|text| rule.fires(p, &text)))
+        .sum()
+}
+
+/// Ask what the fixed group should leave behind, and keep a rule only when
+/// it fires on the code before the fix and not on the code after it; else
+/// the lesson; else report the gap (ADR-2611152035 §3).
+#[allow(clippy::too_many_arguments)]
+async fn leave_behind(
+    frontier: &dyn Frontier,
+    unit: &Finding,
+    cause: &str,
+    members: &[String],
+    base: Option<&str>,
+    code: &str,
+    truncated: bool,
+    repo_root: &Path,
+) -> LeftBehind {
+    let group = members.join(" + ");
+    let Some(commit) = fix_commit(repo_root, base, &unit.title) else {
+        return LeftBehind { group, kept: Kept::Nothing("the commit that fixed it was not found".to_string()), dropped: None };
+    };
+    let changed: Vec<String> = git_out(repo_root, &["show", "--name-only", "--format=", &commit])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .filter(|p| !p.is_empty() && !is_test_path(p))
+        .collect();
+    let prompt = format!(
+        "These {n} bugs were one class, with one root cause: {cause}. hexa fixed them in commit {commit}. \
+         Propose what outlives this run, so the class is not written again. First choice: a rule that finds \
+         the class in code, in the form of an [[adr_rules]] entry in .hexa/ADR-rules.toml: an id, a message \
+         that says why it is wrong and what to write instead, file_patterns (file-name suffixes such as \
+         \".rs\") and violation_patterns (substrings; a line containing one is a violation). It must match \
+         the code before the fix and not the code after it. When no substring can find the class, give a \
+         lesson instead: a key \"lesson:<class>\" and one paragraph. Do NOT modify files. Output ONLY JSON: \
+         {{\"rule\":{{\"id\":\"...\",\"message\":\"...\",\"file_patterns\":[\".rs\"],\"violation_patterns\":[\"...\"]}}|null,\
+         \"lesson\":{{\"key\":\"lesson:...\",\"text\":\"...\"}}|null}}.\n\nBUGS:\n{desc}",
+        n = members.len(),
+        desc = unit.description,
+    );
+    let (answer, _) = ask::<LeaveEnvelope>(frontier, &prompt, code, truncated, repo_root, 600, DEFAULT_RETRIES).await;
+    let proposal = match answer {
+        Answer::Answered(v) => v,
+        Answer::NotAnswered(why) | Answer::Failed(why) => {
+            return LeftBehind { group, kept: Kept::Nothing(format!("no proposal: {why}")), dropped: None };
+        }
+    };
+    let mut dropped = None;
+    if let Some(rule) = proposal.rule.filter(|r| !r.id.trim().is_empty() && r.violation_patterns.iter().any(|p| !p.is_empty())) {
+        let before = fires_at(repo_root, &rule, &format!("{commit}^"), &changed);
+        let after = fires_at(repo_root, &rule, &commit, &changed);
+        if before > 0 && after == 0 {
+            let toml = rule.as_toml(&format!("commit {}", &commit[..commit.len().min(12)]));
+            return LeftBehind { group, kept: Kept::Rule { id: rule.id, toml }, dropped: None };
+        }
+        dropped = Some(if before == 0 {
+            format!("rule {} dropped: it does not fire on the code before the fix", rule.id)
+        } else {
+            format!("rule {} dropped: it still fires on the fixed code ({after} line(s))", rule.id)
+        });
+    }
+    match proposal.lesson.filter(|l| !l.text.trim().is_empty()) {
+        Some(l) => {
+            let key = if l.key.starts_with("lesson:") { l.key } else { format!("lesson:{}", l.key.trim()) };
+            LeftBehind { group, kept: Kept::Lesson { key, text: l.text }, dropped }
+        }
+        None => {
+            let why = dropped.clone().unwrap_or_else(|| "no rule and no lesson was proposed".to_string());
+            LeftBehind { group, kept: Kept::Nothing(why), dropped }
+        }
+    }
 }
 
 /// A finding's location, compared loosely: case, whitespace and a leading

@@ -202,6 +202,7 @@ pub async fn run_build(args: BuildArgs) -> anyhow::Result<()> {
         running_done(&repo_root);
         print_review(&r, "    ");
         write_deferred(&repo_root, &r, &args.target);
+        write_left_behind(&repo_root, &r);
     }
 
     // The receipt, written by the run that produced the code rather than
@@ -358,6 +359,48 @@ fn write_deferred(repo_root: &std::path::Path, report: &hexa_exec::adversarial::
     }
 }
 
+/// What each fixed group left behind (ADR-2611152035 §3): a rule is added to
+/// `.hexa/harden/proposed-rules.toml` for a person to review and move into
+/// `.hexa/ADR-rules.toml`, because a rule is policy; a lesson is stored in
+/// project memory, with the line proposed for CLAUDE.md; a group that left
+/// nothing is reported as a gap.
+fn write_left_behind(repo_root: &std::path::Path, report: &hexa_exec::adversarial::ReviewReport) {
+    use hexa_exec::adversarial::Kept;
+    use hexa_exec::ports::MemoryStore as _;
+    for left in &report.left_behind {
+        if let Some(why) = &left.dropped {
+            println!("  {} {}: {why}", "·".dimmed(), left.group);
+        }
+        match &left.kept {
+            Kept::Rule { id, toml } => {
+                let dir = repo_root.join(".hexa").join("harden");
+                let path = dir.join("proposed-rules.toml");
+                let mut text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+                    "# Rules proposed by hexa harden (ADR-2611152035 §3). Each fired on the code before its fix\n\
+                     # and not after. Review one, then move it into .hexa/ADR-rules.toml.\n"
+                        .to_string()
+                });
+                text.push('\n');
+                text.push_str(toml);
+                match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &text)) {
+                    Ok(()) => println!("  rule proposed for {}: {id} · {}", left.group, ".hexa/harden/proposed-rules.toml".dimmed()),
+                    Err(e) => eprintln!("  {} could not write .hexa/harden/proposed-rules.toml: {e}", "warning:".yellow()),
+                }
+            }
+            Kept::Lesson { key, text } => {
+                match hexa_exec::memory().put(hexa_exec::ports::MemoryScope::Project, key, text) {
+                    Ok(()) => {
+                        println!("  lesson stored for {}: {key}", left.group);
+                        println!("    {} {text}", "proposed for CLAUDE.md's lessons a rule cannot catch:".dimmed());
+                    }
+                    Err(e) => eprintln!("  {} could not store {key}: {e}", "warning:".yellow()),
+                }
+            }
+            Kept::Nothing(why) => println!("  {} {} left nothing behind: {why}", "⚠".yellow(), left.group),
+        }
+    }
+}
+
 /// The run is over; the loop no longer shows it running.
 fn running_done(repo_root: &std::path::Path) {
     let _ = crate::commands::loop_cmd::update_loop(repo_root, serde_json::json!({ "running": serde_json::Value::Null }));
@@ -455,6 +498,7 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
     running_done(&repo_root);
     print_review(&report, "  ");
     write_deferred(&repo_root, &report, &args.target);
+    write_left_behind(&repo_root, &report);
     // What the pass's last gate run said, for `hexa status` (ADR-2611151645 §6).
     if let Some(last) = report.gate_runs.last() {
         record.set_gate_result(last.passed, last.secs, &last.tail);
