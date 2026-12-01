@@ -446,21 +446,11 @@ fn on_path(program: &str) -> bool {
     Command::new(program).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-/// hexa's daily budget (`inference.budget_usd_per_day`), counting what this
-/// run has already spent: the eval's `claude -p` calls are not in the log.
-fn budget_allows(spent_here: f64) -> Result<(), String> {
-    let mut rows = hexa_infer::spend_entries();
-    if spent_here > 0.0 {
-        rows.push(serde_json::json!({
-            "ts": chrono::Utc::now().to_rfc3339(),
-            "model": "hexa-eval",
-            "source": "hexa-eval",
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cost_usd": spent_here,
-        }));
-    }
-    hexa_infer::spend_report::budget_verdict(&rows, hexa_infer::spend_budget())
+/// hexa's daily budget (`inference.budget_usd_per_day`). Each scenario this
+/// run finished is already in the log as its own run row (ADR-2611300700 §8),
+/// so the log alone says what was spent, each run once.
+fn budget_allows() -> Result<(), String> {
+    hexa_infer::spend_report::budget_verdict(&hexa_infer::spend_entries(), hexa_infer::spend_budget())
 }
 
 fn file_safe(s: &str) -> String {
@@ -493,9 +483,8 @@ fn real_run(root: &Path, picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs)
         scenarios.len()
     );
 
-    let mut spent = 0.0;
     for (name, d, s) in &scenarios {
-        if let Err(why) = budget_allows(spent) {
+        if let Err(why) = budget_allows() {
             println!("{} stopping before {name}: {why}", "⛔".red());
             break;
         }
@@ -518,7 +507,6 @@ fn real_run(root: &Path, picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs)
                 error: Some(format!("{e:#}")),
             },
         };
-        spent += row.cost_usd.unwrap_or(0.0);
         println!(
             "{} · process {:.2} · {} bypass(es) · {} refusal(s) · ${:.2}{}",
             outcome_word(row.outcome),
@@ -573,8 +561,17 @@ fn one_scenario(
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    let (passed, _) = check_outcome(s, &sb.repo, Some(&sb))?;
+    // The scenario's run, in the spend log with its cache (ADR-2611300700 §8),
+    // before anything else can fail: the money is spent either way.
     let text = std::fs::read_to_string(&tpath)?;
+    if let Some(r) = hexa_core::ports::usage_eval::parse_transcript(&text).ok().and_then(|t| t.result) {
+        let model = a.model.as_deref().unwrap_or("default");
+        let mut record = hexa_core::ports::usage_eval::eval_run_record(&r, &hexa_infer::new_run_id(), model);
+        record.flags =
+            hexa_core::ports::run_cost::flags(&record.usage, record.outcome, &hexa_infer::run_settings().cache);
+        hexa_infer::record_run(&record);
+    }
+    let (passed, _) = check_outcome(s, &sb.repo, Some(&sb))?;
     let rel = format!("{stem}/{name}.jsonl");
     let mut sc = ue::score_transcript(s, &text, Some(passed)).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
     let error = if killed {
