@@ -782,12 +782,8 @@ fn adr_exists(dir: &Path, id: &str) -> bool {
 /// other's block and the second write puts back a file without the first.
 fn record_evidence(dir: &Path, adr_id: &str, command: &str) -> Result<PathBuf, String> {
     let path = adr_path(dir, adr_id).ok_or_else(|| format!("no {adr_id} in docs/adrs/ to append evidence to"))?;
-    let out = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| format!("cannot run the evidence command: {e}"))?;
+    // Confined, like every gate (ADR-2611291346).
+    let (out, _) = hexa_exec::confine::output_blocking(command, dir).map_err(|e| format!("cannot run the evidence command: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let tail: Vec<&str> = stderr.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
@@ -1426,6 +1422,9 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                     );
                 };
                 let uncounted = st.as_ref().and_then(|s| s.get("gate_uncounted")).and_then(|v| v.as_bool()).unwrap_or(false);
+                // The gate and the close-out are this verb's steps
+                // (ADR-2611161830 §3).
+                crate::commands::events::step_start("gate");
                 println!("  running the gate: {gate}");
                 // Here, or through test.remote for HEAD (ADR-2611191120 §4); a
                 // refusal or a runner failure is never a gate result (§5).
@@ -1454,6 +1453,7 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                     }
                     anyhow::bail!("the stage stays where it was: {}", gate_line(&verdict));
                 }
+                crate::commands::events::step_end("gate");
                 if let Some(st) = st {
                     let adr = st.get("adr").and_then(|v| v.as_str()).filter(|a| !a.is_empty());
                     let evidence = st.get("evidence").and_then(|v| v.as_str()).filter(|e| !e.is_empty());
@@ -1478,6 +1478,7 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
             }
             if stage == "done" {
                 // close the ADR, then check off the close-out (ADR-2611161800 §3)
+                crate::commands::events::step_start("close-out");
                 let st = read_loop(&cwd).unwrap_or_default();
                 if let Some(adr) = st.get("adr").and_then(|v| v.as_str()).filter(|a| !a.is_empty() && *a != "none") {
                     let base = crate::commands::finish::base_branch(&cwd);
@@ -1497,6 +1498,7 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                     t["done_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
                 }
                 write_tasks(&cwd, tasks)?;
+                crate::commands::events::step_end("close-out");
             }
             update_loop(&cwd, serde_json::json!({ "stage": stage })).map_err(|e| anyhow::anyhow!(e))?;
             println!("{} {}", "\u{2b21}".green(), status_line(&cwd));

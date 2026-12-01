@@ -129,6 +129,13 @@ pub fn react_models_in_config(cfg: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `inference.canary.url_template` in this project's `.hexa/project.json`
+/// (ADR-2611291408 §1).
+pub fn canary_template_in(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join(".hexa").join("project.json")).ok()?;
+    hexa_core::ports::canary::template_in(&serde_json::from_str(&text).ok()?)
+}
+
 /// The repository this process is working in.
 /// It is public so `hexa config model` writes the same `.hexa/project.json`
 /// the tier and react-model readers read (ADR-2610141733).

@@ -139,9 +139,15 @@ pub fn remote_command(template: &str, commit: &str, cmd: &str) -> Result<String,
     Ok(fill(template, &[("commit", commit), ("cmd", cmd)]))
 }
 
-/// Whether a remote run's output names the full commit it was sent (§5).
-pub fn runner_ran(output: &str, commit: &str) -> bool {
-    is_full_commit(commit) && output.contains(commit)
+/// Whether a remote run ran the full commit it was sent (§5): the batch's
+/// own line, printed from inside the checkout by [`batch_script_for`], names
+/// this run's tag and that commit as the checkout's HEAD. A runner that
+/// refuses and echoes its arguments names the commit too, and has run
+/// nothing; the line is printed by `printf` from its parts, so an echo of the
+/// script does not hold it.
+pub fn runner_ran(output: &str, tag: &str, commit: &str) -> bool {
+    let proof = format!("{MARK}:{tag}:head:{commit}");
+    is_full_commit(commit) && output.lines().any(|l| l.trim() == proof)
 }
 
 const MARK: &str = "hexa-batch";
@@ -167,9 +173,16 @@ pub fn batch_script(tag: &str, cmds: &[String]) -> String {
 pub const ON_RUNNER_ENV: &str = "HEXA_ON_RUNNER";
 
 /// [`batch_script`] for `commit`: each command also sees [`ON_RUNNER_ENV`] set
-/// to `commit` (ADR-2611240900 §3).
+/// to `commit` (ADR-2611240900 §3), and the script first prints the
+/// checkout's HEAD under this run's tag, the proof [`runner_ran`] reads
+/// (ADR-2611191120 §5).
 pub fn batch_script_for(tag: &str, commit: &str, cmds: &[String]) -> String {
-    format!("export {ON_RUNNER_ENV}={}\n{}", shell_quote(commit), batch_script(tag, cmds))
+    format!(
+        "export {ON_RUNNER_ENV}={}\nprintf '\\n%s:%s:head:%s\\n' {MARK} {} \"$(git rev-parse HEAD 2>/dev/null)\"\n{}",
+        shell_quote(commit),
+        shell_quote(tag),
+        batch_script(tag, cmds)
+    )
 }
 
 /// Whether this process runs on the remote runner (ADR-2611240900 §3):

@@ -1067,10 +1067,25 @@ fn spec_state(ctx: &Ctx, dir: &Path, id: &str) -> (sv::SpecState, BTreeMap<Strin
 }
 
 /// A gate passes on exit 0 with tests run: "running 0 tests" alone is vacuous.
+/// The gate runs confined, like every gate (ADR-2611291346): the shared
+/// target directory is passed in and made writable to it.
 fn gate_passes(ctx: &Ctx, dir: &Path, gate: &str) -> (bool, String) {
-    let mut c = Command::new("sh");
-    c.args(["-c", gate]).env("HEXA_NO_SKIP", "1");
-    shared_target(ctx, &mut c);
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ctx.state_dir.join("target"));
+    let extra = hexa_exec::confine::Extra {
+        env: vec![
+            ("HEXA_NO_SKIP".to_string(), "1".to_string()),
+            ("CARGO_TARGET_DIR".to_string(), target.display().to_string()),
+        ],
+        writable: vec![target],
+        ..Default::default()
+    };
+    let run = match hexa_exec::confine::gate_command_with(gate, dir, &extra) {
+        Ok(r) => r,
+        Err(e) => return (false, format!("the gate could not be confined: {e}")),
+    };
+    let (mut c, _, _dirs) = run.into_std();
     let o = run_in(dir, &mut c, Duration::from_secs(ctx.cfg.run_deadline_secs));
     let vacuous = o.text.contains("running 0 tests")
         && !o
@@ -1479,6 +1494,12 @@ fn act(
             gate,
             instruction,
         } => {
+            // The person's files are refused before a model is paid to edit
+            // them: a run that fails and restores the file would otherwise
+            // report its own failure, not the refusal.
+            if let Err(r) = sv::may_write(file) {
+                anyhow::bail!("{}: {}", r.reason, r.command);
+            }
             let msg = format!("supervise({adr}): build toward its gate");
             let task = register_step(ctx, adr, file)?;
             let done = on_branch(ctx, state, forge, adr, &msg, |wt| {
@@ -1675,6 +1696,7 @@ fn notify(ctx: &Ctx, summary: &str, items: &Value) {
             .replace("{json}", &shell_word(&items.to_string()));
         let _ = run_in(
             &ctx.root,
+            // confinement: not a gate (the person's own notify template)
             Command::new("sh")
                 .args(["-c", &cmd])
                 .env("HEXA_SUPERVISE_NEWS", summary),

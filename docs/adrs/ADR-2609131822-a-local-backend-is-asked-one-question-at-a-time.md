@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Amends:** ADR-2609131702, whose fallback stands; this fixes how it calls.
 **Drivers:** The first real fallback run: `1 of 4 lenses answered`, the other three failing with `error sending request` at 5m02s. The client timeout is 300 seconds, so all three had simply not finished. A trivial request to the same gateway, measured alone, takes 24.8 seconds.
 

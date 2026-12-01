@@ -8,6 +8,7 @@ date: 2026-10-28
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-10-28
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** A project made by `hexa dev new --lang rust` on 2026-10-28 failed `hexa adr doctor` with 12 errors before a line was written: the shipped `.hexa/ADR-rules.toml` and the `/hexa-adr-create` skill cite hexa's own decisions (`ADR-2609121400`, `ADR-2609211430`, `ADR-2609211600`, `ADR-2026-04-05-0900`), which are not in the new project's ledger. The same project had no `.gitignore`, so its first `git add -A` committed `target/`.
 
 ## Context

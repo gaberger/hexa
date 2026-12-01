@@ -37,4 +37,16 @@ pub mod build_keys;
 pub mod usage_eval;
 // What the supervisor may do about each unfinished ADR, and what it refuses (ADR-2611290029).
 pub mod supervisor;
+// Repeated evals compared against a measured noise floor (ADR-2611291345).
+pub mod eval_stats;
+// What a gate command may reach, and what it ran under (ADR-2611291346).
+pub mod confinement;
 pub mod run_cost;
+// ADR-2611291404: the handoff between candidates and the consensus pick.
+pub mod handoff;
+// ADR-2611291405: the hook event log.
+pub mod hook_events;
+pub mod symbol_read;
+pub mod adr_decisions;
+pub mod canary;
+pub mod consensus;

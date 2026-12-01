@@ -7,6 +7,7 @@ date: 2026-10-27
 
 **Status:** Accepted
 **Date:** 2026-10-27
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** On 2026-10-27 every command `hexa hey` can route to was run against `hexa --help`. 15 of the 24 name a verb that does not exist: `brain validate`, `brief`, `git status|log|diff`, `inbox list`, `report audit`, `secrets status`, and seven `sched …` commands. All of them belong to the daemon, scheduler and briefing systems removed on 2026-09-12 (`d82b1d8`). Meanwhile no rule routes to the verbs hexa is built around: `spec`, `loop`, `harden`, `memory`, `adr gates`, `doctor`. `CLAUDE.md` tells agents to prefer `hexa hey`, and no test checks a single route.
 
 ## Context

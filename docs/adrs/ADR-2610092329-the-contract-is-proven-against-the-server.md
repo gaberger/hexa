@@ -7,6 +7,7 @@ date: 2026-10-09
 
 **Status:** Accepted
 **Date:** 2026-10-09
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** ADR-2610092245 derives an OpenAPI document from a tagged driving port, and it states what that cannot check: whether the server sends what the port declares. `examples/linkstore-svc` is the standing proof that the two can differ. Its port returns a domain `Bookmark`, while the adapter sends a `BookmarkResponse` with `created_at` in milliseconds. A document nobody runs against the server is a claim, and this project's rule for a claim is that it becomes a gate or it is prose.
 
 ## Context

@@ -52,6 +52,13 @@ pub enum DoAction {
         /// --also, and commit or stash the rest (ADR-2611160730 §2).
         #[arg(long = "include-dirty")]
         include_dirty: bool,
+        /// Run the first configured react model N times in parallel (1 to 8,
+        /// default 1), each in its own worktree; among the samples whose
+        /// evidence passes, the patch the others agree with most is committed.
+        /// When none passes, the next model starts from the closest failed one
+        /// (ADR-2611291404 §4–§6). Not with --fast.
+        #[arg(long)]
+        samples: Option<u32>,
         /// Print one JSON result object on stdout at exit, and every other line on stderr:
         /// {"ok", "commit", "attempts", "code", "message"} (ADR-2610281500 §9).
         /// Exit status 0 when ok, 1 when not, 64 for code "config".
@@ -210,7 +217,25 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
     // the same binary.
 
     match action {
-        DoAction::Run { instruction, file, evidence, model, attempts, fast, max_steps, also, uncounted, include_dirty, json: as_json } => {
+        DoAction::Run { instruction, file, evidence, model, attempts, fast, max_steps, also, uncounted, include_dirty, samples, json: as_json } => {
+            // A samples count outside 1 to 8 stops here, before any model call
+            // (ADR-2611291404 §4).
+            if let Some(n) = samples {
+                let why = if !(1..=hexa_exec::direct_react::MAX_SAMPLES).contains(&n) {
+                    Some(format!("--samples {n} is outside 1 to {}", hexa_exec::direct_react::MAX_SAMPLES))
+                } else if fast && n > 1 {
+                    Some("--samples runs the react loop; it does not combine with --fast".to_string())
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    eprintln!("hexa do run: {why} (bad-samples)");
+                    if as_json {
+                        emit_result(false, None, 0, Some("bad-samples"), &why);
+                    }
+                    std::process::exit(2);
+                }
+            }
             // Managed mode (ADR-2610281500 §2): a bad setting stops here, before any model
             // call, lock, worktree or write.
             let managed = if std::env::var("HEXA_MANAGED").as_deref() == Ok("1") {
@@ -276,6 +301,9 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
             if let Some(s) = max_steps {
                 body["max_steps"] = json!(s);
             }
+            if let Some(n) = samples {
+                body["samples"] = json!(n);
+            }
             let mode = if fast { "single-shot" } else { "react loop" };
             say(format!("{} {} {}", "⬡ direct:".cyan().bold(), instruction, format!("[{}]", mode).dimmed()));
             say(format!("  {} {}  {} {}", "file".dimmed(), file, "evidence".dimmed(), evidence));
@@ -287,7 +315,22 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
             }
 
             let task: hexa_exec::direct_exec::DirectTask = serde_json::from_value(body)?;
-            let result = hexa_exec::execute_direct(task).await;
+            // One run record per `hexa do run`, carrying what its candidates
+            // did (ADR-2611291404 §7).
+            let mut record = crate::commands::run_record::RunGuard::begin("do", &file, Some(&evidence));
+            let (result, cascade) = hexa_exec::execute_direct_traced(task).await;
+            record.set_candidates(&crate::commands::run_record::Candidates {
+                escalated: cascade.escalated.clone(),
+                handoff_bytes: cascade.handoff_bytes,
+                samples: cascade.samples,
+                passing_samples: cascade.passing_samples,
+                picked: cascade.picked,
+            });
+            if let Some(c) = &result.committed {
+                record.set_commit(c);
+            }
+            // Closed now: the exits below skip the guard's drop.
+            record.finish(if result.ok { "passed" } else { "failed" });
             let code = result.code();
             let retryable = result.retryable();
             let r = serde_json::to_value(&result)?;
@@ -380,7 +423,10 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if as_json {
-                    emit_result_retry(false, None, attempts_n, code, err, Some(retryable));
+                    // `retryable` is a capped run's field (ADR-2611300700 §4);
+                    // every other failure keeps §9's five keys (ADR-2610281500).
+                    let capped = matches!(code, Some("turn-cap" | "run-budget"));
+                    emit_result_retry(false, None, attempts_n, code, err, capped.then_some(retryable));
                     std::process::exit(1);
                 }
                 if evidence_passed {
@@ -479,7 +525,9 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     let commit = run["committed"].as_str().unwrap_or("—");
                     let file = run["file"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("");
                     let instr: String = run["instruction"].as_str().unwrap_or("").chars().take(64).collect();
-                    println!("  {} {:<9} {:<18} {}", mark, commit.yellow(), file.dimmed(), instr);
+                    // The model, `none` for `do apply` (ADR-2610281700 §5).
+                    let model = run["model"].as_str().filter(|m| !m.is_empty()).unwrap_or("?");
+                    println!("  {} {:<9} {:<18} {:<12} {}", mark, commit.yellow(), file.dimmed(), model.dimmed(), instr);
                 }
             }
             if hidden > 0 {
@@ -638,6 +686,38 @@ async fn gate(
         };
     }
 
+    // What the gate runs under, decided before anything runs (ADR-2611291346
+    // §4, §8): a named adapter that cannot confine refuses here; auto's note,
+    // when it found nothing, is the first line the run prints.
+    let confined = match &remote {
+        Some(_) => hexa_exec::confine::remote(),
+        None => match hexa_exec::confine::confined_as(&root) {
+            Ok(c) => c,
+            Err(e) => {
+                let field = match e.setting.as_str() {
+                    "sandbox.allow_hosts" => "sandbox.allow_hosts",
+                    "sandbox" => "sandbox",
+                    _ => "sandbox.adapter",
+                };
+                let code = match e.code.as_str() {
+                    "unknown-adapter" => "unknown-adapter",
+                    "bad-sandbox" => "bad-sandbox",
+                    "confinement-unsupported" => "confinement-unsupported",
+                    _ => "confinement-unavailable",
+                };
+                let hint = format!("fix {} in .hexa/project.json, or name an adapter that can confine here; nothing was run", e.setting);
+                return gate_failed(base, *GateFailure::new(code, e.to_string(), hint, Some(field), false), uncounted, false);
+            }
+        },
+    };
+    if let Some(note) = &confined.note {
+        println!("{note}");
+    }
+    base["confined"] = json!(confined.confined);
+    if confined.env_inherited {
+        base["env"] = json!("inherited");
+    }
+
     crate::commands::loop_cmd::note_run_gate(&evidence, "build", None);
     if uncounted {
         crate::commands::loop_cmd::note_gate_uncounted(&evidence);
@@ -675,6 +755,7 @@ async fn gate(
         &logged,
         started_at,
         u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
+        Some(&confined),
     );
     crate::commands::events::step_end("gate");
     let done = match outcome {

@@ -362,6 +362,9 @@ ADRs are history and are not checked.")]
         /// Run a specific check only (e.g. "composition")
         #[arg(value_name = "CHECK")]
         check: Option<String>,
+        /// Print one JSON object: the project's checks, agent orientation and the hook summary (no inference probe)
+        #[arg(long)]
+        json: bool,
     },
     /// Install the newest published release (a binary built from a checkout is current only with it)
     #[command(name = "self-update")]
@@ -461,8 +464,19 @@ ADRs are history and are not checked.")]
     },
 }
 
+fn main() {
+    // The landlock adapter's launcher is this binary (ADR-2611291346 §3): it
+    // answers before any runtime starts or any argument is parsed, and exits
+    // as the confined gate does.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(hexa_exec::CONFINE_VERB) {
+        std::process::exit(hexa_exec::confine_main(&args[1..]));
+    }
+    tokio_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn tokio_main() {
     // `main` used to return `anyhow::Result<()>`, so Rust's Termination printed
     // the error with `Debug` — and anyhow's `Debug` appends a backtrace when
     // RUST_BACKTRACE is set. hexa's users are Rust developers, who commonly
@@ -613,8 +627,9 @@ async fn run() -> anyhow::Result<()> {
         Commands::Finish(args) => commands::finish::run(args).await,
         Commands::Agent { action } => commands::agent::run(action).await,
         Commands::Docs { action } => commands::docs::run(action).await,
-        Commands::Doctor { verbose, fix, check } => {
+        Commands::Doctor { verbose, fix, check, json } => {
             match check.as_deref() {
+                _ if json => doctor::run_doctor_json(),
                 Some("composition") | Some("inference") => {
                     doctor::composition::run_composition_check().await;
                     Ok(())

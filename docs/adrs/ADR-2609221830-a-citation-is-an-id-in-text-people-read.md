@@ -7,6 +7,7 @@ date: 2026-09-22
 
 **Status:** Accepted
 **Date:** 2026-09-22
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `hexa adr doctor` cannot see a four-digit dangling citation. The id matches on its first three digits, a guard drops the match because a digit follows, and the checker reports "registry is consistent" about a file it never read. A silent skip, in the tool that certifies the rest (ADR-2609122048). Found on `main` at `5c1a9d3` while testing two unrelated verbs by hand.
 
 ## Context

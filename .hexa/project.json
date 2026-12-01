@@ -74,6 +74,12 @@
       "hexa-core/src/validation.rs": "domain",
       "hexa-exec/src/adversarial.rs": "usecases",
       "hexa-exec/src/compress.rs": "usecases",
+      "hexa-exec/src/confine.rs": "usecases",
+      "hexa-exec/src/confine_container.rs": "adapters/secondary",
+      "hexa-exec/src/confine_landlock.rs": "adapters/secondary",
+      "hexa-exec/src/confine_none.rs": "adapters/secondary",
+      "hexa-exec/src/confine_record.rs": "adapters/secondary",
+      "hexa-exec/src/confine_sandbox_exec.rs": "adapters/secondary",
       "hexa-exec/src/direct_apply.rs": "usecases",
       "hexa-exec/src/direct_exec.rs": "usecases",
       "hexa-exec/src/direct_react.rs": "usecases",
@@ -86,6 +92,7 @@
       "hexa-exec/src/frontier.rs": "adapters/secondary",
       "hexa-exec/src/git_history.rs": "adapters/secondary",
       "hexa-exec/src/git_worktrees.rs": "adapters/secondary",
+      "hexa-exec/src/hook_event_store.rs": "adapters/secondary",
       "hexa-exec/src/local_store.rs": "adapters/secondary",
       "hexa-exec/src/ports.rs": "ports",
       "hexa-exec/src/provenance.rs": "adapters/secondary",
@@ -102,6 +109,7 @@
       "hexa-git/src/worktree.rs": "adapters/secondary",
       "hexa-graph/src/community.rs": "usecases",
       "hexa-graph/src/context.rs": "usecases",
+      "hexa-graph/src/decisions.rs": "usecases",
       "hexa-graph/src/extract": "adapters/secondary",
       "hexa-graph/src/model.rs": "domain",
       "hexa-graph/src/ports.rs": "ports",
@@ -119,14 +127,36 @@
       "hexa-infer/src/tiers.rs": "adapters/secondary",
       "hexa-infer/src/managed.rs": "composition-root",
       "hexa-infer/src/wiring.rs": "composition-root",
+      "hexa-infer/src/canary.rs": "usecases",
+      "hexa-infer/src/canary_log.rs": "adapters/secondary",
       "scripts/hooks": "adapters/primary"
     }
   },
   "adr": {
     "unbuilt": {
-      "ADR-2610161730": "the delegate_scope test its gate names was never written; the delegate allowlist is not built",
       "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet"
+    },
+    "partial": {
+      "ADR-2609151930": "items 3 to 5 are not built",
+      "ADR-2609160300": "item 2 is not built",
+      "ADR-2610092245": "phases 2 and 3 are not built",
+      "ADR-2610221540": "phase 5 (the TypeScript and Go backfill) is not built",
+      "ADR-2611051850": "the live subagent run is not built",
+      "ADR-2611152035": "its gate covers section 4 only; the other phases are not proven",
+      "ADR-2611161600": "the re-sealed tests are not built",
+      "ADR-2611161830": "its 20 accepted scenarios have no generated tests",
+      "ADR-2611291346": "decision 7 is not built"
+    },
+    "unconfined": {
+      "ADR-2611291346": "its tests start the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
+      "ADR-2609132049": "cargo test --workspace runs the confinement's own tests, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
+      "ADR-2611300700": "its tests run hexa do run, which starts the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-12-01",
+      "ADR-2610281500": "its successful managed run starts the landlock confinement inside the one spec verify runs it in, which cannot nest; the owner chose to run it unconfined on 2026-12-01"
     }
+  },
+  "sandbox": {
+    "allow_hosts": ["index.crates.io", "static.crates.io", "crates.io", "registry.npmjs.org"],
+    "write_allow": ["~/.npm"]
   },
   "supervise": {
     "mode": "report",

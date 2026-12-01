@@ -90,6 +90,11 @@ impl OpenAiCompatAdapter {
     /// register — posted to `/chat/completions` and got a 404 that was
     /// reported as a missing model (ADR-2609131655). A URL with no path of
     /// its own gets `/v1`; a URL that carries one is respected exactly.
+    /// The API base a registered URL stands for: `/v1` added to a bare host.
+    pub fn base_url_for(base_url: &str) -> String {
+        Self::normalise_base_url(base_url)
+    }
+
     fn normalise_base_url(base_url: &str) -> String {
         let trimmed = base_url.trim().trim_end_matches('/');
         let after_scheme = trimmed.split_once("://").map(|(_, rest)| rest).unwrap_or(trimmed);

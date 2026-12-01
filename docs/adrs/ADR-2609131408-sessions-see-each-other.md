@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** Two Claude sessions worked in the blacksheep checkout at once on 2026-09-13. Each recorded its ADR and gate into `.hexa/loop.json`, which holds one entry, so each erased the other's. One ran its tests on top of the other's uncommitted parser experiment without knowing it was there. The project owner: *"we should provide awareness and coordination, not conflict."*
 

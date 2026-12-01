@@ -129,6 +129,20 @@ impl std::fmt::Display for FrontierError {
     }
 }
 
+/// What one frontier call may do (ADR-2610161730 §1). Every call names one;
+/// none runs with permissions skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// A completion: no tools at all.
+    Complete,
+    /// A reviewer: it reads the tree and changes nothing.
+    Review,
+    /// An edit: `target` (a path, or a glob such as `src/lib/**`) and each
+    /// `extra` path may be written, and `evidence` is the one shell command
+    /// it may run.
+    Edit { target: String, extra: Vec<String>, evidence: String },
+}
+
 /// The frontier agent (`claude -p`): given a prompt and a working tree, it
 /// works and answers. The budget, the process, and recording what it cost are
 /// the adapter's; the loops only ask.
@@ -156,6 +170,21 @@ pub trait Frontier: Send + Sync {
     ) -> Result<String, FrontierError> {
         let _ = task_turns;
         self.run(prompt, cwd, timeout, source).await
+    }
+
+    /// [`Frontier::run_capped`] held to `scope` (ADR-2610161730 §1). An
+    /// adapter with no permission model of its own runs as `run_capped` does.
+    async fn run_scoped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: std::time::Duration,
+        source: &str,
+        task_turns: Option<u32>,
+        scope: &Scope,
+    ) -> Result<String, FrontierError> {
+        let _ = scope;
+        self.run_capped(prompt, cwd, timeout, source, task_turns).await
     }
 
     /// The same agent, pinned to `model`. An adapter that cannot choose a model
@@ -334,3 +363,18 @@ pub trait TargetLock: Send + Sync {
 /// made as it (ADR-2611160730 §1): one value, shared through the port.
 pub const HEXA_GIT_NAME: &str = "hexa-factory";
 pub const HEXA_GIT_EMAIL: &str = "factory@hexa.local";
+
+pub use hexa_core::ports::confinement::{Availability, ConfinementError, ConfinementPolicy, GateCommand};
+
+/// The one way hexa starts a gate or evidence command (ADR-2611291346 §1).
+/// Each adapter confines the command its own way; which one runs is the
+/// resolved `sandbox.adapter` (`crate::confine`), and the wiring is
+/// `crate::confinements()`.
+pub trait Confinement: Send + Sync {
+    /// The adapter's name as runs record it: "none", "landlock", "container", "sandbox-exec".
+    fn name(&self) -> &'static str;
+    /// Whether this adapter can confine on this machine now, and why not.
+    fn probe(&self) -> Availability;
+    /// The command, wrapped so it runs under `policy`; an error when it cannot be.
+    fn wrap(&self, cmd: GateCommand, policy: &ConfinementPolicy) -> Result<tokio::process::Command, ConfinementError>;
+}

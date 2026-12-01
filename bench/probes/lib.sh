@@ -15,7 +15,7 @@ cleanup(){ [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; rm -rf "$STORE"; }
 trap cleanup EXIT
 start_server(){
   PORT=$((20000 + RANDOM % 20000))
-  bun run src/main.ts serve --port "$PORT" >/tmp/probe-$$.log 2>&1 & SRV=$!
+  bun run src/main.ts serve --port "$PORT" >"${TMPDIR:-/tmp}"/probe-$$.log 2>&1 & SRV=$!
   for _ in $(seq 1 60); do curl -s -o /dev/null "http://127.0.0.1:$PORT/_probe" && return 0; sleep 0.5; done
   return 1
 }

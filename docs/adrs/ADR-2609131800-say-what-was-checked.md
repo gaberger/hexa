@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** `hexa go` printed `→ tests failing — fix with: cargo test --workspace` on a workspace where `cargo test --workspace` reports 819 passed and 0 failed. The verb whose entire job is to say what to do next sent the operator to fix nothing.
 

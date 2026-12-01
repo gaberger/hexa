@@ -150,3 +150,11 @@ Ordered by value per unit of work:
 - ADR-2609160100 — a rubric is tested against known poles.
 - `bench/` — where deletion coverage should be validated.
 - CLAUDE.md § Key lessons — "a vacuous gate is a failed gate".
+
+## Addendum, 2026-12-01: item 3 is built
+
+Every harden run that reviewed anything, alone or after `hexa build`, writes `.hexa/harden/deferred.md`: each candidate confirmed and not fixed, with what the pass said about it, and each candidate refuted, with the verifier's reasoning. A run that left nothing writes the record anyway and says "nothing deferred", so a missing file never stands for an empty one. The latest run's record replaces the last one's; `.hexa/` is runtime state, so it never lands in a commit. Red at `e4df324`, green at `44aec64`.
+
+Gate: `cargo test -p hexa-cli --test harden_writes_what_it_deferred`
+
+Item 2, the local lens before the frontier, is still open. It needs a before-and-after count of confirmed defects on the bench fixtures with a configured tier model, which is a measured run, not a change to write.

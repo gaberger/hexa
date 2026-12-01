@@ -1077,12 +1077,14 @@ mod part_4 {
     fn s40_coverage_from_gate_passing_on_intact_tree() {
         let repo = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
-        let logdir = tempfile::tempdir().unwrap();
         let dir = repo.path();
         rust_project(dir);
 
         let original = std::fs::read(dir.join("src/lib.rs")).unwrap();
-        let log = logdir.path().join("gate.log");
+        // The log is in the build cache, which a confined gate may write
+        // (ADR-2611291346 §2) and coverage never removes a module from.
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        let log = dir.join("target/gate.log");
         let gate = format!(
             "cksum src/lib.rs >> {}; printf {}",
             shell_quote(&log.to_string_lossy()),

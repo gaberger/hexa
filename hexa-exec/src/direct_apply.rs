@@ -218,41 +218,24 @@ pub async fn apply(
         Err(e) => return ApplyOutcome::refused(format!("refused: {e}")),
     }
 
-    // 3. Whole or not at all. A diff already in the tree (it reverses
-    // cleanly) has nothing to apply; the tree is still gated as it stands.
-    let mut already = false;
+    // 3. Whole or not at all (§3). A diff that does not apply, one already
+    // in the tree included, is refused with exit 2: nothing changes and no
+    // evidence runs.
     if let Err(e) = git_apply(repo_root, &["--check"], patch).await {
-        if git_apply(repo_root, &["--check", "--reverse"], patch)
-            .await
-            .is_err()
-        {
-            return ApplyOutcome::refused(format!(
-                "refused: the diff does not apply; nothing changed: {e}"
-            ));
-        }
-        already = true;
+        return ApplyOutcome::refused(format!(
+            "refused: the diff does not apply; nothing changed: {e}"
+        ));
     }
     // 4.
-    if !already {
-        if let Err(e) = git_apply(repo_root, &[], patch).await {
-            restore(repo_root, &touched).await;
-            return ApplyOutcome::refused(format!("refused: git apply failed: {e}"));
-        }
+    if let Err(e) = git_apply(repo_root, &[], patch).await {
+        restore(repo_root, &touched).await;
+        return ApplyOutcome::refused(format!("refused: git apply failed: {e}"));
     }
 
     // 5. The gate.
     let (passed, output) = direct_exec::run_evidence(evidence, repo_root).await;
 
-    let mut outcome = if passed && already {
-        ApplyOutcome {
-            ok: true,
-            commit: None,
-            code: None,
-            message: "the diff was already applied; evidence passed; nothing to commit".to_string(),
-            exit: 0,
-            evidence_output: output,
-        }
-    } else if passed {
+    let mut outcome = if passed {
         // 6. Commit on green.
         let subject: String = description
             .lines()
