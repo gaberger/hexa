@@ -40,3 +40,6 @@ pub mod eval_stats;
 // What a gate command may reach, and what it ran under (ADR-2611291346).
 pub mod confinement;
 pub mod run_cost;
+// ADR-2611291404: the handoff between candidates and the consensus pick.
+pub mod handoff;
+pub mod consensus;
