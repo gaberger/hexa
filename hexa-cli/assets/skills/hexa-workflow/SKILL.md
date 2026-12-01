@@ -94,7 +94,9 @@ hexa spec show ADR-<id>      # what "correct" will mean
 a completion model; `--model claude-text` is the logged-in `claude` CLI with no
 tools.
 
-**A person accepts the spec. An agent never does.** Stop and ask:
+**A person accepts the spec. An agent never does,** except the supervisor
+(`hexa supervise`) where the project turns on `supervise.delegate.accept_spec`.
+Any other agent stops and asks:
 
 ```bash
 hexa spec accept ADR-<id>

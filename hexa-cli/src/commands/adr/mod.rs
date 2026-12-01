@@ -2311,7 +2311,13 @@ pub(crate) fn failure_tail(out: &str, n: usize) -> String {
     if lines.len() < n {
         return out.to_string();
     }
-    let mut tail = lines[lines.len() - n..].join("\n");
+    let cut = lines.len() - n;
+    // The lines above the tail that name a failure come first, so a long
+    // run's verdict says what failed and not only what passed after it.
+    let named = |l: &&&str| l.contains('\u{2717}') || l.contains(" FAILED") || l.contains("panicked at");
+    let mut kept: Vec<&str> = lines[..cut].iter().filter(named).take(20).copied().collect();
+    kept.extend_from_slice(&lines[cut..]);
+    let mut tail = kept.join("\n");
     tail.push('\n');
     tail
 }
@@ -2888,6 +2894,24 @@ mod adr_gates_classify {
             other => panic!("expected Failed, got {other:?}"),
         }
         assert_eq!(failure_tail("a\nb\n", 10), "a\nb\n");
+    }
+
+    /// A failed gate's tail names what failed, even when the lines that say
+    /// so scrolled above the last ten: a spec's scenario list prints each
+    /// failure first and its passes after, and CI showed only the passes.
+    #[test]
+    fn a_failure_tail_keeps_the_lines_that_name_a_failure() {
+        let mut out: String = (1..=4).map(|i| format!("  ok S{i}\n")).collect();
+        out.push_str("  \u{2717} ADR-x S5 failed \u{2014} tests/s.rs::s5\n");
+        out.push_str("test s5 ... FAILED\n");
+        out.push_str("thread 's5' panicked at tests/s.rs:9:5:\n");
+        out.extend((6..=30).map(|i| format!("  ok S{i}\n")));
+        let tail = failure_tail(&out, 10);
+        assert!(tail.contains("S5 failed"), "{tail}");
+        assert!(tail.contains("test s5 ... FAILED"), "{tail}");
+        assert!(tail.contains("panicked at tests/s.rs:9:5"), "{tail}");
+        assert!(tail.trim_end().ends_with("ok S30"), "{tail}");
+        assert!(!tail.contains("ok S4\n"), "only the naming lines come from above the tail: {tail}");
     }
 
     #[test]

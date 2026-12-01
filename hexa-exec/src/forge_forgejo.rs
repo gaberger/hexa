@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use hexa_core::ports::forge::{marker_is_last_line, ForgeError, ForgeTarget, IssueDraft, IssueRef, PrDraft, PrRef};
+use hexa_core::ports::forge::{marker_is_last_line, review_outcome, rollup, CheckRollup, ForgeError, ForgeTarget, IssueDraft, IssueRef, PrDraft, PrRef, PrState};
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use serde_json::Value;
@@ -282,6 +282,95 @@ impl Forge for ForgeForgejo {
             (Some(number), Some(url)) => Ok(PrRef { number, url: url.to_string() }),
             _ => Err(ForgeError::Refused(format!("{} opened a pull request but did not say where", self.host))),
         }
+    }
+
+    fn pr_state(&self, number: u64) -> Result<PrState, ForgeError> {
+        let v = self.get_json(&format!("{}/pulls/{number}", self.repo_path()))?;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let head = v.get("head");
+        let head_sha = head
+            .and_then(|h| h.get("sha"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let head_ref = head
+            .and_then(|h| h.get("ref"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if head_sha.is_empty() {
+            return Err(ForgeError::Refused(format!(
+                "{} did not say pull request #{number}'s head",
+                self.host
+            )));
+        }
+        // The combined status: `state` is "" or `total_count` 0 when nothing reported.
+        let st = self.get_json(&format!(
+            "{}/commits/{}/status",
+            self.repo_path(),
+            urlencoding::encode(&head_sha)
+        ))?;
+        let statuses: Vec<String> = st
+            .get("statuses")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        x.get("status")
+                            .or_else(|| x.get("state"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let checks = if statuses.is_empty() {
+            CheckRollup::None
+        } else {
+            rollup(statuses.iter().map(String::as_str))
+        };
+        let reviews = self.get_json(&format!(
+            "{}/pulls/{number}/reviews?limit=50",
+            self.repo_path()
+        ))?;
+        let pairs: Vec<(String, String)> = reviews
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|r| {
+                        let who = r
+                            .get("user")
+                            .and_then(|u| u.get("login"))
+                            .and_then(Value::as_str)?
+                            .to_string();
+                        Some((who, r.get("state").and_then(Value::as_str)?.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (approvals, changes_requested) =
+            review_outcome(pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+        let merged = v.get("merged").and_then(Value::as_bool).unwrap_or(false);
+        let closed_at = Some(s("closed_at")).filter(|c| !c.is_empty());
+        Ok(PrState {
+            number,
+            url: s("html_url"),
+            head_ref,
+            head_sha,
+            open: s("state").eq_ignore_ascii_case("open"),
+            merged,
+            mergeable: v.get("mergeable").and_then(Value::as_bool).unwrap_or(false),
+            checks,
+            changes_requested,
+            approvals,
+            closed_at,
+        })
+    }
+
+    fn merge_pr(&self, number: u64, head_sha: &str) -> Result<(), ForgeError> {
+        let url = format!("{}/pulls/{number}/merge", self.repo_path());
+        let payload = serde_json::json!({"Do": "merge", "head_commit_id": head_sha, "delete_branch_after_merge": false});
+        self.send(self.client.post(url).json(&payload)).map(|_| ())
     }
 }
 
