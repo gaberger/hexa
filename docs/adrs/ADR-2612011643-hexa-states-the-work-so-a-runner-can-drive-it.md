@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-12-01 Accepted: Accepted by the operator in session on 2026-12-01 ("ok", after reading the eight decisions and the spec summary); recorded by the agent on their instruction
 **Date:** 2026-12-01
+**Built:** all eight decisions on 2026-12-01, branch `t3/hexa-drives-work` at de59514 (rebased on main ca74c0f): `hexa-cli/tests/adr_2612011643_spec.rs` 44 passed, 0 failed; `cargo test --workspace --no-fail-fast` 3035 passed, 8 failed, the 8 being the load-sensitive spec-generation and managed-run tests that also fail on main ca74c0f (8 failed there; the two names that differ pass 3/3 run alone on both), on tt.
 **Drivers:** The operator, 2026-12-01, in a datum session that took one change (datum's ADR 2612011422 (gap `adr-doctor-foreign-adr-citation`: no syntax yet for a foreign ADR)) from a question to
 an accepted spec and a builder queue: "always develop with hexa", "is this a poor hexa design issue?", and "Can you fix
 hexa so that we have the right semantics for hexa to drive the work?". In that session hexa's own path failed six times
