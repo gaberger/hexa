@@ -2546,11 +2546,25 @@ pub struct BuildReport {
     pub critiques: usize,
     pub spec_chars: usize,
     pub build_ok: bool,
+    /// Files the build agent changed, created or deleted: the evidence a
+    /// green build claims (ADR-2609121843 §1, §3).
+    pub files_changed: usize,
     pub notes: Vec<String>,
     /// Why the build refused to start, or stopped before committing: a dirty
     /// tracked tree, a detached HEAD, another run's lock, or a commit hexa did
     /// not make (ADR-2611160730 §1).
     pub stopped: Option<String>,
+}
+
+/// A synthesized spec shorter than this, about a paragraph, is a failed
+/// synthesize, not a spec: no build call is spent on it (ADR-2609121843 §2).
+pub const MIN_SPEC_CHARS: usize = 600;
+
+/// The build's verdict for the summary line, with the count of files it
+/// changed: `GREEN (12 files changed)`, `FAILED (no files changed)`
+/// (ADR-2609121843 §3).
+pub fn build_verdict(report: &BuildReport) -> String {
+    if report.build_ok { "GREEN".to_string() } else { "FAILED".to_string() }
 }
 
 /// Competing design priorities — the divergence that makes the red-team meaningful.
