@@ -17,7 +17,7 @@
     "sha256": "bf08682fa5018f49f34c48e5c457b3b31679123b7c19cc6a426542ad3dfe2baa"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2612011643_spec.rs": "b2a6132431dd54847baa562bb4a9045575e2e051ddd74b8a711cd04539df1a1c"
+    "hexa-cli/tests/adr_2612011643_spec.rs": "02a0f3b712f1fc6d4e7a76a269e75cb0385565d736fe24bf709d1f40088178da"
   },
   "red": "094595b",
   "specs": [
@@ -586,6 +586,15 @@
       "from": "55078775ea6decaec16a52fe89b0a62a621df2897c3de43cfcbbd247fe44bc7a",
       "reason": "S08, S10 and S12 called 'hexa memory store <text>' with one argument; hexa memory store takes <key> <value> (ADR-2612011643 does not change its arguments), so clap refused before any behaviour ran. The calls now pass a key (lesson:s08, lesson:s10, lesson:s12) and the same text as the value; the assertions, which look for the text in the session's checkout, are unchanged. Found on the build server by the lead.",
       "to": "b2a6132431dd54847baa562bb4a9045575e2e051ddd74b8a711cd04539df1a1c"
+    },
+    {
+      "at": "2026-12-01T19:29:54.105591768+00:00",
+      "base_commit": "0a944acc75a8f04e5f24faa9b687071604f22b22",
+      "by": "datum lead (agent), on the operator's instruction 'accept and build it'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "b2a6132431dd54847baa562bb4a9045575e2e051ddd74b8a711cd04539df1a1c",
+      "reason": "part_4's hexa helper used the runner's real HOME. agent register writes its run record under $HOME/.hexa, and under hexa adr gates --ci (a confined runner) that home is not writable, so S37, S39 and S40 failed at their register step in CI's gates job while passing under plain cargo test (reproduced on tt with HOME read-only). The helper now gives each repository a home beside it, outside the tree. No assertion changes.",
+      "to": "02a0f3b712f1fc6d4e7a76a269e75cb0385565d736fe24bf709d1f40088178da"
     }
   ]
 }

@@ -2285,9 +2285,14 @@ mod part_4 {
     }
 
     fn hexa(dir: &Path, args: &[&str]) -> Output {
+        // A home of its own, beside the repository and outside it: `agent register` writes its run
+        // record under $HOME/.hexa, and a confined runner's real home is not writable.
+        let home = dir.with_extension("home");
+        std::fs::create_dir_all(&home).expect("test home");
         Command::new(BIN)
             .args(args)
             .current_dir(dir)
+            .env("HOME", &home)
             .env("HEXA_PERSON", "Test Person")
             .env("HEXA_SESSION_ID", "part4-test-session")
             .env_remove("CLAUDE_CODE_SESSION_ID")
