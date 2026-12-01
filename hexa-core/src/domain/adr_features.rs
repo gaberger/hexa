@@ -395,7 +395,7 @@ fn commits_on(line: &str) -> Vec<String> {
         }
         let word = &line[start..i];
         let hex = (7..=40).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        let after_adr = start >= 4 && line[start - 4..start].eq_ignore_ascii_case("adr-");
+        let after_adr = start >= 4 && line.get(start - 4..start).is_some_and(|w| w.eq_ignore_ascii_case("adr-"));
         if hex && !after_adr && !found.iter().any(|c| c == word) {
             found.push(word.to_string());
         }
