@@ -125,12 +125,19 @@ async fn run_claude_with(
 pub struct ClaudeCli {
     spend: Arc<dyn SpendLog>,
     caps: RunCaps,
+    binary: Option<String>,
 }
 
 impl ClaudeCli {
     /// Started with the ADR's default caps (ADR-2611300700 §4).
     pub fn new(spend: Arc<dyn SpendLog>) -> Self {
-        Self { spend, caps: RunCaps::default() }
+        Self { spend, caps: RunCaps::default(), binary: None }
+    }
+
+    /// Run `binary` in place of the `claude` on PATH (or `HEXA_CLAUDE_BINARY`).
+    pub fn with_binary(mut self, binary: impl Into<String>) -> Self {
+        self.binary = Some(binary.into());
+        self
     }
 
     /// The project's caps, which every run starts with.
@@ -155,7 +162,8 @@ impl Frontier for ClaudeCli {
         task_turns: Option<u32>,
     ) -> Result<String, FrontierError> {
         let caps = self.caps.lowered_by(task_turns, None);
-        run_claude(None, Some(caps), prompt, cwd, timeout, source, self.spend.as_ref()).await
+        let binary = self.binary.clone().unwrap_or_else(claude_binary);
+        run_claude_with(&binary, None, Some(caps), prompt, cwd, timeout, source, self.spend.as_ref()).await
     }
 
     /// A [`PinnedClaudeCli`] on `model`.
