@@ -1,6 +1,7 @@
 # ADR-2612011643: hexa states the work precisely enough for a runner to drive it: decisions with kinds, state that follows the session, a person on acceptance, tasks that close, and a plan built from the ADR
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-01 Accepted: Accepted by the operator in session on 2026-12-01 ("ok", after reading the eight decisions and the spec summary); recorded by the agent on their instruction
 **Date:** 2026-12-01
 **Drivers:** The operator, 2026-12-01, in a datum session that took one change (datum's ADR 2612011422 (gap `adr-doctor-foreign-adr-citation`: no syntax yet for a foreign ADR)) from a question to
 an accepted spec and a builder queue: "always develop with hexa", "is this a poor hexa design issue?", and "Can you fix
