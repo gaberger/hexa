@@ -75,8 +75,11 @@ fn an_echoed_refusal_naming_the_commit_is_not_a_run() {
 #[test]
 fn a_batch_run_on_another_commit_did_not_run_this_one() {
     let r = repo("other");
-    let out = bash_in(&r.dir, &batch_script_for("tag3", &r.first, &["true".to_string()]));
-    assert!(out.contains(&r.first), "the commit id itself is in the output (exported for the run):\n{out}");
+    // The runner says it is testing the commit sent, and runs the batch in a
+    // checkout of another.
+    let script = format!("echo 'runner: testing {}'\n{}", r.first, batch_script_for("tag3", &r.first, &["true".to_string()]));
+    let out = bash_in(&r.dir, &script);
+    assert!(out.contains(&r.first), "the runner's own line names the commit:\n{out}");
     assert!(!runner_ran(&out, "tag3", &r.first), "HEAD is {}, not the commit sent:\n{out}", r.second);
 }
 
