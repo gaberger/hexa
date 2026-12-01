@@ -420,6 +420,26 @@ pub enum Answer<T> {
     Failed(String),
 }
 
+impl<T> Answer<T> {
+    /// How the agent that gave it ended, for its subagent report.
+    fn outcome(&self) -> Result<(), String> {
+        match self {
+            Answer::Answered(_) => Ok(()),
+            Answer::NotAnswered(why) => Err(format!("no answer: {why}")),
+            Answer::Failed(e) => Err(e.clone()),
+        }
+    }
+}
+
+/// How a spawned agent call ended, for its subagent report.
+fn joined(got: &Result<Result<String, String>, tokio::task::JoinError>) -> Result<(), String> {
+    match got {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e.clone()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// The first line of a reply, trimmed for a status line.
 fn first_line(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or("").trim();
@@ -504,6 +524,30 @@ pub struct Progress {
     pub phase: &'static str,
     pub message: String,
     pub elapsed: Duration,
+    /// What the line marks: a phase's start or end, an agent the harness
+    /// started, or a note in between (ADR-2611161830 §3, §6).
+    pub mark: Mark,
+}
+
+/// What one [`Progress`] line marks, so a watcher can report phases as steps
+/// and agents as subagents, not only print the line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mark {
+    /// A line about a phase in flight: a note, a heartbeat, a refusal.
+    Note,
+    /// The phase began.
+    Started,
+    /// The phase finished, and the message says how.
+    Finished,
+    /// The phase was left without finishing, by an early return. Nothing to
+    /// print; a watcher closes the step.
+    Ended,
+    /// An agent the harness started for this phase began.
+    SubagentStarted { id: String, name: String, description: String },
+    /// That agent answered.
+    SubagentFinished { id: String },
+    /// That agent did not answer, or failed.
+    SubagentFailed { id: String, message: String },
 }
 
 pub type Reporter = std::sync::Arc<dyn Fn(Progress) + Send + Sync>;
@@ -523,36 +567,86 @@ pub struct Phase {
     started: std::time::Instant,
     reporter: Reporter,
     ticker: tokio::task::JoinHandle<()>,
+    finished: bool,
 }
 
 impl Phase {
     pub fn start(reporter: &Reporter, name: &'static str, message: impl Into<String>, heartbeat: Duration) -> Phase {
         let started = std::time::Instant::now();
         let message = message.into();
-        reporter(Progress { phase: name, message: message.clone(), elapsed: Duration::ZERO });
+        reporter(Progress { phase: name, message: message.clone(), elapsed: Duration::ZERO, mark: Mark::Started });
         let r = reporter.clone();
         let ticker = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(heartbeat).await;
-                r(Progress { phase: name, message: format!("still {message}"), elapsed: started.elapsed() });
+                r(Progress { phase: name, message: format!("still {message}"), elapsed: started.elapsed(), mark: Mark::Note });
             }
         });
-        Phase { name, started, reporter: reporter.clone(), ticker }
+        Phase { name, started, reporter: reporter.clone(), ticker, finished: false }
     }
 
     pub fn note(&self, message: impl Into<String>) {
-        (self.reporter)(Progress { phase: self.name, message: message.into(), elapsed: self.started.elapsed() });
+        (self.reporter)(Progress { phase: self.name, message: message.into(), elapsed: self.started.elapsed(), mark: Mark::Note });
     }
 
-    pub fn finish(self, message: impl Into<String>) {
+    pub fn finish(mut self, message: impl Into<String>) {
         self.ticker.abort();
-        (self.reporter)(Progress { phase: self.name, message: message.into(), elapsed: self.started.elapsed() });
+        self.finished = true;
+        (self.reporter)(Progress { phase: self.name, message: message.into(), elapsed: self.started.elapsed(), mark: Mark::Finished });
+    }
+
+    /// One agent started for this phase, reported as a subagent until it
+    /// answers or fails (ADR-2611161830 §6).
+    fn agent(&self, name: impl Into<String>, description: impl Into<String>) -> Agent {
+        Agent::start(&self.reporter, self.name, name.into(), description.into())
     }
 }
 
 impl Drop for Phase {
     fn drop(&mut self) {
         self.ticker.abort();
+        if !self.finished {
+            (self.reporter)(Progress { phase: self.name, message: String::new(), elapsed: self.started.elapsed(), mark: Mark::Ended });
+        }
+    }
+}
+
+/// An agent the harness started, between its start and its answer. Dropped
+/// unended, as on an early return, it is reported failed: a watcher never
+/// sees an agent that started and never stopped.
+struct Agent {
+    id: String,
+    phase: &'static str,
+    reporter: Reporter,
+    ended: bool,
+}
+
+static AGENT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl Agent {
+    fn start(reporter: &Reporter, phase: &'static str, name: String, description: String) -> Agent {
+        let n = AGENT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = format!("hexa-{}-{phase}-{n}", std::process::id());
+        reporter(Progress { phase, message: format!("{name} started"), elapsed: Duration::ZERO, mark: Mark::SubagentStarted { id: id.clone(), name, description } });
+        Agent { id, phase, reporter: reporter.clone(), ended: false }
+    }
+
+    fn end(mut self, outcome: Result<(), String>) {
+        self.ended = true;
+        let mark = match outcome {
+            Ok(()) => Mark::SubagentFinished { id: self.id.clone() },
+            Err(message) => Mark::SubagentFailed { id: self.id.clone(), message },
+        };
+        (self.reporter)(Progress { phase: self.phase, message: String::new(), elapsed: Duration::ZERO, mark });
+    }
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        if !self.ended {
+            let mark = Mark::SubagentFailed { id: self.id.clone(), message: "left before it answered".into() };
+            (self.reporter)(Progress { phase: self.phase, message: String::new(), elapsed: Duration::ZERO, mark });
+        }
     }
 }
 
@@ -1714,7 +1808,7 @@ async fn review_at(
             (lock, branch)
         }
         Err(why) => {
-            reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO });
+            reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO, mark: Mark::Note });
             report.notes.push(why.clone());
             report.stopped = Some(why);
             return report;
@@ -1743,7 +1837,7 @@ async fn review_at(
         let why = "harden gates on the remote runner (test.remote), and this repository has no remote to push its candidates to: \
                    `git remote add origin <url>`, or run here with --local"
             .to_string();
-        reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO });
+        reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO, mark: Mark::Note });
         report.notes.push(why.clone());
         report.stopped = Some(why);
         return report;
@@ -1808,18 +1902,21 @@ async fn review_at(
         let root = repo_root.to_path_buf();
         let code = code.clone();
         let f = frontier.clone();
+        let agent = hunt.agent(format!("lens: {}", lens.key), format!("hunts {target} for {}", lens.focus));
         hunts.push((
             lens.key,
             tokio::spawn(async move { ask::<FindingsEnvelope>(&*f, &prompt, &code, truncated, &root, 600, DEFAULT_RETRIES).await }),
+            agent,
         ));
     }
     report.lenses = hunts.len();
-    for (key, h) in hunts {
+    for (key, h, agent) in hunts {
         let (answer, who) = match h.await {
             Ok(v) => v,
             Err(e) => (Answer::Failed(e.to_string()), Reviewer::None),
         };
         report.note_reviewer(&who);
+        agent.end(answer.outcome());
         match answer {
             Answer::Answered(env) => {
                 report.answered += 1;
@@ -1879,17 +1976,20 @@ async fn review_at(
         let root = repo_root.to_path_buf();
         let code = code.clone();
         let fr = frontier.clone();
+        let agent = verify.agent(format!("verify: {}", f.title), format!("checks the claim at {}, default refute", f.location));
         checks.push((
             f,
             tokio::spawn(async move { ask::<VerdictEnvelope>(&*fr, &prompt, &code, truncated, &root, 600, DEFAULT_RETRIES).await }),
+            agent,
         ));
     }
-    for (f, c) in checks {
+    for (f, c, agent) in checks {
         let (answer, who) = match c.await {
             Ok(v) => v,
             Err(e) => (Answer::Failed(e.to_string()), Reviewer::None),
         };
         report.note_reviewer(&who);
+        agent.end(answer.outcome());
         match answer {
             Answer::Answered(v) if v.is_real => {
                 verify.note(format!("real: {}", f.title));
@@ -1970,7 +2070,10 @@ async fn review_at(
         // exits 0 when it declines, so the tree itself is the evidence.
         let before_head = head(repo_root).await;
         let before = changed_files(repo_root).await;
-        match claude_run_retry(&*frontier, &prompt, repo_root, 900, DEFAULT_RETRIES, &scope).await {
+        let agent = fix.agent(format!("fix: {}", f.title), format!("fixes {} and adds its regression test", f.location));
+        let ran = claude_run_retry(&*frontier, &prompt, repo_root, 900, DEFAULT_RETRIES, &scope).await;
+        agent.end(ran.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+        match ran {
             Ok(reply) => {
                 // HEAD moved while the agent ran: fold it back only when every
                 // new commit is hexa's own; anyone else's stops the pass with
@@ -2776,7 +2879,7 @@ pub async fn run_build_with(
     let lessons = lessons_block(lessons, target);
     let mut report = BuildReport::default();
     if let Err(why) = check_build_args(target, n_designs, repo_root) {
-        reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO });
+        reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO, mark: Mark::Note });
         report.notes.push(why.clone());
         report.stopped = Some(why);
         return report;
@@ -2789,7 +2892,7 @@ pub async fn run_build_with(
             (lock, branch)
         }
         Err(why) => {
-            reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO });
+            reporter(Progress { phase: "refused", message: why.clone(), elapsed: Duration::ZERO, mark: Mark::Note });
             report.notes.push(why.clone());
             report.stopped = Some(why);
             return report;
@@ -2817,11 +2920,14 @@ pub async fn run_build_with(
         );
         let root = repo_root.to_path_buf();
         let f = frontier.clone();
-        tasks.push(tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries, &Scope::Review).await }));
+        let agent = diverge.agent(format!("design {}", tasks.len()), format!("designs for: {prio}"));
+        tasks.push((tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries, &Scope::Review).await }), agent));
     }
     let mut designs = Vec::new();
-    for (i, t) in tasks.into_iter().enumerate() {
-        if let Ok(Ok(d)) = t.await {
+    for (i, (t, agent)) in tasks.into_iter().enumerate() {
+        let got = t.await;
+        agent.end(joined(&got));
+        if let Ok(Ok(d)) = got {
             diverge.note(format!("design {i}: {} chars", d.len()));
             designs.push(d);
         } else {
@@ -2846,11 +2952,14 @@ pub async fn run_build_with(
         );
         let root = repo_root.to_path_buf();
         let f = frontier.clone();
-        ctasks.push(tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries, &Scope::Review).await }));
+        let agent = red.agent(format!("critique {i}"), format!("red-teams design {i}"));
+        ctasks.push((tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries, &Scope::Review).await }), agent));
     }
     let mut critiques = Vec::new();
-    for (i, t) in ctasks.into_iter().enumerate() {
-        if let Ok(Ok(c)) = t.await {
+    for (i, (t, agent)) in ctasks.into_iter().enumerate() {
+        let got = t.await;
+        agent.end(joined(&got));
+        if let Ok(Ok(c)) = got {
             red.note(format!("critique {i}: {} chars", c.len()));
             critiques.push(c);
         } else {
@@ -2869,7 +2978,8 @@ pub async fn run_build_with(
         .collect::<Vec<_>>()
         .join("\n\n");
     let critiques_block = critiques.join("\n\n--- next critique ---\n\n");
-    let spec = match claude_run_retry(
+    let agent = synth.agent("architect", "synthesizes one build spec from the designs and critiques");
+    let spec = claude_run_retry(
         &*frontier,
         &format!(
             "You are the lead architect. Given these candidate designs and their adversarial critiques for \
@@ -2883,8 +2993,9 @@ pub async fn run_build_with(
         retries,
         &Scope::Review,
     )
-    .await
-    {
+    .await;
+    agent.end(spec.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+    let spec = match spec {
         Ok(s) => s,
         Err(e) => {
             synth.finish(format!("FAILED: {e}"));
@@ -2917,9 +3028,10 @@ pub async fn run_build_with(
     // The build agent edits only under the target and runs only the gate
     // (ADR-2610161730 §1).
     let scope = Scope::Edit { target: edit_target(target, repo_root), extra: vec![], evidence: gate.to_string() };
-    if let Err(e) =
-        claude_run_retry(&*frontier, &build_prompt, repo_root, timeout_secs.saturating_mul(4), retries, &scope).await
-    {
+    let agent = build.agent("builder", format!("builds {target} to the gate"));
+    let built = claude_run_retry(&*frontier, &build_prompt, repo_root, timeout_secs.saturating_mul(4), retries, &scope).await;
+    agent.end(built.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+    if let Err(e) = built {
         build.note(format!("build agent error: {e}"));
         report.notes.push(format!("build agent error: {e}"));
     }

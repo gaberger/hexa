@@ -301,6 +301,21 @@ fn reporter(verb: &'static str, repo_root: &std::path::Path) -> hexa_exec::adver
     let root = repo_root.to_path_buf();
     let started = chrono::Utc::now().to_rfc3339();
     std::sync::Arc::new(move |p: hexa_exec::adversarial::Progress| {
+        use hexa_exec::adversarial::Mark;
+        // Phases are steps and agents are subagents on the event stream
+        // (ADR-2611161830 §3, §6); the terminal shows the lines as before.
+        // A phase named like the verb (build's `build`) would reopen the
+        // verb's own step, so it is named for what it is.
+        let step = if p.phase == verb { format!("{verb} agent") } else { p.phase.to_string() };
+        match &p.mark {
+            Mark::Started => crate::commands::events::step_start(&step),
+            Mark::Finished => crate::commands::events::step_end(&step),
+            Mark::Ended => return crate::commands::events::step_end(&step),
+            Mark::SubagentStarted { id, name, description } => return crate::commands::events::subagent_start(id, name, description),
+            Mark::SubagentFinished { id } => return crate::commands::events::subagent_end(id, Ok(())),
+            Mark::SubagentFailed { id, message } => return crate::commands::events::subagent_end(id, Err(message)),
+            Mark::Note => {}
+        }
         let secs = p.elapsed.as_secs();
         println!("  {}  {}: {}", format!("{:>2}m{:02}s", secs / 60, secs % 60).dimmed(), p.phase.cyan(), p.message);
         let _ = std::io::stdout().flush();

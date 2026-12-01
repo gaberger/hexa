@@ -52,6 +52,7 @@ pub fn record_with(model: &str, input_tokens: u64, output_tokens: u64, cost_usd:
         "output_tokens": output_tokens,
         "source": source,
         "ts": chrono::Utc::now().to_rfc3339(),
+        "pid": std::process::id(),
     });
     if let Some(c) = cost_usd {
         row["cost_usd"] = serde_json::json!(c);
@@ -77,6 +78,7 @@ pub fn record_usage(model: &str, input_tokens: u64, output_tokens: u64, cache_re
         "cache_read_tokens": cache_read_tokens,
         "source": "complete",
         "ts": chrono::Utc::now().to_rfc3339(),
+        "pid": std::process::id(),
     });
     if let Some(c) = cost_usd {
         row["cost_usd"] = serde_json::json!(c);
@@ -148,6 +150,7 @@ pub fn record_call_in(path: &Path, model: &str, usage: &crate::ports::Usage, run
         "cache_write_tokens": usage.cache_write_tokens,
         "source": source,
         "ts": chrono::Utc::now().to_rfc3339(),
+        "pid": std::process::id(),
     });
     if let Some(c) = usage.cost_usd {
         row["cost_usd"] = serde_json::json!(c);

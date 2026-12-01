@@ -1422,6 +1422,9 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                     );
                 };
                 let uncounted = st.as_ref().and_then(|s| s.get("gate_uncounted")).and_then(|v| v.as_bool()).unwrap_or(false);
+                // The gate and the close-out are this verb's steps
+                // (ADR-2611161830 §3).
+                crate::commands::events::step_start("gate");
                 println!("  running the gate: {gate}");
                 // Here, or through test.remote for HEAD (ADR-2611191120 §4); a
                 // refusal or a runner failure is never a gate result (§5).
@@ -1450,6 +1453,7 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                     }
                     anyhow::bail!("the stage stays where it was: {}", gate_line(&verdict));
                 }
+                crate::commands::events::step_end("gate");
                 if let Some(st) = st {
                     let adr = st.get("adr").and_then(|v| v.as_str()).filter(|a| !a.is_empty());
                     let evidence = st.get("evidence").and_then(|v| v.as_str()).filter(|e| !e.is_empty());
@@ -1474,6 +1478,7 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
             }
             if stage == "done" {
                 // close the ADR, then check off the close-out (ADR-2611161800 §3)
+                crate::commands::events::step_start("close-out");
                 let st = read_loop(&cwd).unwrap_or_default();
                 if let Some(adr) = st.get("adr").and_then(|v| v.as_str()).filter(|a| !a.is_empty() && *a != "none") {
                     let base = crate::commands::finish::base_branch(&cwd);
@@ -1493,6 +1498,7 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                     t["done_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
                 }
                 write_tasks(&cwd, tasks)?;
+                crate::commands::events::step_end("close-out");
             }
             update_loop(&cwd, serde_json::json!({ "stage": stage })).map_err(|e| anyhow::anyhow!(e))?;
             println!("{} {}", "\u{2b21}".green(), status_line(&cwd));

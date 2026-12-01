@@ -151,45 +151,21 @@ fn new_run_id() -> String {
     format!("delegate-{}-{nanos:x}", std::process::id())
 }
 
-/// Whether `binary` offers `--permission-mode dontAsk`, asked once per
-/// binary. Without it no delegate can run on an allowlist, so none starts.
-async fn require_dont_ask(binary: &str) -> Result<(), FrontierError> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static SEEN: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-    let seen = SEEN.get_or_init(|| Mutex::new(HashMap::new()));
-    let known = seen.lock().ok().and_then(|m| m.get(binary).copied());
-    let offers = match known {
-        Some(b) => b,
-        None => {
-            let help = tokio::process::Command::new(binary)
-                .arg("--help")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .kill_on_drop(true)
-                .output();
-            let out = match tokio::time::timeout(Duration::from_secs(15), help).await {
-                Ok(Ok(o)) => o,
-                Ok(Err(e)) => return Err(FrontierError::Spawn(format!("{binary}: {e}"))),
-                Err(_) => return Err(FrontierError::Spawn(format!("{binary} --help did not answer in 15s"))),
-            };
-            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            let b = text.contains("dontAsk");
-            if let Ok(mut m) = seen.lock() {
-                m.insert(binary.to_string(), b);
-            }
-            b
-        }
-    };
-    if offers {
-        Ok(())
-    } else {
-        Err(FrontierError::Spawn(format!(
-            "{binary} does not offer `--permission-mode dontAsk` (its --help does not list it). hexa runs every \
-             delegate on an allowlist, never with permissions skipped, and needs Claude Code 2.1.302 or later"
-        )))
-    }
+/// Whether `claude` refused the call because it does not know
+/// `--permission-mode dontAsk`: an older CLI exits non-zero naming the flag
+/// or its choices. Read from the call's own failure, not from a `--help`
+/// probe first, so a call costs one process and a double that answers every
+/// call alike still sees exactly the calls hexa makes.
+fn refuses_dont_ask(status_ok: bool, stderr: &str) -> bool {
+    !status_ok && (stderr.contains("dontAsk") || (stderr.contains("permission-mode") && (stderr.contains("invalid") || stderr.contains("choice"))))
+}
+
+/// What hexa says when the CLI cannot run on an allowlist.
+fn needs_dont_ask(binary: &str) -> FrontierError {
+    FrontierError::Spawn(format!(
+        "{binary} does not offer `--permission-mode dontAsk`. hexa runs every delegate on an allowlist, never with \
+         permissions skipped, and needs Claude Code 2.1.302 or later"
+    ))
 }
 
 /// One `claude -p` call: the budget asked first, the answer's usage recorded
@@ -256,6 +232,8 @@ async fn run_claude_with(
         .output();
     match tokio::time::timeout(timeout, fut).await {
         // Its usage and cost are recorded either way: they were spent.
+        // An older CLI refuses the allowlist before it runs anything.
+        Ok(Ok(o)) if refuses_dont_ask(o.status.success(), &String::from_utf8_lossy(&o.stderr)) => Err(needs_dont_ask(binary)),
         Ok(Ok(o)) => take_answer(&String::from_utf8_lossy(&o.stdout), source, spend),
         Ok(Err(e)) => Err(FrontierError::Spawn(format!("{binary}: {e}"))),
         Err(_) => {
@@ -325,7 +303,6 @@ impl Frontier for ClaudeCli {
     ) -> Result<String, FrontierError> {
         let caps = self.caps.lowered_by(task_turns, None);
         let binary = self.binary.clone().unwrap_or_else(claude_binary);
-        require_dont_ask(&binary).await?;
         run_claude_with(&binary, None, Some(caps), scope, prompt, cwd, timeout, source, self.spend.as_ref()).await
     }
 
@@ -378,7 +355,6 @@ impl Frontier for PinnedClaudeCli {
     ) -> Result<String, FrontierError> {
         let caps = self.caps.lowered_by(task_turns, None);
         let binary = self.binary.clone().unwrap_or_else(claude_binary);
-        require_dont_ask(&binary).await?;
         run_claude_with(&binary, Some(&self.model), Some(caps), scope, prompt, cwd, timeout, source, self.spend.as_ref())
             .await
     }

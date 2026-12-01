@@ -17,7 +17,7 @@
 //! early return. The ordering rules are the domain's `Stream`, and a rule
 //! broken here is a bug in hexa, reported on stderr, not written to the stream.
 
-use hexa_core::ports::agui::{run_started, Event, EventSink, Outcome, Stream};
+use hexa_core::ports::agui::{run_started, usage_of, Event, EventSink, Outcome, Stream, TokenUsage};
 use serde_json::{Map, Value};
 use std::io::Write;
 use std::sync::Mutex;
@@ -35,6 +35,9 @@ impl EventSink for LineSink {
 struct Producer {
     stream: Stream,
     sink: Box<dyn EventSink>,
+    /// When the run opened: the spend ledger's rows from then on, written by
+    /// this process, are its usage (ADR-2611161830 §7).
+    started: chrono::DateTime<chrono::Utc>,
 }
 
 static PRODUCER: Mutex<Option<Producer>> = Mutex::new(None);
@@ -62,7 +65,7 @@ pub fn init(dest: &str) -> anyhow::Result<()> {
             .open(dest)
             .map_err(|e| anyhow::anyhow!("--events={dest}: {e}"))?
     };
-    *PRODUCER.lock().unwrap() = Some(Producer { stream: Stream::new(), sink: Box::new(LineSink(file)) });
+    *PRODUCER.lock().unwrap() = Some(Producer { stream: Stream::new(), sink: Box::new(LineSink(file)), started: chrono::Utc::now() });
     Ok(())
 }
 
@@ -82,6 +85,12 @@ fn with(f: impl FnOnce(&mut Producer) -> Vec<String>) {
             eprintln!("hexa: the event stream could not be written: {e}");
         }
     }
+}
+
+/// What this run spent, from the spend ledger: the rows this process wrote
+/// since the run opened, per model. `None` when it spent nothing.
+fn usage(p: &Producer) -> Option<Vec<TokenUsage>> {
+    usage_of(&hexa_infer::spend_entries(), std::process::id(), p.started)
 }
 
 /// Emit one event. Nothing when events are off.
@@ -107,6 +116,11 @@ pub fn start(cwd: &std::path::Path) {
     }
     let thread = crate::commands::loop_cmd::session_id();
     let run = uuid::Uuid::new_v4().to_string();
+    if let Ok(mut g) = PRODUCER.lock() {
+        if let Some(p) = g.as_mut() {
+            p.started = chrono::Utc::now();
+        }
+    }
     emit(run_started(&thread, &run));
     let lp = crate::commands::loop_cmd::loop_summary(cwd);
     if lp.get("recorded").and_then(|r| r.as_bool()) == Some(true) {
@@ -135,10 +149,11 @@ pub fn exit(code: i32) -> ! {
         if !p.stream.active() {
             return Vec::new();
         }
+        let u = usage(p);
         if code == 0 {
-            p.stream.finish(None, None, None)
+            p.stream.finish(None, None, u)
         } else {
-            p.stream.fail(&format!("hexa exited with status {code}"), Some("exit_status"), None)
+            p.stream.fail(&format!("hexa exited with status {code}"), Some("exit_status"), u)
         }
     });
     std::process::exit(code)
@@ -152,6 +167,20 @@ pub fn step_end(name: &str) {
     emit(Event::StepFinished { step_name: name.to_string(), subagent_run_id: None });
 }
 
+/// An agent this verb started began (ADR-2611161830 §6).
+pub fn subagent_start(id: &str, name: &str, description: &str) {
+    let description = (!description.is_empty()).then(|| description.to_string());
+    emit(Event::SubagentStarted { subagent_run_id: id.to_string(), name: name.to_string(), description, parent_subagent_run_id: None });
+}
+
+/// That agent ended: finished, or failed with why.
+pub fn subagent_end(id: &str, outcome: Result<(), &str>) {
+    emit(match outcome {
+        Ok(()) => Event::SubagentFinished { subagent_run_id: id.to_string(), result: None, outcome: None },
+        Err(why) => Event::SubagentError { subagent_run_id: id.to_string(), message: why.to_string(), code: None },
+    });
+}
+
 /// Create or replace one activity message.
 pub fn activity(message_id: &str, activity_type: &str, content: Map<String, Value>) {
     emit(Event::ActivitySnapshot { message_id: message_id.to_string(), activity_type: activity_type.to_string(), content, replace: None, subagent_run_id: None });
@@ -159,17 +188,26 @@ pub fn activity(message_id: &str, activity_type: &str, content: Map<String, Valu
 
 /// End the run as done, with what it returns.
 pub fn finish(result: Option<Value>) {
-    with(|p| p.stream.finish(result, None, None));
+    with(|p| {
+        let u = usage(p);
+        p.stream.finish(result, None, u)
+    });
 }
 
 /// End the run as stopped on purpose.
 pub fn cancel() {
-    with(|p| p.stream.finish(None, Some(Outcome::Cancelled), None));
+    with(|p| {
+        let u = usage(p);
+        p.stream.finish(None, Some(Outcome::Cancelled), u)
+    });
 }
 
 /// End the run as failed. `code` is machine-readable (`gate_failed`, `refused`).
 pub fn fail(code: &str, message: &str) {
-    with(|p| p.stream.fail(message, Some(code), None));
+    with(|p| {
+        let u = usage(p);
+        p.stream.fail(message, Some(code), u)
+    });
 }
 
 /// From `main`, after the verb returned: a run still open is ended, as failed
@@ -179,9 +217,10 @@ pub fn close(outcome: Result<(), &str>) {
         if !p.stream.active() {
             return Vec::new();
         }
+        let u = usage(p);
         match outcome {
-            Ok(()) => p.stream.finish(None, None, None),
-            Err(msg) => p.stream.fail(msg, Some("error"), None),
+            Ok(()) => p.stream.finish(None, None, u),
+            Err(msg) => p.stream.fail(msg, Some("error"), u),
         }
     });
 }
