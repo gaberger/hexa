@@ -210,7 +210,7 @@ cannot be marked blocked or handed off).
 ## Addendum, 2026-12-01: the replay on datum
 
 After the merge, the installed binary (`hexa 26.11.19 (380b386)`) was run against the datum route that motivated this
-ADR (datum ADR-2612011422 and `docs/workplans/wp-adr-completion.json`):
+ADR (datum's ADR 2612011422 and `docs/workplans/wp-adr-completion.json`):
 
 - `hexa plan ready docs/workplans/wp-adr-completion.json` answered JSON with 98 ready and 14 held, each held task with
   its reasons (`deps` with `unmet_deps`, or `leased-by <task>`). The find work's first tasks, W3.62 and W3.63, are in
@@ -220,7 +220,7 @@ ADR (datum ADR-2612011422 and `docs/workplans/wp-adr-completion.json`):
 - `hexa describe` lists the eleven verbs. Decision 8 holds, with one defect: it gives `spec check` as
   `[--json]` with JSON on a non-terminal stdout, but the CLI refuses `--json` and a pipe gets the human summary
   followed by one JSON line. Recorded as gap `describe-spec-check-shape`.
-- `hexa spec check ADR-2612011422`: covered, 40 scenarios, ten behaviour decisions, no prose decisions (datum's
+- `hexa spec check` on datum's ADR 2612011422: covered, 40 scenarios, ten behaviour decisions, no prose decisions (datum's
   process rules M1–M4 sit outside the decision list, so the kinds of decision 1 were not needed there).
 - Decision 2 was shown by the failure it fixes: during the PR's rebase, `git stash` carried this ADR's own loop away in
   the worktree's `.hexa/loop.json`, so the new binary found no loop for it. The entry was restored from the stash into
