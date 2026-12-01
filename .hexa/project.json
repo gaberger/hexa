@@ -137,7 +137,7 @@
       "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet"
     },
     "partial": {
-      "ADR-2609151930": "items 3 to 5 are not built",
+      "ADR-2609151930": "the ledger and the Applies-To choice in the fingerprint are not built",
       "ADR-2609160300": "item 2 is not built",
       "ADR-2610092245": "phases 2 and 3 are not built",
       "ADR-2610221540": "phase 5 (the TypeScript and Go backfill) is not built",

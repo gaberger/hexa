@@ -104,3 +104,13 @@ Ordered by value per change:
 - ADR-2609121400 — hexa is a scaffolding system with two gates.
 - ADR-2609151100, ADR-2609151700 — today's two ADRs, both edited in place
   within an hour of being written, which is the problem in miniature.
+
+## Addendum, 2026-12-01: §3, §4 and §5's filter are built
+
+`hexa adr accept <id>` stores `adr:<id>` in project memory as one JSON object holding the title, the `## Decision` section, the gate and the commit it was accepted at. A second accept replaces the line. `hexa memory store` takes `--adr <id>` and records the id in the value. It refuses an id that names no ADR, so a lesson cannot cite a decision that does not exist. A lesson stored without one is stored with a warning that says how to name it. A lesson has no path, so the `governing` suggestion §4 describes has nothing to look up. The executor's memory pull keeps only `lesson:` and `adr:` keys before it ranks them. Red at `f965e23` and `ef65fb1`, green at `fe47e56` and `b062933`.
+
+Still open: the ledger (§1's `docs/adrs/ledger.jsonl` and the hash on accept, and §2's body-hash check in the doctor), and §5's choice of ADRs by `Applies-To` in the session fingerprint.
+
+## Gate
+
+`cargo test -p hexa-cli --lib adr_citations && cargo test -p hexa-cli --lib adr_gates_classify && hexa adr doctor --strict && cargo test -p hexa-cli --test accept_writes_memory_and_lessons_name_decisions && cargo test -p hexa-exec --test lesson_prefix_filter`
