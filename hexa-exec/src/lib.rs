@@ -114,6 +114,12 @@ pub async fn execute_direct(task: direct_exec::DirectTask) -> direct_exec::Direc
     do_task::execute_direct_with(&default_deps(), task).await
 }
 
+/// [`execute_direct`], with what the run's candidates did (ADR-2611291404 §7).
+/// See [`do_task::execute_direct_traced_with`].
+pub async fn execute_direct_traced(task: direct_exec::DirectTask) -> (direct_exec::DirectResult, direct_react::Cascade) {
+    do_task::execute_direct_traced_with(&default_deps(), task).await
+}
+
 /// Draft a spec from an ADR and its ports, on the registry-backed backends.
 /// See [`spec_author::draft`] (ADR-2610221540 §2).
 pub async fn draft_spec(model: &str, root: &std::path::Path, adr_id: &str) -> Result<spec_author::Drafted, String> {
