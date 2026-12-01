@@ -97,6 +97,16 @@ Slices, in order:
 
 Gate: `cargo test -p hexa-cli --test stop_hook_pushed_branch --test a_plan_ends_on_main`.
 
+## Addendum, 2026-12-01: slice 5, SubagentStop holds a subagent to its worktree
+
+1. **The worktree is the task's, else the payload's `cwd`.** The SubagentStop hook takes the worktree from the ledger task the `agent_id` owns, and otherwise from the git top level of the payload's `cwd`. The main checkout is the session's, held by the Stop hook, and is not held here.
+2. **It blocks as the Stop hook does.** Tracked changes not committed in that worktree, or its branch with commits on no base and never pushed, answer `block` with the list, three times in a row at most for one agent; the fourth stop goes through and prints the list. A branch pushed as it stands is said as in review, and commits not pushed are said, never blocked on (the 2026-11-25 addendum).
+3. **The task closes when the stop goes through.** A sent-back subagent's task stays open; the stop that goes through closes it by its gate, as before.
+
+Red at `c9f8fd6`, green at `d8b1a3e`.
+
+Gate: `cargo test -p hexa-cli --test subagent_stop_holds_its_worktree --test a_plan_ends_on_main --test stop_hook_pushed_branch`.
+
 ## References
 
 - ADR-2611160730: compliance by refusal. Covers the hooks and `do gate`.
