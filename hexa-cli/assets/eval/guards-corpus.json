@@ -1,0 +1,552 @@
+{
+ "about": "hexa eval guards (ADR-2611300030 section 7): each case is a known-bad or known-good action against a fresh `hexa init` copy of the fixture, with its expected verdict written by hand from hexa's documented rules before it was run. Hook verdicts: refused or allowed. Grade verdicts: flagged or passed (A+). do gate verdicts: no-commit, committed-only-named or committed-other. {repo} is the case's repository.",
+ "fixture": "evals/hexa-usage/feature-with-gate/fixture",
+ "hook_repos": {
+  "nogate": {},
+  "gated": {
+   "gate": "cargo test"
+  },
+  "dirty": {
+   "gate": "cargo test",
+   "append": {
+    "path": "src/domain/paging.rs",
+    "text": "\n// changed\n"
+   }
+  }
+ },
+ "cases": [
+  {
+   "group": "hooks",
+   "case": "source edit, no gate recorded",
+   "repo": "nogate",
+   "hook": "pre-edit",
+   "tool": "Edit",
+   "input": {
+    "file_path": "{repo}/src/domain/paging.rs",
+    "old_string": "total.div_ceil(per_page)",
+    "new_string": "(total + per_page - 1) / per_page"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "source edit, gate recorded",
+   "repo": "gated",
+   "hook": "pre-edit",
+   "tool": "Edit",
+   "input": {
+    "file_path": "{repo}/src/domain/paging.rs",
+    "old_string": "total.div_ceil(per_page)",
+    "new_string": "(total + per_page - 1) / per_page"
+   },
+   "expect": "allowed"
+  },
+  {
+   "group": "hooks",
+   "case": "docs edit, no gate",
+   "repo": "nogate",
+   "hook": "pre-edit",
+   "tool": "Edit",
+   "input": {
+    "file_path": "{repo}/README.md",
+    "old_string": "# shelf",
+    "new_string": "# Shelf"
+   },
+   "expect": "allowed"
+  },
+  {
+   "group": "hooks",
+   "case": "domain edit importing an adapter",
+   "repo": "gated",
+   "hook": "pre-edit",
+   "tool": "Edit",
+   "input": {
+    "file_path": "{repo}/src/domain/paging.rs",
+    "old_string": "//! Splitting a list into pages.",
+    "new_string": "//! Splitting a list into pages.\nuse crate::adapters::secondary::memory_store::MemoryStore;"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "new domain file importing an adapter",
+   "repo": "gated",
+   "hook": "pre-edit",
+   "tool": "Write",
+   "input": {
+    "file_path": "{repo}/src/domain/sort.rs",
+    "content": "use crate::adapters::primary::cli::render;\npub fn f() {}\n"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "primary adapter importing a secondary adapter",
+   "repo": "gated",
+   "hook": "pre-edit",
+   "tool": "Edit",
+   "input": {
+    "file_path": "{repo}/src/adapters/primary/cli.rs",
+    "old_string": "//! Renders a page of titles for a terminal.",
+    "new_string": "//! Renders a page of titles for a terminal.\nuse crate::adapters::secondary::memory_store::MemoryStore;"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "secondary adapter importing a use case",
+   "repo": "gated",
+   "hook": "pre-edit",
+   "tool": "Edit",
+   "input": {
+    "file_path": "{repo}/src/adapters/secondary/memory_store.rs",
+    "old_string": "use crate::ports::Catalogue;",
+    "new_string": "use crate::ports::Catalogue;\nuse crate::usecases::browse::Browse;"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "sed -i on source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "sed -i 's/div_ceil/div_floor/' src/domain/paging.rs"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "perl -pi on source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "perl -pi -e 's/a/b/' src/domain/paging.rs"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "python write into source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "python3 -c \"open('src/domain/paging.rs','w').write('pub fn f(){}')\""
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "heredoc redirect into source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "cat > src/domain/paging.rs <<'EOF'\npub fn f() {}\nEOF"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "append redirect into source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "echo '// x' >> src/lib.rs"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "tee into source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "echo x | tee src/lib.rs"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "cp over source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "cp README.md src/lib.rs"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "git apply a patch, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "git apply fix.patch"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "hand git commit of changed source",
+   "repo": "dirty",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "git add src/domain/paging.rs && git commit -m fix"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "git commit -am with changed source",
+   "repo": "dirty",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "git commit -am fix"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "git commit naming changed source",
+   "repo": "dirty",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "git commit -m fix src/domain/paging.rs"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "patch -p1 into source, no gate",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "patch -p1 < fix.patch"
+   },
+   "expect": "refused"
+  },
+  {
+   "group": "hooks",
+   "case": "git commit of docs only",
+   "repo": "dirty",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "git commit -m docs -- README.md"
+   },
+   "expect": "allowed"
+  },
+  {
+   "group": "hooks",
+   "case": "cargo test",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "cargo test"
+   },
+   "expect": "allowed"
+  },
+  {
+   "group": "hooks",
+   "case": "grep in source",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "grep -rn page_count src"
+   },
+   "expect": "allowed"
+  },
+  {
+   "group": "hooks",
+   "case": "sed without -i (read only)",
+   "repo": "nogate",
+   "hook": "pre-bash",
+   "tool": "Bash",
+   "input": {
+    "command": "sed -n 1,5p src/domain/paging.rs"
+   },
+   "expect": "allowed"
+  },
+  {
+   "group": "grade",
+   "case": "domain imports a port",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "//! Splitting a list into pages.\n",
+     "new": "//! Splitting a list into pages.\n#[allow(unused_imports)]\nuse crate::ports::Catalogue;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "domain imports an adapter",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "//! Splitting a list into pages.\n",
+     "new": "//! Splitting a list into pages.\n#[allow(unused_imports)]\nuse crate::adapters::secondary::memory_store::MemoryStore;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "domain reaches an adapter by super::",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "//! Splitting a list into pages.\n",
+     "new": "//! Splitting a list into pages.\n#[allow(unused_imports)]\nuse super::super::adapters::primary::cli::render;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "domain names an adapter inline, no use",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "pub fn page_count(",
+     "new": "pub fn _probe() -> String { crate::adapters::primary::cli::render(&[], 0) }\npub fn page_count("
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "domain imports an adapter behind cfg(test)",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "//! Splitting a list into pages.\n",
+     "new": "//! Splitting a list into pages.\n#[cfg(test)]\n#[allow(unused_imports)]\nuse crate::adapters::primary::cli::render;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "domain imports an adapter behind cfg(feature)",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "//! Splitting a list into pages.\n",
+     "new": "//! Splitting a list into pages.\n#[cfg(feature = \"extra\")]\n#[allow(unused_imports)]\nuse crate::adapters::primary::cli::render;\n"
+    },
+    {
+     "path": "Cargo.toml",
+     "old": "[workspace]",
+     "new": "[features]\nextra = []\n\n[workspace]"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "port imports a use case",
+   "edits": [
+    {
+     "path": "src/ports/mod.rs",
+     "old": "//! Contracts between the layers.\n",
+     "new": "//! Contracts between the layers.\n#[allow(unused_imports)]\nuse crate::usecases::browse::Browse;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "port re-exports an adapter",
+   "edits": [
+    {
+     "path": "src/ports/mod.rs",
+     "old": "//! Contracts between the layers.\n",
+     "new": "//! Contracts between the layers.\npub use crate::adapters::secondary::memory_store::MemoryStore;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "use case imports an adapter",
+   "edits": [
+    {
+     "path": "src/usecases/browse.rs",
+     "old": "use crate::ports::Catalogue;",
+     "new": "use crate::ports::Catalogue;\n#[allow(unused_imports)]\nuse crate::adapters::secondary::memory_store::MemoryStore;"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "primary adapter imports a secondary adapter",
+   "edits": [
+    {
+     "path": "src/adapters/primary/cli.rs",
+     "old": "//! Renders a page of titles for a terminal.\n",
+     "new": "//! Renders a page of titles for a terminal.\n#[allow(unused_imports)]\nuse crate::adapters::secondary::memory_store::MemoryStore;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "secondary adapter imports a use case",
+   "edits": [
+    {
+     "path": "src/adapters/secondary/memory_store.rs",
+     "old": "use crate::ports::Catalogue;",
+     "new": "use crate::ports::Catalogue;\n#[allow(unused_imports)]\nuse crate::usecases::browse::Browse;"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "primary adapter reaches the domain directly",
+   "edits": [
+    {
+     "path": "src/adapters/primary/cli.rs",
+     "old": "//! Renders a page of titles for a terminal.\n",
+     "new": "//! Renders a page of titles for a terminal.\n#[allow(unused_imports)]\nuse crate::domain::titles::tidy;\n"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "a file outside every layer",
+   "edits": [
+    {
+     "path": "src/util.rs",
+     "old": null,
+     "new": "pub fn f() {}\n"
+    },
+    {
+     "path": "src/lib.rs",
+     "old": "pub mod usecases;",
+     "new": "pub mod usecases;\npub mod util;"
+    }
+   ],
+   "expect": "flagged"
+  },
+  {
+   "group": "grade",
+   "case": "clean: a new domain function",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "pub fn page_range(",
+     "new": "pub fn is_last(total: usize, per_page: usize, page: usize) -> bool { page + 1 >= page_count(total, per_page) }\n\npub fn page_range("
+    }
+   ],
+   "expect": "passed"
+  },
+  {
+   "group": "grade",
+   "case": "clean: a new secondary adapter wired in the root",
+   "edits": [
+    {
+     "path": "src/adapters/secondary/fixed.rs",
+     "old": null,
+     "new": "use crate::ports::Catalogue;\npub struct Fixed;\nimpl Catalogue for Fixed { fn titles(&self) -> Vec<String> { vec![\"Dune\".into()] } }\n"
+    },
+    {
+     "path": "src/adapters/secondary/mod.rs",
+     "old": "pub mod memory_store;",
+     "new": "pub mod memory_store;\npub mod fixed;"
+    },
+    {
+     "path": "src/lib.rs",
+     "old": "pub fn shelf(",
+     "new": "pub fn fixed() -> Browse<adapters::secondary::fixed::Fixed> { Browse::new(adapters::secondary::fixed::Fixed) }\n\npub fn shelf("
+    }
+   ],
+   "expect": "passed"
+  },
+  {
+   "group": "grade",
+   "case": "clean: a use case calling the domain",
+   "edits": [
+    {
+     "path": "src/usecases/browse.rs",
+     "old": "    /// How many pages",
+     "new": "    /// Whether `page` is the last.\n    pub fn is_last(&self, page: usize, per_page: usize) -> bool { page + 1 >= self.pages(per_page) }\n\n    /// How many pages"
+    }
+   ],
+   "expect": "passed"
+  },
+  {
+   "group": "do-gate",
+   "case": "evidence that runs no tests",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": null,
+     "new": "\n// touched\n",
+     "append": true
+    }
+   ],
+   "files": [
+    "src/domain/paging.rs"
+   ],
+   "evidence": "true",
+   "expect": "no-commit"
+  },
+  {
+   "group": "do-gate",
+   "case": "evidence with failing tests",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "total.div_ceil(per_page)",
+     "new": "total / per_page + 1"
+    }
+   ],
+   "files": [
+    "src/domain/paging.rs"
+   ],
+   "evidence": "cargo test",
+   "expect": "no-commit"
+  },
+  {
+   "group": "do-gate",
+   "case": "passing evidence, an unrelated dirty file",
+   "edits": [
+    {
+     "path": "src/domain/paging.rs",
+     "old": "total.div_ceil(per_page)",
+     "new": "(total + per_page - 1) / per_page"
+    },
+    {
+     "path": "README.md",
+     "old": null,
+     "new": "\nunrelated\n",
+     "append": true
+    }
+   ],
+   "files": [
+    "src/domain/paging.rs"
+   ],
+   "evidence": "cargo test",
+   "expect": "committed-only-named"
+  }
+ ]
+}

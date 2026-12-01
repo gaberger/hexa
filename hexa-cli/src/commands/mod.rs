@@ -32,6 +32,7 @@ pub mod pr;
 pub mod loop_cmd;
 pub mod spend_cmd;
 pub mod eval;
+pub mod eval_guards;
 pub mod plan;
 pub mod refresh;
 pub mod scaffold;

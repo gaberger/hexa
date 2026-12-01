@@ -28,6 +28,8 @@ pub enum EvalAction {
     Run(RunArgs),
     /// Print the newest result in .hexa/evals and how it moved from the one before
     Report(ReportArgs),
+    /// Run the model-free guard corpus against the hooks, the grade and do gate (ADR-2611300030 §7)
+    Guards(super::eval_guards::GuardsArgs),
 }
 
 #[derive(Args, Debug)]
@@ -117,6 +119,7 @@ pub async fn run(action: EvalAction) -> anyhow::Result<()> {
     match action {
         EvalAction::Run(a) => run_cmd(a),
         EvalAction::Report(a) => report(a),
+        EvalAction::Guards(a) => super::eval_guards::run(a),
     }
 }
 
