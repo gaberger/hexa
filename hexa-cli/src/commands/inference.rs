@@ -798,6 +798,15 @@ async fn list_providers() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Every endpoint tested answered, or the ones that did not, named.
+fn all_answered(failed: &[String]) -> anyhow::Result<()> {
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!("{} endpoint(s) did not answer: {}", failed.len(), failed.join(", "))
+    }
+}
+
 async fn test_provider(target: Option<&str>, all: bool) -> anyhow::Result<()> {
 
     // ── --all: calibrate every uncalibrated provider ────────────────────────
@@ -819,6 +828,7 @@ async fn test_provider(target: Option<&str>, all: bool) -> anyhow::Result<()> {
 
         println!("{} Found {} uncalibrated provider(s)", "→".cyan(), uncalibrated.len());
         println!();
+        let mut failed = Vec::new();
 
         for p in &uncalibrated {
             let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("?");
@@ -826,10 +836,12 @@ async fn test_provider(target: Option<&str>, all: bool) -> anyhow::Result<()> {
             let url_val = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
             let mdl = extract_primary_model(p.get("model"));
             println!("{}", format!("── Calibrating {} ({}) ──", id, ptype).cyan());
-            test_single_provider(id, url_val, ptype, &mdl).await?;
+            if test_single_provider(id, url_val, ptype, &mdl).await.is_err() {
+                failed.push(id.to_string());
+            }
             println!();
         }
-        return Ok(());
+        return all_answered(&failed);
     }
 
     let Some(target) = target else {
@@ -878,15 +890,18 @@ async fn test_provider(target: Option<&str>, all: bool) -> anyhow::Result<()> {
 
         if matches.len() > 1 {
             println!("{} {} provider(s) match '{}' — calibrating all:", "→".cyan(), matches.len(), target);
+            let mut failed = Vec::new();
             for p in &matches {
                 let id = p.get("id").and_then(|v| v.as_str()).unwrap_or("?");
                 let ptype = p.get("provider").and_then(|v| v.as_str()).unwrap_or("");
                 let url_val = p.get("url").and_then(|v| v.as_str()).unwrap_or("");
                 let mdl = extract_primary_model(p.get("model"));
                 println!("  • {} ({})", id, ptype);
-                test_single_provider(id, url_val, ptype, &mdl).await?;
+                if test_single_provider(id, url_val, ptype, &mdl).await.is_err() {
+                    failed.push(id.to_string());
+                }
             }
-            return Ok(());
+            return all_answered(&failed);
         }
 
         matches.into_iter().next().map(|p| {
@@ -901,10 +916,9 @@ async fn test_provider(target: Option<&str>, all: bool) -> anyhow::Result<()> {
     };
 
     let Some(record) = record else {
-        println!("  {} No provider found for '{}' — trying as direct URL", "!".yellow(), target);
-        let ptype = if target.contains("openrouter") { "openrouter" } else { "ollama" };
-        test_single_provider(target, target, ptype, "").await?;
-        return Ok(());
+        anyhow::bail!(
+            "no endpoint is registered as '{target}', and it is not a URL: `hexa config inference list` shows the ids"
+        );
     };
 
     test_single_provider(&record.id, &record.url, &record.provider_type, &record.model).await
@@ -930,215 +944,59 @@ fn extract_primary_model(val: Option<&serde_json::Value>) -> String {
     }
 }
 
+/// Will `hexa do` reach this endpoint? The endpoint's own credential goes on
+/// the probe and on one chat completion to its model, and the answer is the
+/// exit code: an endpoint that cannot be reached is an `Err`, never a printed
+/// warning under exit 0 (ADR-2609121710 §2, §3).
 async fn test_single_provider(id: &str, url: &str, provider_type: &str, model_name: &str) -> anyhow::Result<()> {
-    let http_infer = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()?;
-
-    // ── OpenRouter / OpenAI-compatible calibration ────────────────────────
-    if provider_type == "openrouter" || (url.contains("openrouter.ai") && !url.contains(":11434")) {
-        let api_key = std::env::var("OPENROUTER_API_KEY").ok()
-            .filter(|k| !k.is_empty())
-            .or_else(|| {
-                tokio::task::block_in_place(|| {
-                    tokio::runtime::Handle::current().block_on(async {
-                        std::env::var("OPENROUTER_API_KEY").ok().map(serde_json::Value::String)
-                            .and_then(|v| v.get("value").and_then(|s| s.as_str()).map(|s| s.to_string()))
-                            .filter(|s| !s.is_empty())
-                    })
-                })
-            });
-
-        let Some(api_key) = api_key else {
-            println!("  {} OPENROUTER_API_KEY not set — cannot calibrate", "✗".red());
-            println!("  Set it: hexa secrets set OPENROUTER_API_KEY sk-or-...");
-            return Ok(());
-        };
-
-        let model = if !model_name.is_empty() {
-            model_name.to_string()
-        } else {
-            "openai/gpt-4o-mini".to_string()
-        };
-        println!("  {} Sending test inference to {} via {}...", "→".cyan(), model, url);
-
-        let chat_url = format!("{}/chat/completions", url.trim_end_matches('/'));
-        let test_body = serde_json::json!({
-            "model": model,
-            "messages": [{"role": "user", "content": "Reply with only the word 'ok'."}],
-            "max_tokens": 16,
-        });
-
-        let start = std::time::Instant::now();
-        let result = http_infer
-            .post(&chat_url)
-            .header("Authorization", format!("Bearer {}", api_key))
-            .header("Content-Type", "application/json")
-            .json(&test_body)
-            .send()
-            .await;
-
-        let latency_ms = start.elapsed().as_millis() as u64;
-
-        match result {
-            Ok(resp) if resp.status().is_success() => {
-                let body: serde_json::Value = resp.json().await.unwrap_or_default();
-                let reply = body
-                    .get("choices").and_then(|c| c.get(0))
-                    .and_then(|c| c.get("message")).and_then(|m| m.get("content"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_lowercase();
-                let reply_ok = !reply.is_empty();
-
-                let latency_bonus: f32 = if latency_ms < 3_000 { 0.15 }
-                    else if latency_ms < 8_000 { 0.08 }
-                    else if latency_ms < 20_000 { 0.02 }
-                    else { -0.05 };
-                let sanity_bonus: f32 = if reply_ok { 0.15 } else { 0.0 };
-                let quality_score = (0.70_f32 + latency_bonus + sanity_bonus).clamp(0.0, 1.0);
-
-                println!("  {} {} responded in {}ms — reply: {:?}", "✓".green(), model, latency_ms, reply);
-                println!("  {} quality_score = {:.2}  (latency: {:+.2}, sanity: {:+.2})",
-                    "ℹ".cyan(), quality_score, latency_bonus, sanity_bonus);
-
-                // Persist the score to the registry file (ADR-2608241500 P6.2).
-                let mut all = hexa_infer::endpoints().load();
-                match all.iter_mut().find(|e| e.id == id) {
-                    Some(e) => {
-                        e.quality_score = quality_score;
-                        e.status = "healthy".to_string();
-                        e.health_checked_at = chrono::Utc::now().to_rfc3339();
-                        match hexa_infer::endpoints().save(&all) {
-                            Ok(()) => println!("  {} Calibration saved", "✓".green()),
-                            Err(e) => println!("  {} Could not save calibration: {}", "!".yellow(), e),
-                        }
-                    }
-                    None => println!(
-                        "  {} '{}' is not in the registry — score not saved",
-                        "!".yellow(),
-                        id
-                    ),
-                }
-            }
-            Ok(resp) => {
-                let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
-                println!("  {} {} returned HTTP {} — {}", "!".yellow(), model, status,
-                    body.chars().take(200).collect::<String>());
-            }
-            Err(e) => {
-                println!("  {} Inference failed: {}", "✗".red(), e);
-            }
-        }
-        return Ok(());
+    let mut all = hexa_infer::endpoints().load();
+    // The registered record carries the key reference; a bare URL has none.
+    let endpoint = all.iter().find(|e| e.id == id).cloned().unwrap_or_else(|| hexa_infer::Endpoint {
+        id: id.to_string(),
+        url: url.to_string(),
+        provider: provider_type.to_string(),
+        model: model_name.to_string(),
+        ..Default::default()
+    });
+    let mut endpoint = endpoint;
+    if endpoint.model.is_empty() {
+        endpoint.model = model_name.to_string();
     }
+    println!("  {} Sending one chat completion to {} ({})...", "→".cyan(), endpoint.id, endpoint.url);
 
-    // ── Ollama calibration ─────────────────────────────────────────────────
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()?;
-
-    let ollama_url = format!("{}/api/tags", url.trim_end_matches('/'));
-    println!("  {} GET {}", "→".cyan(), ollama_url);    match http.get(&ollama_url).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            println!("  {} Ollama responding at {}", "✓".green(), url);
-            // Collect local models sorted smallest-first so the probe uses the
-            // quickest-to-load model rather than the largest one.
-            let mut local_models: Vec<(u64, String)> = Vec::new();
-            if let Ok(body) = resp.json::<serde_json::Value>().await {
-                if let Some(models) = body.get("models").and_then(|m| m.as_array()) {
-                    println!("  {} {} model(s) available:", "ℹ".cyan(), models.len());
-                    for m in models {
-                        let name = m.get("name").and_then(|n| n.as_str()).unwrap_or("?");
-                        let size = m.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
-                        let gb = size as f64 / 1_073_741_824.0;
-                        let is_local = m.get("remote_model").is_none() && size > 0;
-                        if is_local {
-                            local_models.push((size, name.to_string()));
-                        }
-                        println!("    - {} ({:.1}GB){}", name, gb,
-                            if !is_local { " [cloud]" } else { "" });
-                    }
-                }
-            }
-            local_models.sort_by_key(|(size, _)| *size);
-            // Prefer the registered model for this endpoint; fall back to smallest local model
-            let test_model_opt = if !model_name.is_empty() {
-                Some(model_name.to_string())
-            } else {
-                local_models.into_iter().next().map(|(_, n)| n)
-            };
-
-            // Quick inference test using the endpoint's registered model (or smallest if unset)
-            if let Some(ref test_model) = test_model_opt {
-                println!();
-                println!("  {} Running inference test with {}...", "→".cyan(), test_model);
-                let chat_url = format!("{}/api/chat", url.trim_end_matches('/'));
-                let test_body = serde_json::json!({
-                    "model": test_model,
-                    "messages": [{"role": "user", "content": "Reply with just the word 'ok'"}],
-                    "stream": false,
-                });
-
-                let start = std::time::Instant::now();
-                match http_infer.post(&chat_url).json(&test_body).send().await {
-                    Ok(resp) if resp.status().is_success() => {
-                        let latency = start.elapsed().as_millis();
-                        println!("  {} Inference OK — {} responded in {}ms", "✓".green(), test_model, latency);
-                        println!();
-                        println!("  Use with hexa-agent:");
-                        println!("    HEXA_OLLAMA_HOST={} HEXA_OLLAMA_MODEL={} hexa-agent --project-dir .", url, test_model);
-                    }
-                    Ok(resp) => {
-                        let status = resp.status();
-                        let body = resp.text().await.unwrap_or_default();
-                        println!("  {} Inference returned {} — {}", "!".yellow(), status, body.chars().take(200).collect::<String>());
-                    }
-                    Err(e) => {
-                        println!("  {} Inference failed: {}", "✗".red(), e);
-                    }
-                }
-            } else {
-                println!();
-                println!("  {} No local models found — pull one with: ollama pull qwen3.5:27b", "!".yellow());
-            }
-        }
-        Ok(resp) => {
-            println!("  {} Ollama returned HTTP {} at {}", "!".yellow(), resp.status(), ollama_url);
-            // Try OpenAI-compatible /v1/models as fallback
-            let oai_url = format!("{}/v1/models", url.trim_end_matches('/'));
-            println!("  {} GET {}", "→".cyan(), oai_url);
-            match http.get(&oai_url).send().await {
-                Ok(r) if r.status().is_success() => {
-                    println!("  {} OpenAI-compatible API at {}", "✓".green(), url);
-                }
-                Ok(r) => {
-                    println!("  {} OpenAI endpoint returned HTTP {}", "!".yellow(), r.status());
-                }
-                Err(e) => {
-                    println!("  {} OpenAI endpoint failed: {}", "✗".red(), e);
-                }
-            }
-        }
+    let check = match hexa_infer::check_endpoint(&endpoint).await {
+        Ok(c) => c,
         Err(e) => {
-            println!("  {} Cannot reach {}: {}", "✗".red(), url, e);
-            println!();
-            println!("  Troubleshooting:");
-            if e.is_timeout() {
-                println!("    - Connection timed out (10s) — host may be unreachable");
-            } else if e.is_connect() {
-                println!("    - Connection refused — is Ollama running?");
-                println!("    - Ollama may be bound to localhost only. Fix with:");
-                println!("      OLLAMA_HOST=0.0.0.0 ollama serve");
-            } else {
-                println!("    - {}", e);
-            }
-            println!("    - Verify: curl {}/api/tags", url);
+            println!("  {} {}: {}", "✗".red(), endpoint.id, e);
+            anyhow::bail!("{} did not answer: {e}", endpoint.id);
         }
-    }
+    };
+    let latency_ms = check.round_trip.as_millis() as u64;
+    let latency_bonus: f32 = if latency_ms < 3_000 {
+        0.15
+    } else if latency_ms < 8_000 {
+        0.08
+    } else if latency_ms < 20_000 {
+        0.02
+    } else {
+        -0.05
+    };
+    let quality_score = (0.85_f32 + latency_bonus).clamp(0.0, 1.0);
+    println!("  {} {} answered in {}ms", "✓".green(), check.model, latency_ms);
 
+    // Persist the result to the registry file (ADR-2608241500 P6.2).
+    match all.iter_mut().find(|e| e.id == id) {
+        Some(e) => {
+            e.quality_score = quality_score;
+            e.status = "healthy".to_string();
+            e.health_checked_at = chrono::Utc::now().to_rfc3339();
+            match hexa_infer::endpoints().save(&all) {
+                Ok(()) => println!("  {} Saved: healthy, quality_score {:.2}", "✓".green(), quality_score),
+                Err(e) => println!("  {} Could not save the result: {}", "!".yellow(), e),
+            }
+        }
+        None => println!("  {} '{}' is not in the registry, so nothing was saved", "!".yellow(), id),
+    }
     Ok(())
 }
 

@@ -223,7 +223,14 @@ fn write_spec(root: &Path, spec: &Spec, amendments: Option<&[Value]>) -> anyhow:
             }
             serde_json::to_string_pretty(&Value::Object(file))?
         }
-        _ => serde_json::to_string_pretty(&WithAmendments { spec, amendments: &kept })?,
+        _ => {
+            let mut v = serde_json::to_value(WithAmendments { spec, amendments: &kept })?;
+            // A retirement is kept by every later write, as amendments are.
+            if let (Some(r), Some(o)) = (old.as_ref().and_then(|o| o.get("retired")), v.as_object_mut()) {
+                o.insert("retired".into(), r.clone());
+            }
+            serde_json::to_string_pretty(&v)?
+        }
     };
     std::fs::write(&p, text + "\n")?;
     Ok(())
@@ -824,6 +831,50 @@ pub fn seal(adr: &str) -> anyhow::Result<()> {
     save(&root, &spec)
 }
 
+/// A superseded or retired ADR's spec stops guarding its files
+/// (ADR-2611051850 §6): the record gains `retired`, its seals stay as
+/// history, and `spec verify` says "retired". A decision that still binds
+/// keeps its seal, so its status must say it no longer does.
+pub fn retire(adr: &str) -> anyhow::Result<()> {
+    let root = std::env::current_dir()?;
+    let a = find(&root, adr)?;
+    if !matches!(a.status.as_str(), "superseded" | "retired") {
+        anyhow::bail!(
+            "{} is {}: only a superseded or retired ADR's spec is retired, and a decision that still binds keeps its seal. \
+             Supersede it with the ADR that replaces it first",
+            a.id,
+            if a.status.is_empty() { "without a status" } else { a.status.as_str() }
+        );
+    }
+    let p = spec_path(&root, &a.id);
+    let text = std::fs::read_to_string(&p).map_err(|e| anyhow::anyhow!("{} has no spec to retire ({}: {e})", a.id, p.display()))?;
+    let mut raw: Value = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
+    let Some(obj) = raw.as_object_mut() else { anyhow::bail!("{}: a spec is an object", p.display()) };
+    if obj.contains_key("retired") {
+        println!("{} {} is already retired; nothing changed", "\u{25cb}".dimmed(), a.id);
+        return Ok(());
+    }
+    let files: Vec<String> = obj.get("sealed").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    obj.insert(
+        "retired".into(),
+        serde_json::json!({ "at": chrono::Utc::now().format("%Y-%m-%d").to_string(), "status": a.status }),
+    );
+    std::fs::write(&p, serde_json::to_string_pretty(&raw)? + "\n")?;
+    println!("{} {} retired: its spec no longer guards its tests", "\u{2713}".green(), a.id);
+    if files.is_empty() {
+        println!("  it sealed no files");
+    } else {
+        println!("  no longer guarded once this is committed: {}", files.join(", "));
+    }
+    println!("  commit it: git add {} && git commit -m '{}: retire its spec'", p.strip_prefix(&root).unwrap_or(&p).display(), a.id);
+    Ok(())
+}
+
+/// Whether a spec record is retired (ADR-2611051850 §6).
+fn is_retired(raw: Option<&Value>) -> bool {
+    raw.is_some_and(|r| r.get("retired").is_some())
+}
+
 /// The test files the scenarios name. In the `scenarios` shape a test may be a
 /// bare function name: its file is the scenario's `file`, else the one file
 /// under a `tests/` directory that declares it.
@@ -1054,6 +1105,10 @@ pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, loc
         // otherwise parse still guards its tests (ADR-2611081151 §1).
         let raw: Option<Value> =
             std::fs::read_to_string(spec_path(&root, &a.id)).ok().and_then(|t| serde_json::from_str(&t).ok());
+        if is_retired(raw.as_ref()) {
+            println!("  {} {} retired: its spec no longer guards its tests (ADR-2611051850 §6)", "\u{25cb}".dimmed(), a.id);
+            continue;
+        }
         let (text, spec) = match load_text(&root, &a.id) {
             Ok(Some(loaded)) => loaded,
             Ok(None) => {

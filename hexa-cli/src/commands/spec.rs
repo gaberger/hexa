@@ -115,6 +115,9 @@ pub enum SpecAction {
         #[arg(long)]
         by: Option<String>,
     },
+    /// Stop a superseded or retired ADR's spec guarding its files; verify
+    /// then says "retired" (ADR-2611051850 §6)
+    Retire { adr: String },
     /// Run each scenario's sealed test alone; drift fails (ADR-2610221540 §8)
     Verify {
         adr: Option<String>,
@@ -157,6 +160,7 @@ pub async fn run(action: SpecAction) -> anyhow::Result<()> {
         SpecAction::Amend { adr, reason, file, confirm, by } => {
             super::spec_ledger::amend(&adr, &reason, file.as_deref(), confirm.as_deref(), by.as_deref())
         }
+        SpecAction::Retire { adr } => super::spec_ledger::retire(&adr),
         SpecAction::Verify { adr, ci, prove, verbose, local } => {
             super::spec_ledger::verify(adr.as_deref(), ci, prove, verbose, local).await
         }

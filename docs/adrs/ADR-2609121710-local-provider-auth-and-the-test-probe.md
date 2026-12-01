@@ -4,6 +4,8 @@
 **Date:** 2026-09-12
 **Drivers:** registering a Tenstorrent vLLM server (gpt-oss-120b on :7000, bearer-protected) as a hexa provider on tt-quietbox. Three separate things stood between `hexa config inference add` and a working local model, and none of them said so.
 
+**Built:** decision 3 and the probe half of decision 2 on 2026-12-01, red at `9fc8890`, green at `bfaf5b8`: `check_endpoint` in `hexa-infer/src/wiring.rs` sends the resolved credential on the models probe and on one chat completion, and a key reference that does not resolve is a named error before anything is sent; `hexa config inference test` exits non-zero when the endpoint does not answer or the name is neither registered nor a URL. 8 tests. Still open from decision 2: at dispatch, an unresolved reference only logs a warning and the request goes out unauthenticated. The `--key-env` flag is moot, because `--key` now takes the variable's name.
+
 ## Context
 
 The server is a plain OpenAI-compatible endpoint that requires `Authorization: Bearer <key>`.
@@ -84,3 +86,6 @@ Checked against `main` at 43f5c5c. The decision stands, and no later ADR superse
 
 **Remaining work**, to queue: Decision 2's `--key-env` flag, the literal/reference split, and a named dispatch error for a reference that does not resolve. Decision 3's authenticated probe, chat round trip and exit code. The bearer-stub test from Implementation.
 
+## Gate
+
+`cargo test --no-fail-fast -p hexa-infer -p hexa-cli --test inference_test_probe --test inference_test_is_a_gate`: six probe tests against a stub server (credential on both requests, first advertised model, an unresolved reference named with nothing sent, a refused probe, a failed chat completion, no model to ask) and two that the CLI exits non-zero (decisions 2 and 3).

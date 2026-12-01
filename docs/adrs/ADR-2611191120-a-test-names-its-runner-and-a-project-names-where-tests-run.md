@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-19 Accepted: Accepted under the owner's standing instruction (gary: always accept the ADRs and specs, and land the work); recorded by the implementing agent on his behalf, 2026-11-19
 **Date:** 2026-11-19
+**Built:** proven by its recorded gate passing on 2026-12-01 at `15be72b` (`hexa adr gates --record-built`).
 **Drivers:** Running strata (Rust and TypeScript) through hexa's lifecycle on 2026-11-19. Its console is tested in vitest and its gates are bash scripts, and it builds only on its build servers. Filed as gaberger/hexa#66 (https://github.com/gaberger/hexa/issues/66). This ADR decides items 1 to 3. The issue's related defects are not decided here.
 **Supersedes:** none. Amends ADR-2611161600 §2 (the Cargo.toml refusal at `spec draft` and `spec accept`) and ADR-2611081151 §5 (the runners the evidence reader knows).
 
@@ -103,3 +104,7 @@ The contract for a remote template:
 - **§3 holds for red too.** `spec red` and `spec verify --prove` ran the template from the local checkout of the red commit, so a relative template ran that commit's copy of the runner script. In strata, `ci/remote-gate.sh` at the red commit predated `--commit` and refused, and no server saw the run. Under `test.remote` both now run the template from the repository root, and the runner checks the commit out on its side. The runner script is the project's infrastructure, not part of the commit under test.
 - **Nothing is checked out here under `test.remote`.** No worktree under `target/hexa-prove`, and no `target/` at all. Whether a test is in the red commit is asked of git (`git cat-file -e <sha>:<file>`): `spec red` refuses a test that is not there, and `--prove` names a test written after its red commit and tells you to prove it with `--local`, as before. A test is planned from the root's copy of its file. The gate is `hexa-cli/tests/remote_runs_from_the_repository_root.rs`.
 - **Not done.** `runner_ran` still takes any output containing the full commit id as proof the runner ran it, so a refusal that echoes its arguments is reported as lost markers rather than "did not run this commit". A line printed by hexa's batch script from inside the checkout (the tag and `git rev-parse HEAD`) would close it.
+
+## Addendum, 2026-12-01: the runner proves the commit from inside the checkout
+
+- **The open item above is closed.** `batch_script_for` prints `hexa-batch:<tag>:head:<the checkout's HEAD>` before any command, built by `printf` from its parts, and `runner_ran` accepts only that line for this run's tag and the commit sent. A runner that refuses and echoes its arguments, or names the commit while testing another, now fails as "does not name commit", not as lost markers. Red at `b8d5c30`, green at `f6bf3c6`. The gate is `hexa-core/tests/runner_ran_reads_the_checkout.rs`.

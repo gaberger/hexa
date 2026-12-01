@@ -394,3 +394,46 @@ fn type_name(e: &Event) -> &'static str {
 pub fn run_started(thread_id: &str, run_id: &str) -> Event {
     Event::RunStarted { thread_id: thread_id.to_string(), run_id: run_id.to_string(), protocol_version: Some(PROTOCOL_VERSION.to_string()), parent_run_id: None }
 }
+
+/// A run's usage, from the spend ledger's rows (ADR-2611161830 §7): the call
+/// rows this process wrote since `since`, one [`TokenUsage`] per model, in
+/// the protocol's accounting. The ledger's `input_tokens` leave out the cache
+/// (the provider's convention), so the input total here adds the cache reads
+/// and writes back in, and reports them as its parts. A cache count is sent
+/// only when a row recorded one. A row with no tokens says nothing and is
+/// left out; the per-run summary rows (`"kind":"run"`) repeat their calls and
+/// are left out too. `None` when nothing was spent: absent, never zero.
+///
+/// The provider is not named: the ledger records the model, and only the
+/// inference crate may name a provider.
+pub fn usage_of(rows: &[Value], pid: u32, since: chrono::DateTime<chrono::Utc>) -> Option<Vec<TokenUsage>> {
+    let n = |r: &Value, k: &str| r.get(k).and_then(Value::as_u64);
+    let mut by_model: std::collections::BTreeMap<String, TokenUsage> = std::collections::BTreeMap::new();
+    for r in rows {
+        if r.get("kind").is_some() || n(r, "pid") != Some(u64::from(pid)) {
+            continue;
+        }
+        let Some(ts) = r.get("ts").and_then(Value::as_str).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()) else { continue };
+        if ts < since {
+            continue;
+        }
+        let (input, output) = (n(r, "input_tokens").unwrap_or(0), n(r, "output_tokens").unwrap_or(0));
+        let (read, write) = (n(r, "cache_read_tokens"), n(r, "cache_write_tokens"));
+        if input + output + read.unwrap_or(0) + write.unwrap_or(0) == 0 {
+            continue;
+        }
+        let model = r.get("model").and_then(Value::as_str).unwrap_or("unknown").to_string();
+        let u = by_model.entry(model.clone()).or_insert_with(|| TokenUsage { model: Some(model), ..TokenUsage::default() });
+        let all_in = input + read.unwrap_or(0) + write.unwrap_or(0);
+        u.input_tokens = Some(u.input_tokens.unwrap_or(0) + all_in);
+        u.output_tokens = Some(u.output_tokens.unwrap_or(0) + output);
+        u.total_tokens = Some(u.total_tokens.unwrap_or(0) + all_in + output);
+        if let Some(c) = read {
+            u.cached_input_tokens = Some(u.cached_input_tokens.unwrap_or(0) + c);
+        }
+        if let Some(c) = write {
+            u.cache_write_input_tokens = Some(u.cache_write_input_tokens.unwrap_or(0) + c);
+        }
+    }
+    (!by_model.is_empty()).then(|| by_model.into_values().collect())
+}

@@ -413,7 +413,7 @@ async fn run_remote_full(
     let n = run_tag();
     let full = remote_command(template, commit, &batch_script_for(&n, commit, &cmds))?;
     let (_, out) = crate::direct_exec::run_runner_template(&full, dir).await;
-    if !runner_ran(&out, commit) {
+    if !runner_ran(&out, &n, commit) {
         return Err(format!(
             "runner failure: the remote runner's output does not name commit {commit}, so it is not known to have run it \
              (unreachable, or it checked out something else). Nothing was run here instead. Its last lines:\n{}",

@@ -129,6 +129,20 @@ impl std::fmt::Display for FrontierError {
     }
 }
 
+/// What one frontier call may do (ADR-2610161730 §1). Every call names one;
+/// none runs with permissions skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// A completion: no tools at all.
+    Complete,
+    /// A reviewer: it reads the tree and changes nothing.
+    Review,
+    /// An edit: `target` (a path, or a glob such as `src/lib/**`) and each
+    /// `extra` path may be written, and `evidence` is the one shell command
+    /// it may run.
+    Edit { target: String, extra: Vec<String>, evidence: String },
+}
+
 /// The frontier agent (`claude -p`): given a prompt and a working tree, it
 /// works and answers. The budget, the process, and recording what it cost are
 /// the adapter's; the loops only ask.
@@ -156,6 +170,21 @@ pub trait Frontier: Send + Sync {
     ) -> Result<String, FrontierError> {
         let _ = task_turns;
         self.run(prompt, cwd, timeout, source).await
+    }
+
+    /// [`Frontier::run_capped`] held to `scope` (ADR-2610161730 §1). An
+    /// adapter with no permission model of its own runs as `run_capped` does.
+    async fn run_scoped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: std::time::Duration,
+        source: &str,
+        task_turns: Option<u32>,
+        scope: &Scope,
+    ) -> Result<String, FrontierError> {
+        let _ = scope;
+        self.run_capped(prompt, cwd, timeout, source, task_turns).await
     }
 
     /// The same agent, pinned to `model`. An adapter that cannot choose a model

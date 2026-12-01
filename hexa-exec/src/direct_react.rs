@@ -1471,7 +1471,14 @@ pub async fn claude_attempts(
         std::env::var("CLAUDE_TIMEOUT_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(300),
     );
 
-    match agent.run_capped(&prompt, repo_root, timeout, "react", task.max_steps.map(|s| s.max(1))).await {
+    // The delegate edits the task's file and the files named with it, and
+    // runs only the evidence (ADR-2610161730 §1).
+    let scope = crate::ports::Scope::Edit {
+        target: task.file.clone(),
+        extra: task.also.clone(),
+        evidence: task.evidence.clone(),
+    };
+    match agent.run_scoped(&prompt, repo_root, timeout, "react", task.max_steps.map(|s| s.max(1)), &scope).await {
         // claude finished (or errored); the evidence gate decides. Its usage
         // and cost were recorded by the adapter either way: they were spent.
         Ok(_) => {}

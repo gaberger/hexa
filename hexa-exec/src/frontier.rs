@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::ports::{Frontier, FrontierError, SpendLog};
+use crate::ports::{Frontier, FrontierError, Scope, SpendLog};
 use hexa_core::ports::run_cost::{outcome_of_subtype, Outcome, RunCaps};
 
 /// The arguments that make `claude -p` report its usage.
@@ -32,17 +32,19 @@ fn claude_binary() -> String {
     std::env::var("HEXA_CLAUDE_BINARY").unwrap_or_else(|_| "claude".to_string())
 }
 
-/// The arguments of one `claude -p` call. With a model, `--model` pins the
-/// run to the model the operator named instead of the CLI's default.
+/// The arguments of one `claude -p` call, as a completion. With a model,
+/// `--model` pins the run to the model the operator named.
 #[cfg(test)]
 fn claude_args(model: Option<&str>, prompt: &str) -> Vec<String> {
-    claude_args_capped(model, None, prompt)
+    claude_args_capped(model, None, &Scope::Complete, prompt)
 }
 
 /// [`claude_args`] with `--max-turns` and `--max-budget-usd` (ADR-2611300700
-/// §4). hexa adds nothing about caching: the CLI manages its own.
-fn claude_args_capped(model: Option<&str>, caps: Option<RunCaps>, prompt: &str) -> Vec<String> {
-    let mut args = vec!["-p".to_string()];
+/// §4) and the call's scope (ADR-2610161730 §1). hexa adds nothing about
+/// caching: the CLI manages its own. The prompt follows `-p` at once, ahead
+/// of `--tools` and `--allowedTools`, which take every word after them.
+fn claude_args_capped(model: Option<&str>, caps: Option<RunCaps>, scope: &Scope, prompt: &str) -> Vec<String> {
+    let mut args = vec!["-p".to_string(), prompt.to_string()];
     args.extend(OUTPUT_JSON.iter().map(|a| a.to_string()));
     if let Some(m) = model {
         args.push("--model".to_string());
@@ -51,13 +53,124 @@ fn claude_args_capped(model: Option<&str>, caps: Option<RunCaps>, prompt: &str) 
     if let Some(c) = caps {
         args.extend(c.args());
     }
-    args.push("--dangerously-skip-permissions".to_string());
-    args.push(prompt.to_string());
+    args.extend(scope_args(scope));
     args
+}
+
+/// The flags that hold a call to `scope`: anything not allowed is denied,
+/// never prompted, and nothing is skipped (ADR-2610161730 §1).
+fn scope_args(scope: &Scope) -> Vec<String> {
+    let mut args = vec!["--permission-mode".to_string(), "dontAsk".to_string(), "--tools".to_string()];
+    let read = ["Read", "Grep", "Glob"].map(str::to_string);
+    match scope {
+        Scope::Complete => args.push(String::new()),
+        Scope::Review => {
+            args.push(read.join(","));
+            args.push("--allowedTools".to_string());
+            args.push(read.join(","));
+        }
+        Scope::Edit { target, extra, evidence } => {
+            args.push("Read,Grep,Glob,Edit,Write,Bash".to_string());
+            let mut rules: Vec<String> = read.to_vec();
+            for p in std::iter::once(target).chain(extra) {
+                rules.push(format!("Edit({p})"));
+                rules.push(format!("Write({p})"));
+            }
+            for c in evidence_commands(evidence) {
+                rules.push(format!("Bash({c})"));
+            }
+            args.push("--allowedTools".to_string());
+            args.push(rules.join(","));
+        }
+    }
+    args
+}
+
+/// The evidence, word for word, and each command of a chain in it: the CLI
+/// judges a chained command one part at a time.
+fn evidence_commands(evidence: &str) -> Vec<String> {
+    let mut out = vec![evidence.trim().to_string()];
+    for part in evidence.split("&&").flat_map(|p| p.split("||")).flat_map(|p| p.split(';')) {
+        let part = part.trim().to_string();
+        if !part.is_empty() && !out.contains(&part) {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// The run ticket the repository's hooks read while an edit runs
+/// (ADR-2610161730 §2), removed when dropped: after a pass, a failure or a
+/// timeout alike. A ticket a crash left names a dead pid.
+struct Ticket {
+    path: Option<std::path::PathBuf>,
+}
+
+impl Ticket {
+    fn open(cwd: &Path, run_id: &str, target: &str, extra: &[String]) -> Ticket {
+        let git_dir = std::process::Command::new("git")
+            .args(["rev-parse", "--absolute-git-dir"])
+            .current_dir(cwd)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|d| !d.is_empty());
+        let Some(git_dir) = git_dir else { return Ticket { path: None } };
+        let dir = Path::new(&git_dir).join("hexa").join("runs");
+        let path = dir.join(format!("{run_id}.json"));
+        let body = serde_json::json!({
+            "target": target,
+            "extra": extra,
+            "pid": std::process::id(),
+            "startedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, body.to_string()));
+        if let Err(e) = written {
+            tracing::warn!(path = %path.display(), error = %e, "could not write the run ticket");
+            return Ticket { path: None };
+        }
+        Ticket { path: Some(path) }
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if let Some(p) = &self.path {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// A fresh id for one delegate call.
+fn new_run_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("delegate-{}-{nanos:x}", std::process::id())
+}
+
+/// Whether `claude` refused the call because it does not know
+/// `--permission-mode dontAsk`: an older CLI exits non-zero naming the flag
+/// or its choices. Read from the call's own failure, not from a `--help`
+/// probe first, so a call costs one process and a double that answers every
+/// call alike still sees exactly the calls hexa makes.
+fn refuses_dont_ask(status_ok: bool, stderr: &str) -> bool {
+    !status_ok && (stderr.contains("dontAsk") || (stderr.contains("permission-mode") && (stderr.contains("invalid") || stderr.contains("choice"))))
+}
+
+/// What hexa says when the CLI cannot run on an allowlist.
+fn needs_dont_ask(binary: &str) -> FrontierError {
+    FrontierError::Spawn(format!(
+        "{binary} does not offer `--permission-mode dontAsk`. hexa runs every delegate on an allowlist, never with \
+         permissions skipped, and needs Claude Code 2.1.302 or later"
+    ))
 }
 
 /// One `claude -p` call: the budget asked first, the answer's usage recorded
 /// under `source`. `model` is passed as `--model` when given.
+#[cfg(test)]
 async fn run_claude(
     model: Option<&str>,
     caps: Option<RunCaps>,
@@ -67,7 +180,7 @@ async fn run_claude(
     source: &str,
     spend: &dyn SpendLog,
 ) -> Result<String, FrontierError> {
-    run_claude_with(&claude_binary(), model, caps, prompt, cwd, timeout, source, spend).await
+    run_claude_with(&claude_binary(), model, caps, &Scope::Complete, prompt, cwd, timeout, source, spend).await
 }
 
 /// [`run_claude`] on a named binary.
@@ -76,6 +189,7 @@ async fn run_claude_with(
     binary: &str,
     model: Option<&str>,
     caps: Option<RunCaps>,
+    scope: &Scope,
     prompt: &str,
     cwd: &Path,
     timeout: Duration,
@@ -84,8 +198,19 @@ async fn run_claude_with(
 ) -> Result<String, FrontierError> {
     // Refuse to spend when the project's daily budget is reached.
     spend.check_budget().map_err(FrontierError::OverBudget)?;
-    let fut = tokio::process::Command::new(binary)
-        .args(claude_args_capped(model, caps, prompt))
+    let mut cmd = tokio::process::Command::new(binary);
+    // An edit is visible to the repository's hooks: its run id, its target,
+    // and a ticket naming both while it runs (ADR-2610161730 §2).
+    let _ticket = match scope {
+        Scope::Edit { target, extra, .. } => {
+            let run_id = new_run_id();
+            cmd.env("HEXA_RUN_ID", &run_id).env("HEXA_TARGET_FILE", target);
+            Some(Ticket::open(cwd, &run_id, target, extra))
+        }
+        _ => None,
+    };
+    let fut = cmd
+        .args(claude_args_capped(model, caps, scope, prompt))
         // hexa's own prompt. The project's hooks run inside this claude and must
         // not treat it as a person's work: `route` once drafted workplans from the
         // harden reviewer prompts. `hexa hook` returns early when this is set.
@@ -107,6 +232,8 @@ async fn run_claude_with(
         .output();
     match tokio::time::timeout(timeout, fut).await {
         // Its usage and cost are recorded either way: they were spent.
+        // An older CLI refuses the allowlist before it runs anything.
+        Ok(Ok(o)) if refuses_dont_ask(o.status.success(), &String::from_utf8_lossy(&o.stderr)) => Err(needs_dont_ask(binary)),
         Ok(Ok(o)) => take_answer(&String::from_utf8_lossy(&o.stdout), source, spend),
         Ok(Err(e)) => Err(FrontierError::Spawn(format!("{binary}: {e}"))),
         Err(_) => {
@@ -125,12 +252,19 @@ async fn run_claude_with(
 pub struct ClaudeCli {
     spend: Arc<dyn SpendLog>,
     caps: RunCaps,
+    binary: Option<String>,
 }
 
 impl ClaudeCli {
     /// Started with the ADR's default caps (ADR-2611300700 §4).
     pub fn new(spend: Arc<dyn SpendLog>) -> Self {
-        Self { spend, caps: RunCaps::default() }
+        Self { spend, caps: RunCaps::default(), binary: None }
+    }
+
+    /// Run `binary` in place of the `claude` on PATH (or `HEXA_CLAUDE_BINARY`).
+    pub fn with_binary(mut self, binary: impl Into<String>) -> Self {
+        self.binary = Some(binary.into());
+        self
     }
 
     /// The project's caps, which every run starts with.
@@ -143,9 +277,10 @@ impl ClaudeCli {
 #[async_trait]
 impl Frontier for ClaudeCli {
     async fn run(&self, prompt: &str, cwd: &Path, timeout: Duration, source: &str) -> Result<String, FrontierError> {
-        self.run_capped(prompt, cwd, timeout, source, None).await
+        self.run_scoped(prompt, cwd, timeout, source, None, &Scope::Complete).await
     }
 
+    /// A call that names no scope is a completion: no tools at all.
     async fn run_capped(
         &self,
         prompt: &str,
@@ -154,13 +289,31 @@ impl Frontier for ClaudeCli {
         source: &str,
         task_turns: Option<u32>,
     ) -> Result<String, FrontierError> {
+        self.run_scoped(prompt, cwd, timeout, source, task_turns, &Scope::Complete).await
+    }
+
+    async fn run_scoped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+        scope: &Scope,
+    ) -> Result<String, FrontierError> {
         let caps = self.caps.lowered_by(task_turns, None);
-        run_claude(None, Some(caps), prompt, cwd, timeout, source, self.spend.as_ref()).await
+        let binary = self.binary.clone().unwrap_or_else(claude_binary);
+        run_claude_with(&binary, None, Some(caps), scope, prompt, cwd, timeout, source, self.spend.as_ref()).await
     }
 
     /// A [`PinnedClaudeCli`] on `model`.
     fn on_model(&self, model: &str) -> Option<Arc<dyn Frontier>> {
-        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone(), caps: self.caps }))
+        Some(Arc::new(PinnedClaudeCli {
+            model: model.to_string(),
+            spend: self.spend.clone(),
+            caps: self.caps,
+            binary: self.binary.clone(),
+        }))
     }
 }
 
@@ -171,12 +324,13 @@ pub struct PinnedClaudeCli {
     model: String,
     spend: Arc<dyn SpendLog>,
     caps: RunCaps,
+    binary: Option<String>,
 }
 
 #[async_trait]
 impl Frontier for PinnedClaudeCli {
     async fn run(&self, prompt: &str, cwd: &Path, timeout: Duration, source: &str) -> Result<String, FrontierError> {
-        self.run_capped(prompt, cwd, timeout, source, None).await
+        self.run_scoped(prompt, cwd, timeout, source, None, &Scope::Complete).await
     }
 
     async fn run_capped(
@@ -187,12 +341,31 @@ impl Frontier for PinnedClaudeCli {
         source: &str,
         task_turns: Option<u32>,
     ) -> Result<String, FrontierError> {
+        self.run_scoped(prompt, cwd, timeout, source, task_turns, &Scope::Complete).await
+    }
+
+    async fn run_scoped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+        scope: &Scope,
+    ) -> Result<String, FrontierError> {
         let caps = self.caps.lowered_by(task_turns, None);
-        run_claude(Some(&self.model), Some(caps), prompt, cwd, timeout, source, self.spend.as_ref()).await
+        let binary = self.binary.clone().unwrap_or_else(claude_binary);
+        run_claude_with(&binary, Some(&self.model), Some(caps), scope, prompt, cwd, timeout, source, self.spend.as_ref())
+            .await
     }
 
     fn on_model(&self, model: &str) -> Option<Arc<dyn Frontier>> {
-        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone(), caps: self.caps }))
+        Some(Arc::new(PinnedClaudeCli {
+            model: model.to_string(),
+            spend: self.spend.clone(),
+            caps: self.caps,
+            binary: self.binary.clone(),
+        }))
     }
 }
 
@@ -298,7 +471,7 @@ mod tests {
         let runs = Runs::default();
         let mut r = Err(FrontierError::Spawn(String::new()));
         for _ in 0..20 {
-            r = run_claude_with(&fake.display().to_string(), None, None, "p", dir.path(), Duration::from_millis(1500), "test", &runs).await;
+            r = run_claude_with(&fake.display().to_string(), None, None, &Scope::Complete, "p", dir.path(), Duration::from_millis(1500), "test", &runs).await;
             if !matches!(&r, Err(FrontierError::Spawn(e)) if e.contains("os error 26")) {
                 break;
             }
@@ -337,10 +510,19 @@ mod tests {
     }
 
     #[test]
-    fn no_model_passes_no_model_flag_and_ends_with_the_prompt() {
+    fn no_model_passes_no_model_flag_and_the_prompt_follows_print() {
         let args = claude_args(None, "p");
         assert!(!args.iter().any(|a| a == "--model"));
-        assert_eq!(args.last().map(String::as_str), Some("p"));
+        assert_eq!(args[..2], ["-p".to_string(), "p".to_string()]);
+    }
+
+    #[test]
+    fn a_chained_evidence_is_allowed_whole_and_by_its_parts() {
+        assert_eq!(
+            evidence_commands("cargo fmt --check && cargo test; echo done"),
+            vec!["cargo fmt --check && cargo test; echo done", "cargo fmt --check", "cargo test", "echo done"]
+        );
+        assert_eq!(evidence_commands("cargo test"), vec!["cargo test"]);
     }
 
     #[test]
