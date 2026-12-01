@@ -417,12 +417,9 @@ async fn gate_workplan_done_commands() -> bool {
             let workplan_id = workplan["id"].as_str().unwrap_or("?");
             let condition = step["done_condition"].as_str().unwrap_or("(no condition text)");
 
-            let out = tokio::process::Command::new("sh")
-                .args(["-c", done_cmd])
-                .output()
-                .await;
-
-            let passed = matches!(out, Ok(ref o) if o.status.success());
+            // Confined, like every gate (ADR-2611291346).
+            let here = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let (passed, _) = hexa_exec::direct_exec::run_evidence(done_cmd, &here).await;
             if !passed {
                 failures.push(format!(
                     "{} / {}: {}\n        command: {}",

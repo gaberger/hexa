@@ -50,6 +50,8 @@ impl Repo {
             .current_dir(&self.root)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap())
+            // Inside a confined gate only its own TMPDIR is writable (ADR-2611291346).
+            .env("TMPDIR", std::env::temp_dir())
             .env("HOME", &self.home)
             .env("GIT_AUTHOR_NAME", "hexa").env("GIT_AUTHOR_EMAIL", "hexa@test")
             .env("GIT_COMMITTER_NAME", "hexa").env("GIT_COMMITTER_EMAIL", "hexa@test")
@@ -171,6 +173,8 @@ fn it_is_listed_in_do_runs() {
         .current_dir(&r.root)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap())
+        // Inside a confined gate only its own TMPDIR is writable (ADR-2611291346).
+        .env("TMPDIR", std::env::temp_dir())
         .env("HOME", &r.home)
         .output()
         .unwrap();

@@ -1121,7 +1121,27 @@ pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, loc
             to_prove.push((a.clone(), spec.clone()));
         }
     }
-    let plans: Vec<Planned> = jobs.iter().filter_map(|j| j.3.as_ref().ok().cloned()).collect();
+    // An ADR whose owner chose, in `adr.unconfined`, to run its gate without
+    // the confinement has its tests run the same way here: a test that starts
+    // the confinement itself cannot start inside another (ADR-2611291346).
+    let unconfined = super::adr::read_unconfined(&root);
+    if remote.is_none() {
+        for (id, why) in &unconfined {
+            if jobs.iter().any(|j| &j.0 == id) {
+                println!("  {} {} runs unconfined: {}", "\u{26a0}".yellow(), id, why);
+            }
+        }
+    }
+    let plans: Vec<Planned> = jobs
+        .iter()
+        .filter_map(|j| {
+            let p = j.3.as_ref().ok().cloned()?;
+            Some(match unconfined.get(&j.0) {
+                Some(why) => p.unconfined(why),
+                None => p,
+            })
+        })
+        .collect();
     let at = match (&remote, &head) {
         (Some(template), Some(commit)) => Where::Remote { template, commit },
         _ => Where::Here,
@@ -1468,7 +1488,7 @@ async fn prove_red(root: &Path, path_env: &str, a: &Adr, spec: &Spec, cfg: &Test
         let plans: Vec<Planned> = planned.iter().filter_map(|p| p.2.as_ref().ok().cloned()).collect();
         let at = match remote {
             Some(template) => Where::Remote { template, commit: &full },
-            None => Where::Here,
+            None => Where::HereBuildingInto(&target),
         };
         let mut runs = run_plans(&wt, at, &plans).await.into_iter();
         for (sid, _r, plan) in planned {
@@ -1619,7 +1639,7 @@ pub async fn red(adr: &str, commit: &str, tests: &[String], local: bool) -> anyh
     let plans: Vec<Planned> = planned.iter().filter_map(|p| p.as_ref().ok().cloned()).collect();
     let at = match remote {
         Some(template) => Where::Remote { template, commit: &sha },
-        None => Where::Here,
+        None => Where::HereBuildingInto(&target),
     };
     let mut runs = run_plans(&wt, at, &plans).await.into_iter();
     let mut not_red: Vec<String> = Vec::new();

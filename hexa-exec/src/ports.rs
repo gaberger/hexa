@@ -111,6 +111,10 @@ pub enum FrontierError {
     Spawn(String),
     /// It ran past its time limit.
     Timeout(std::time::Duration),
+    /// It stopped at its turn cap (ADR-2611300700 §4). Not retried.
+    TurnCap(String),
+    /// It stopped at its dollar cap (ADR-2611300700 §4). Not retried.
+    RunBudget(String),
 }
 
 impl std::fmt::Display for FrontierError {
@@ -119,6 +123,8 @@ impl std::fmt::Display for FrontierError {
             Self::OverBudget(m) => write!(f, "{m}"),
             Self::Spawn(e) => write!(f, "spawn claude: {e}"),
             Self::Timeout(t) => write!(f, "claude -p timed out after {}s", t.as_secs()),
+            Self::TurnCap(m) => write!(f, "turn-cap: {m}"),
+            Self::RunBudget(m) => write!(f, "run-budget: {m}"),
         }
     }
 }
@@ -136,6 +142,21 @@ pub trait Frontier: Send + Sync {
         timeout: std::time::Duration,
         source: &str,
     ) -> Result<String, FrontierError>;
+
+    /// [`Frontier::run`] with a task's own turn cap, which may lower the
+    /// project's and never raise it (ADR-2611300700 §4). An adapter with no
+    /// caps of its own runs as [`Frontier::run`] does.
+    async fn run_capped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: std::time::Duration,
+        source: &str,
+        task_turns: Option<u32>,
+    ) -> Result<String, FrontierError> {
+        let _ = task_turns;
+        self.run(prompt, cwd, timeout, source).await
+    }
 
     /// The same agent, pinned to `model`. An adapter that cannot choose a model
     /// returns `None`, and a caller given `None` must fail the run naming the
@@ -208,6 +229,15 @@ pub trait SpendLog: Send + Sync {
     fn check_budget(&self) -> Result<(), String>;
     /// Record one `claude -p --output-format json` answer's usage under `source`.
     fn record_frontier(&self, reply: &Value, input_tokens: u64, output_tokens: u64, cost_usd: Option<f64>, source: &str);
+    /// Record one delegate answer as a run: its call row and its run row,
+    /// sharing one run id, with how it ended (ADR-2611300700 §1, §4).
+    /// Defaults to the call row alone.
+    fn record_frontier_run(&self, reply: &Value, source: &str, outcome: hexa_core::ports::run_cost::Outcome) {
+        let _ = outcome;
+        let tokens = |k: &str| reply.get("usage").and_then(|u| u.get(k)).and_then(Value::as_u64).unwrap_or(0);
+        let cost = reply.get("total_cost_usd").and_then(Value::as_f64);
+        self.record_frontier(reply, tokens("input_tokens"), tokens("output_tokens"), cost, source);
+    }
 }
 
 /// What a build run can say about itself, truthfully.
@@ -283,3 +313,18 @@ pub trait TargetLock: Send + Sync {
 /// made as it (ADR-2611160730 §1): one value, shared through the port.
 pub const HEXA_GIT_NAME: &str = "hexa-factory";
 pub const HEXA_GIT_EMAIL: &str = "factory@hexa.local";
+
+pub use hexa_core::ports::confinement::{Availability, ConfinementError, ConfinementPolicy, GateCommand};
+
+/// The one way hexa starts a gate or evidence command (ADR-2611291346 §1).
+/// Each adapter confines the command its own way; which one runs is the
+/// resolved `sandbox.adapter` (`crate::confine`), and the wiring is
+/// `crate::confinements()`.
+pub trait Confinement: Send + Sync {
+    /// The adapter's name as runs record it: "none", "landlock", "container", "sandbox-exec".
+    fn name(&self) -> &'static str;
+    /// Whether this adapter can confine on this machine now, and why not.
+    fn probe(&self) -> Availability;
+    /// The command, wrapped so it runs under `policy`; an error when it cannot be.
+    fn wrap(&self, cmd: GateCommand, policy: &ConfinementPolicy) -> Result<tokio::process::Command, ConfinementError>;
+}

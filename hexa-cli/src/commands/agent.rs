@@ -553,18 +553,8 @@ fn earn_passed(cwd: &Path, t: &Task, commit: Option<&str>) -> Result<(), LedgerE
             false,
         ));
     };
-    let out = std::process::Command::new("bash")
-        .arg("-c")
-        .arg(format!("set -o pipefail; {gate}"))
-        .current_dir(&dir)
-        .output();
-    let (ok, text) = match out {
-        Ok(o) => (
-            o.status.success(),
-            format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
-        ),
-        Err(e) => (false, format!("the gate did not start: {e}")),
-    };
+    // Confined, like every gate (ADR-2611291346).
+    let (ok, text) = hexa_exec::confine::run_blocking(gate, &dir);
     let verdict = hexa_exec::direct_exec::evidence_verdict(ok, &text, false);
     if verdict.passes() {
         return Ok(());

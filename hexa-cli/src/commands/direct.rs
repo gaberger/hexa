@@ -289,6 +289,7 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
             let task: hexa_exec::direct_exec::DirectTask = serde_json::from_value(body)?;
             let result = hexa_exec::execute_direct(task).await;
             let code = result.code();
+            let retryable = result.retryable();
             let r = serde_json::to_value(&result)?;
 
             let ok = r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -379,7 +380,7 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if as_json {
-                    emit_result(false, None, attempts_n, code, err);
+                    emit_result_retry(false, None, attempts_n, code, err, Some(retryable));
                     std::process::exit(1);
                 }
                 if evidence_passed {
@@ -639,6 +640,38 @@ async fn gate(
         };
     }
 
+    // What the gate runs under, decided before anything runs (ADR-2611291346
+    // §4, §8): a named adapter that cannot confine refuses here; auto's note,
+    // when it found nothing, is the first line the run prints.
+    let confined = match &remote {
+        Some(_) => hexa_exec::confine::remote(),
+        None => match hexa_exec::confine::confined_as(&root) {
+            Ok(c) => c,
+            Err(e) => {
+                let field = match e.setting.as_str() {
+                    "sandbox.allow_hosts" => "sandbox.allow_hosts",
+                    "sandbox" => "sandbox",
+                    _ => "sandbox.adapter",
+                };
+                let code = match e.code.as_str() {
+                    "unknown-adapter" => "unknown-adapter",
+                    "bad-sandbox" => "bad-sandbox",
+                    "confinement-unsupported" => "confinement-unsupported",
+                    _ => "confinement-unavailable",
+                };
+                let hint = format!("fix {} in .hexa/project.json, or name an adapter that can confine here; nothing was run", e.setting);
+                return gate_failed(base, *GateFailure::new(code, e.to_string(), hint, Some(field), false), uncounted, false);
+            }
+        },
+    };
+    if let Some(note) = &confined.note {
+        println!("{note}");
+    }
+    base["confined"] = json!(confined.confined);
+    if confined.env_inherited {
+        base["env"] = json!("inherited");
+    }
+
     crate::commands::loop_cmd::note_run_gate(&evidence, "build", None);
     if uncounted {
         crate::commands::loop_cmd::note_gate_uncounted(&evidence);
@@ -676,6 +709,7 @@ async fn gate(
         &logged,
         started_at,
         u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
+        Some(&confined),
     );
     crate::commands::events::step_end("gate");
     let done = match outcome {
@@ -731,10 +765,17 @@ async fn gate(
 
 /// The one JSON object `hexa do run --json` prints on stdout (ADR-2610281500 §9).
 fn emit_result(ok: bool, commit: Option<&str>, attempts: u64, code: Option<&str>, message: &str) {
-    println!(
-        "{}",
-        json!({ "ok": ok, "commit": commit, "attempts": attempts, "code": code, "message": message })
-    );
+    emit_result_retry(ok, commit, attempts, code, message, None);
+}
+
+/// [`emit_result`] with whether another attempt could end differently
+/// (ADR-2611300700 §4: a capped run is `retryable: false`).
+fn emit_result_retry(ok: bool, commit: Option<&str>, attempts: u64, code: Option<&str>, message: &str, retryable: Option<bool>) {
+    let mut v = json!({ "ok": ok, "commit": commit, "attempts": attempts, "code": code, "message": message });
+    if let Some(r) = retryable {
+        v["retryable"] = json!(r);
+    }
+    println!("{v}");
 }
 
 #[cfg(test)]

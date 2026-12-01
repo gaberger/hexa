@@ -456,8 +456,19 @@ ADRs are history and are not checked.")]
     },
 }
 
+fn main() {
+    // The landlock adapter's launcher is this binary (ADR-2611291346 §3): it
+    // answers before any runtime starts or any argument is parsed, and exits
+    // as the confined gate does.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(hexa_exec::CONFINE_VERB) {
+        std::process::exit(hexa_exec::confine_main(&args[1..]));
+    }
+    tokio_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn tokio_main() {
     // `main` used to return `anyhow::Result<()>`, so Rust's Termination printed
     // the error with `Debug` — and anyhow's `Debug` appends a backtrace when
     // RUST_BACKTRACE is set. hexa's users are Rust developers, who commonly
