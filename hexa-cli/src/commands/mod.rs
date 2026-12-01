@@ -2,6 +2,7 @@ pub mod adr;
 // AG-UI event stream for a verb's work (ADR-2611161830).
 pub mod events;
 // The open work and the command that closes each item (ADR-2611161800).
+pub mod describe;
 pub mod finish;
 pub mod orientation;
 // A gated commit lands on the base branch (ADR-2611161800 §4).
