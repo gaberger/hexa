@@ -72,12 +72,13 @@ Errors are JSON objects with code, message, hint, field, retryable.")]
         #[arg(long)]
         task: String,
         /// A repo-relative file or directory this task may edit, or a layer slice such as
-        /// `usecases/billing` or `adapters/secondary/postgres` (repeatable; at least one, unless
+        /// `usecases/billing` or `adapters/secondary/postgres` (repeatable or comma-separated; at least one, unless
         /// --plan gives them). `--files` is the same flag
         #[arg(
             long,
             alias = "files",
             num_args = 1..,
+            value_delimiter = ',',
             action = clap::ArgAction::Append,
             value_name = "PATH"
         )]
