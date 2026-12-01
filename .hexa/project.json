@@ -135,7 +135,8 @@
     },
     "unconfined": {
       "ADR-2611291346": "its tests start the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
-      "ADR-2609132049": "cargo test --workspace runs the confinement's own tests, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30"
+      "ADR-2609132049": "cargo test --workspace runs the confinement's own tests, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
+      "ADR-2611300700": "its tests run hexa do run, which starts the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-12-01"
     }
   },
   "sandbox": {
