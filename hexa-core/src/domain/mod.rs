@@ -34,4 +34,6 @@ pub mod confinement;
 pub mod run_cost;
 // What a failed candidate hands the next one, and the pick among samples (ADR-2611291404).
 pub mod handoff;
+// ADR-2611291405: the hook event log.
+pub mod hook_events;
 pub mod consensus;
