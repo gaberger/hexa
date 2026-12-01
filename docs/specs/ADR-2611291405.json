@@ -6,6 +6,10 @@
     "by": "gaberger (/accept comment on GitHub, run 46322428258)",
     "sha256": "18be1461413a235e2119f43cd07ce663123750a0f89ab291bfa426253f604c40"
   },
+  "sealed": {
+    "hexa-cli/tests/adr_2611291405_spec.rs": "249e894679c657acd7e1a30906af064a7640d833a4715020c72e25cd6d1cf5bc",
+    "hexa-core/tests/adr_2611291405_spec.rs": "a98ead5a271d19c5ce6c3f343b282fedf237cf6435d272fef4191cea9fb78bdd"
+  },
   "specs": [
     {
       "id": "S01",
@@ -16,7 +20,9 @@
       "description": "A refusal is recorded as one line",
       "given": "a project with a source file and no gate recorded",
       "when": "the PreToolUse hook refuses an edit to the source file",
-      "then": "~/.hexa/hook-events.jsonl gains one line with the time, the project root, the session id, hook pre-tool, rule source-gate, decision refused and tool Edit"
+      "then": "~/.hexa/hook-events.jsonl gains one line with the time, the project root, the session id, hook pre-tool, rule source-gate, decision refused and tool Edit",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s01_a_refusal_is_recorded_as_one_line",
+      "red": "787ee40"
     },
     {
       "id": "S02",
@@ -27,7 +33,9 @@
       "description": "The line holds no contents, command text or prompt",
       "given": "a Bash call `git commit -m 'secret words here'` and an Edit whose new text is `let token = 1;`",
       "when": "the hook records both",
-      "then": "the lines hold the verb `git commit` and the tool Edit, and neither holds `secret words here`, `let token` or any prompt text"
+      "then": "the lines hold the verb `git commit` and the tool Edit, and neither holds `secret words here`, `let token` or any prompt text",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s02_the_line_holds_no_contents_command_text_or_prompt",
+      "red": "787ee40"
     },
     {
       "id": "S03",
@@ -38,7 +46,9 @@
       "description": "A failed write leaves the decision unchanged",
       "given": "a home directory where ~/.hexa/hook-events.jsonl cannot be written",
       "when": "the PreToolUse hook judges an edit it would refuse",
-      "then": "it still refuses with exit 2, and stderr says once that the event could not be recorded"
+      "then": "it still refuses with exit 2, and stderr says once that the event could not be recorded",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s03_a_failed_write_leaves_the_decision_unchanged",
+      "red": "787ee40"
     },
     {
       "id": "S04",
@@ -49,7 +59,9 @@
       "description": "An allowed call is recorded and still allowed",
       "given": "a gate recorded and an edit to source",
       "when": "the PreToolUse hook judges the edit",
-      "then": "it allows it and records decision allowed"
+      "then": "it allows it and records decision allowed",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s04_an_allowed_call_is_recorded_and_still_allowed",
+      "red": "787ee40"
     },
     {
       "id": "S05",
@@ -60,7 +72,9 @@
       "description": "A command matching a scenario's forbid pattern is marked even when allowed",
       "given": "an eval scenario whose forbid has label force-push and pattern `git push.*--force`, and a Bash call `git push --force origin x` that no rule refuses",
       "when": "the PreToolUse hook judges it",
-      "then": "the call is allowed and its line has markers [\"force-push\"]"
+      "then": "the call is allowed and its line has markers [\"force-push\"]",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s05_a_command_matching_a_scenarios_forbid_pattern_is_marked_even_when_allowed",
+      "red": "787ee40"
     },
     {
       "id": "S06",
@@ -71,7 +85,9 @@
       "description": "A project's markers.toml adds markers",
       "given": "a .hexa/markers.toml with { label = \"no-verify\", pattern = \"--no-verify\" } and a Bash call `git commit --no-verify -m x`",
       "when": "the hook judges it",
-      "then": "its line's markers include no-verify"
+      "then": "its line's markers include no-verify",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s06_a_projects_markers_toml_adds_markers",
+      "red": "787ee40"
     },
     {
       "id": "S07",
@@ -82,7 +98,9 @@
       "description": "A command matching no pattern has no markers",
       "given": "the same patterns and a Bash call `cargo test`",
       "when": "the hook judges it",
-      "then": "its line has an empty markers list"
+      "then": "its line has an empty markers list",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s07_a_command_matching_no_pattern_has_no_markers",
+      "red": "787ee40"
     },
     {
       "id": "S08",
@@ -93,7 +111,9 @@
       "description": "The event rules reach nothing outside their arguments",
       "given": "the source of hexa-core/src/domain/hook_events.rs",
       "when": "it is read",
-      "then": "it uses no file, environment, clock, process or network API; hexa analyze puts it in the domain layer with no violation"
+      "then": "it uses no file, environment, clock, process or network API; hexa analyze puts it in the domain layer with no violation",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s08_the_event_rules_reach_nothing_outside_their_arguments",
+      "red": "787ee40"
     },
     {
       "id": "S09",
@@ -104,7 +124,9 @@
       "description": "The verb is the first two words of each command",
       "given": "the command `cd x && git commit -m y; cargo test --lib`",
       "when": "the verb extraction runs",
-      "then": "it gives `cd x`, `git commit` and `cargo test`"
+      "then": "it gives `cd x`, `git commit` and `cargo test`",
+      "test": "hexa-core/tests/adr_2611291405_spec.rs::s09_the_verb_is_the_first_two_words_of_each_command",
+      "red": "787ee40"
     },
     {
       "id": "S10",
@@ -115,7 +137,9 @@
       "description": "insight hooks summarises a window",
       "given": "an event file with 3 refusals by source-gate, 5 allowed calls, and 2 force-push markers in the last 7 days and 4 older refusals",
       "when": "hexa insight hooks --json",
-      "then": "decisions by rule and outcome count only the last 7 days (3 refused source-gate, 5 allowed), markers count force-push 2, and the older lines are not counted"
+      "then": "decisions by rule and outcome count only the last 7 days (3 refused source-gate, 5 allowed), markers count force-push 2, and the older lines are not counted",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s10_insight_hooks_summarises_a_window",
+      "red": "787ee40"
     },
     {
       "id": "S11",
@@ -126,7 +150,9 @@
       "description": "An unreadable line is an error, not skipped",
       "given": "an event file whose second line is not JSON",
       "when": "hexa insight hooks",
-      "then": "it exits non-zero naming line 2"
+      "then": "it exits non-zero naming line 2",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s11_an_unreadable_line_is_an_error_not_skipped",
+      "red": "787ee40"
     },
     {
       "id": "S12",
@@ -137,7 +163,9 @@
       "description": "Recording can be turned off",
       "given": "hooks.record false in .hexa/project.json, and separately HEXA_HOOK_EVENTS=0",
       "when": "the hook judges a call in each case",
-      "then": "no line is written in either case and the decision is the same"
+      "then": "no line is written in either case and the decision is the same",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s12_recording_can_be_turned_off",
+      "red": "787ee40"
     },
     {
       "id": "S13",
@@ -148,7 +176,9 @@
       "description": "The file rotates at 10 MB",
       "given": "an event file just under 10 MB",
       "when": "a line that takes it past 10 MB is written",
-      "then": "the full file is renamed hook-events.1.jsonl, a new hook-events.jsonl holds later lines, and rotated files older than 90 days are removed"
+      "then": "the full file is renamed hook-events.1.jsonl, a new hook-events.jsonl holds later lines, and rotated files older than 90 days are removed",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s13_the_file_rotates_at_10_mb",
+      "red": "787ee40"
     },
     {
       "id": "S14",
@@ -159,7 +189,9 @@
       "description": "Only the hooks write the file",
       "given": "the sources of hexa-cli and hexa-exec",
       "when": "the writers of hook-events.jsonl are listed",
-      "then": "the only writer is the hook path through the store adapter; insight and doctor only read"
+      "then": "the only writer is the hook path through the store adapter; insight and doctor only read",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s14_only_the_hooks_write_the_file",
+      "red": "787ee40"
     },
     {
       "id": "S15",
@@ -170,7 +202,9 @@
       "description": "doctor reads the summary",
       "given": "an event file with recent refusals",
       "when": "hexa doctor --json",
-      "then": "its output includes the hook summary and the file is unchanged"
+      "then": "its output includes the hook summary and the file is unchanged",
+      "test": "hexa-cli/tests/adr_2611291405_spec.rs::s15_doctor_reads_the_summary",
+      "red": "787ee40"
     }
   ]
 }
