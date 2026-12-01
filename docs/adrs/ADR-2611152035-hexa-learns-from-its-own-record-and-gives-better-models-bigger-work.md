@@ -93,3 +93,13 @@ Still open: P1 (ADR-2610221834), P2, P3 and P6.
 ## Gate
 
 `cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus`
+
+## Addendum, 2026-12-01: P2 is built
+
+After verify, one call groups the confirmed findings by root cause. A group of two or more is fixed as one unit: the fix prompt names the cause and every member, asks for one shared change, and asks for a regression test per member; the unit is gated and committed once. A singleton is fixed as before. A grouping that leaves a finding out, names one twice or does not answer is not used, and every finding is fixed on its own, so grouping can save fixes but never drop one. One confirmed finding asks no grouping call. The report lists each group's cause and members, and counts a group's members, not its unit, as fixed or deferred. Red at `3add0ae`, green at `7a8150e`.
+
+Still open: P1 (ADR-2610221834), P3 and P6.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause`
