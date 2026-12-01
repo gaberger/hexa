@@ -6,6 +6,9 @@
     "by": "gaberger (/accept comment on GitHub, run 46322428258)",
     "sha256": "59f30a422061a084327e0ccb457cc790d8efb0d0543d379e1e5377b380804f4a"
   },
+  "sealed": {
+    "hexa-cli/tests/adr_2611291406_spec.rs": "98d7a7408e704bb7e5547149eda0846024da3c7e76901e6f357de4a6e8abbe56"
+  },
   "specs": [
     {
       "id": "S01",
@@ -16,7 +19,9 @@
       "description": "A symbol read returns its definition and neighbourhood",
       "given": "a graph built over a file whose function `half` spans lines 10 to 14, calls `div`, and is used in two other files",
       "when": "repo_read_symbol with symbol half",
-      "then": "the text is lines 10 to 14, the callee list holds div's one-line signature, the consumers list holds the two files with lines, and freshness says fresh"
+      "then": "the text is lines 10 to 14, the callee list holds div's one-line signature, the consumers list holds the two files with lines, and freshness says fresh",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s01_a_symbol_read_returns_its_definition_and_neighbourhood",
+      "red": "84833fc"
     },
     {
       "id": "S02",
@@ -27,7 +32,9 @@
       "description": "Consumers are capped at 20",
       "given": "a function used in 30 places",
       "when": "repo_read_symbol for it",
-      "then": "20 consumers are listed and the result says 10 more were left out"
+      "then": "20 consumers are listed and the result says 10 more were left out",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s02_consumers_are_capped_at_20",
+      "red": "84833fc"
     },
     {
       "id": "S03",
@@ -38,7 +45,9 @@
       "description": "The graph records where a symbol ends",
       "given": "a Rust file with a function on lines 3 to 8",
       "when": "hexa graph build",
-      "then": "the function's node has line 3 and end_line 8"
+      "then": "the function's node has line 3 and end_line 8",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s03_the_graph_records_where_a_symbol_ends",
+      "red": "84833fc"
     },
     {
       "id": "S04",
@@ -49,7 +58,9 @@
       "description": "A graph built before end_line reads with end_line 0",
       "given": "a graph.json whose nodes have no end_line field",
       "when": "it is loaded",
-      "then": "every node has end_line 0; nothing fails"
+      "then": "every node has end_line 0; nothing fails",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s04_a_graph_built_before_end_line_reads_with_end_line_0",
+      "red": "84833fc"
     },
     {
       "id": "S05",
@@ -60,7 +71,9 @@
       "description": "A file newer than the graph gives a whole read and the reason",
       "given": "a graph built before the file was last modified",
       "when": "repo_read_symbol for a symbol in that file",
-      "then": "the result is a capped whole read of the file with fallback naming that the file is newer than the graph"
+      "then": "the result is a capped whole read of the file with fallback naming that the file is newer than the graph",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s05_a_file_newer_than_the_graph_gives_a_whole_read_and_the_reason",
+      "red": "84833fc"
     },
     {
       "id": "S06",
@@ -71,7 +84,9 @@
       "description": "An unknown symbol or a missing graph gives a whole read",
       "given": "a graph without symbol `nothere`, and separately no graph at all",
       "when": "repo_read_symbol for nothere with a file named, and for half with no graph",
-      "then": "each returns a whole read with a fallback reason: symbol not in graph, and no graph"
+      "then": "each returns a whole read with a fallback reason: symbol not in graph, and no graph",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s06_an_unknown_symbol_or_a_missing_graph_gives_a_whole_read",
+      "red": "84833fc"
     },
     {
       "id": "S07",
@@ -82,7 +97,9 @@
       "description": "An ambiguous name returns candidates and no text",
       "given": "two functions named `new` in different files",
       "when": "repo_read_symbol with symbol new and no file",
-      "then": "the result lists both with file, line and kind, and holds no source text"
+      "then": "the result lists both with file, line and kind, and holds no source text",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s07_an_ambiguous_name_returns_candidates_and_no_text",
+      "red": "84833fc"
     },
     {
       "id": "S08",
@@ -93,7 +110,9 @@
       "description": "end_line 0 never gives a guessed slice",
       "given": "a node with end_line 0",
       "when": "repo_read_symbol for it",
-      "then": "the result is a whole read with fallback naming the unknown end, not a slice"
+      "then": "the result is a whole read with fallback naming the unknown end, not a slice",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s08_end_line_0_never_gives_a_guessed_slice",
+      "red": "84833fc"
     },
     {
       "id": "S09",
@@ -104,7 +123,9 @@
       "description": "The tool does not open graph.json itself",
       "given": "the source of hexa-exec/src/tools/repo_read_symbol.rs",
       "when": "it is read",
-      "then": "it reads the graph only through hexa-graph's port and never names graph.json"
+      "then": "it reads the graph only through hexa-graph's port and never names graph.json",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s09_the_tool_does_not_open_graph_json_itself",
+      "red": "84833fc"
     },
     {
       "id": "S10",
@@ -115,7 +136,9 @@
       "description": "slice_symbol reaches nothing outside its arguments",
       "given": "the source of hexa-core/src/domain/symbol_read.rs",
       "when": "it is read",
-      "then": "it uses no file, environment, clock, process or network API; hexa analyze puts it in the domain layer"
+      "then": "it uses no file, environment, clock, process or network API; hexa analyze puts it in the domain layer",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s10_slice_symbol_reaches_nothing_outside_its_arguments",
+      "red": "84833fc"
     },
     {
       "id": "S11",
@@ -126,7 +149,9 @@
       "description": "The do-loop offers both read tools",
       "given": "the do-loop's curated tool schema",
       "when": "it is listed",
-      "then": "it holds repo_read and repo_read_symbol"
+      "then": "it holds repo_read and repo_read_symbol",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s11_the_do_loop_offers_both_read_tools",
+      "red": "84833fc"
     },
     {
       "id": "S12",
@@ -137,7 +162,9 @@
       "description": "The system prompt does not prefer the symbol read before a measurement",
       "given": "no recorded bench result for this decision",
       "when": "the do-loop's system prompt is built",
-      "then": "it does not tell the model to use repo_read_symbol first"
+      "then": "it does not tell the model to use repo_read_symbol first",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s12_the_system_prompt_does_not_prefer_the_symbol_read_before_a_measurement",
+      "red": "84833fc"
     },
     {
       "id": "S13",
@@ -148,7 +175,9 @@
       "description": "slice_symbol cuts the span from a fresh node",
       "given": "a node with line 10 and end_line 14, a 30-line file text, and newer_than_graph false",
       "when": "slice_symbol is called",
-      "then": "it returns lines 10 to 14 and no fallback"
+      "then": "it returns lines 10 to 14 and no fallback",
+      "test": "hexa-cli/tests/adr_2611291406_spec.rs::s13_slice_symbol_cuts_the_span_from_a_fresh_node",
+      "red": "84833fc"
     }
   ]
 }
