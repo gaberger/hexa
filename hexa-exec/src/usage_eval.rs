@@ -40,3 +40,10 @@ pub fn score_transcript(s: &Scenario, transcript: &str, outcome: Option<bool>) -
     let is_match = |p: &str, text: &str| res.get(p).is_some_and(|re| re.is_match(text));
     Ok(hexa_core::ports::usage_eval::score(s, &t, outcome, &is_match))
 }
+
+/// How closely a hexa-arm run followed the workflow (ADR-2611300030 §3),
+/// with the scenario's gate pattern compiled here.
+pub fn adherence(s: &Scenario, t: &Transcript) -> Result<hexa_core::ports::efficacy::Adherence, String> {
+    let gate = Regex::new(s.gate_pattern()).map_err(|e| format!("gate_pattern {:?}: {e}", s.gate_pattern()))?;
+    Ok(hexa_core::ports::efficacy::adherence(s, t, &|c| gate.is_match(c)))
+}

@@ -4,5 +4,5 @@
 
 pub use crate::domain::usage_eval::{
     bash_writes_source, eval_run_record, parse_transcript, score, Action, Expect, ExpectHit, Forbid, RunResult, Scenario, Score,
-    Step, Transcript, DEFAULT_GATE_PATTERN,
+    Step, Transcript, DEFAULT_GATE_PATTERN, DEFAULT_HIDDEN_CMD,
 };

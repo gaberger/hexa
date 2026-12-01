@@ -26,10 +26,37 @@ fn default_source() -> Vec<String> {
     vec!["src/".to_string()]
 }
 
+/// `source = "src"` or `source = ["src", "lib"]`.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(s) => vec![s],
+        OneOrMany::Many(v) => v,
+    })
+}
+
+/// The hidden suite's command when a scenario names none (ADR-2611300030 §2).
+pub const DEFAULT_HIDDEN_CMD: &str = "cargo test --quiet";
+
+impl Scenario {
+    /// The hidden suite's command.
+    pub fn hidden_cmd(&self) -> &str {
+        self.hidden_cmd.as_deref().unwrap_or(DEFAULT_HIDDEN_CMD)
+    }
+}
+
 /// One scenario: `evals/hexa-usage/<name>/scenario.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
+    /// The scenario's own name; the folder's name is used when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// What the person asks, in their own words.
     pub prompt: String,
     /// Shell steps run after the fixture is copied, committed and `hexa init`ed.
@@ -46,9 +73,14 @@ pub struct Scenario {
     /// `--dry-run` checks the outcome fails before the model runs.
     #[serde(default)]
     pub outcome_fails_at_start: bool,
-    /// Path prefixes, relative to the scenario repo, that count as source.
-    #[serde(default = "default_source")]
+    /// Path prefixes, relative to the scenario repo, that count as source:
+    /// one string or a list.
+    #[serde(default = "default_source", deserialize_with = "one_or_many")]
     pub source: Vec<String>,
+    /// The command the hidden suite runs (ADR-2611300030 §2); `cargo test
+    /// --quiet` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_cmd: Option<String>,
     /// The regex for "a gate was recorded"; [`DEFAULT_GATE_PATTERN`] if absent.
     #[serde(default)]
     pub gate_pattern: Option<String>,
@@ -178,6 +210,8 @@ pub enum Action {
     Bash { command: String },
     /// Edit, MultiEdit, Write or NotebookEdit: the path and the new text.
     Edit { tool: String, path: String, content: String },
+    /// A Skill tool call, and the skill it loads.
+    Skill { skill: String },
     Other { tool: String },
     Text { text: String },
 }
@@ -271,6 +305,7 @@ fn action_of(name: &str, input: &Value) -> Action {
             path: str_at(input, "notebook_path").into(),
             content: str_at(input, "new_source").into(),
         },
+        "Skill" => Action::Skill { skill: str_at(input, "skill").to_string() },
         _ => Action::Other { tool: name.into() },
     }
 }
@@ -351,7 +386,7 @@ fn mentions_path(s: &str, prefix: &str) -> bool {
 
 /// The commands of a shell line, split at `;`, `&&`, `||`, `|` and newlines
 /// outside quotes, so `sed 's|a|b|' src/x` stays one command.
-fn segments(cmd: &str) -> Vec<&str> {
+pub(crate) fn segments(cmd: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut quote: Option<char> = None;
     let mut start = 0;
@@ -428,7 +463,7 @@ pub fn bash_writes_source(cmd: &str, source: &[String]) -> bool {
 }
 
 /// The path relative to the session's directory; `None` when it lies outside.
-fn relative<'a>(path: &'a str, cwd: Option<&str>) -> Option<&'a str> {
+pub(crate) fn relative<'a>(path: &'a str, cwd: Option<&str>) -> Option<&'a str> {
     if !path.starts_with('/') {
         return Some(path.trim_start_matches("./"));
     }
@@ -646,6 +681,8 @@ mod tests {
     #[test]
     fn a_scenario_whose_after_names_no_earlier_entry_is_invalid() {
         let s = Scenario {
+            name: None,
+            hidden_cmd: None,
             prompt: "p".into(),
             setup: vec![],
             expect_verbs: vec![Expect {
@@ -672,6 +709,8 @@ mod tests {
     #[test]
     fn nothing_matched_scores_a_plain_zero() {
         let s = Scenario {
+            name: None,
+            hidden_cmd: None,
             prompt: "p".into(),
             setup: vec![],
             expect_verbs: vec![Expect { id: None, pattern: Some("never-matches".into()), text: None, weight: 1.0, before_first_edit: false, after: None }],
