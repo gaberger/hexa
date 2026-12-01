@@ -1456,6 +1456,12 @@ fn act(
             gate,
             instruction,
         } => {
+            // The person's files are refused before a model is paid to edit
+            // them: a run that fails and restores the file would otherwise
+            // report its own failure, not the refusal.
+            if let Err(r) = sv::may_write(file) {
+                anyhow::bail!("{}: {}", r.reason, r.command);
+            }
             let msg = format!("supervise({adr}): build toward its gate");
             let task = register_step(ctx, adr, file)?;
             let done = on_branch(ctx, state, forge, adr, &msg, |wt| {
