@@ -13,6 +13,8 @@
 #![allow(clippy::double_must_use)]
 
 pub mod adapters;
+pub mod canary;
+pub mod canary_log;
 pub mod complete;
 pub mod endpoint;
 pub mod local_provider;
@@ -125,4 +127,42 @@ pub fn discovery() -> impl ports::Discovery {
 /// The endpoint registry, wired: `~/.hexa/inference-servers.json`.
 pub fn endpoints() -> impl ports::EndpointRegistry {
     registry::FileRegistry
+}
+
+/// The person's canary URL template (ADR-2611291408 §1):
+/// `inference.canary.url_template` in `.hexa/project.json`, else in
+/// `~/.hexa/inference-servers.json`. `None` when neither names one.
+pub fn canary_template() -> Option<String> {
+    None
+}
+
+/// Why a canary cannot be planned: a refusal code and a sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanaryRefusal {
+    /// `no-canary-service`, `unknown-endpoint`, `bad-template` or `no-randomness`.
+    pub code: &'static str,
+    /// What is wrong, for the person.
+    pub message: String,
+}
+
+/// The plan for a canary to the registered endpoint `endpoint_id`, with a
+/// fresh token. Sends nothing.
+pub fn canary_plan(_endpoint_id: &str) -> Result<canary::Plan, CanaryRefusal> {
+    Err(CanaryRefusal { code: "not-built", message: "canary: not built".into() })
+}
+
+/// Send `plan` to its endpoint and record it. The canary verb is the only
+/// caller (§6).
+pub async fn canary_send(_plan: &canary::Plan) -> Result<hexa_core::ports::canary::CanaryRecord, String> {
+    Err("canary: not built".into())
+}
+
+/// The recorded send that carried `token` (§5). Reads the record only.
+pub fn canary_hit(_token: &str) -> Option<hexa_core::ports::canary::CanaryRecord> {
+    None
+}
+
+/// Where canary sends are recorded.
+pub fn canary_log_path() -> std::path::PathBuf {
+    spend::home().join("canaries.jsonl")
 }

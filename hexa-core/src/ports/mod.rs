@@ -46,4 +46,5 @@ pub mod handoff;
 pub mod hook_events;
 pub mod symbol_read;
 pub mod adr_decisions;
+pub mod canary;
 pub mod consensus;

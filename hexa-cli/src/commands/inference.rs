@@ -143,6 +143,18 @@ pub enum InferenceAction {
         #[arg(long)]
         save: bool,
     },
+    /// Send one marked prompt to an endpoint, so a leak can be traced to it; shows the prompt and sends nothing without --send (ADR-2611291408)
+    Canary {
+        /// The endpoint id, from `hexa config inference list`
+        #[arg(required_unless_present = "hit")]
+        endpoint: Option<String>,
+        /// Send it. Without this the verb prints what it would send and exits
+        #[arg(long)]
+        send: bool,
+        /// Say which endpoint was sent a token your canary service saw used
+        #[arg(long, conflicts_with_all = ["endpoint", "send"])]
+        hit: Option<String>,
+    },
     /// Verify Ollama GPU inference is working (WP P1-4)
     GpuCheck {
         /// Model to run for the check (default: qwen3:4b — small, fast)
@@ -243,6 +255,7 @@ pub async fn run(action: InferenceAction) -> anyhow::Result<()> {
             bench_provider(&target, model.as_deref(), quick, compare.as_deref(), save).await
         }
         InferenceAction::GpuCheck { model, prompt } => gpu_check(&model, &prompt).await,
+        InferenceAction::Canary { .. } => anyhow::bail!("canary: not built"),
     }
 }
 

@@ -127,6 +127,8 @@
       "hexa-infer/src/tiers.rs": "adapters/secondary",
       "hexa-infer/src/managed.rs": "composition-root",
       "hexa-infer/src/wiring.rs": "composition-root",
+      "hexa-infer/src/canary.rs": "usecases",
+      "hexa-infer/src/canary_log.rs": "adapters/secondary",
       "scripts/hooks": "adapters/primary"
     }
   },
