@@ -249,6 +249,69 @@ pub struct Readings {
     pub spent_today_usd: f64,
     /// The project's own `inference.budget_usd_per_day`, if set.
     pub project_budget_usd_per_day: Option<f64>,
+    /// Runs `hexa spend --check` flagged today (ADR-2611300700 P4).
+    #[serde(default)]
+    pub flagged_runs: Vec<FlaggedRun>,
+    /// Today's spend has reached the budget-alert fraction, as `hexa spend --check`
+    /// reports it (ADR-2611300700 P4).
+    #[serde(default)]
+    pub budget_alert: bool,
+}
+
+/// One run that `hexa spend --check` flagged today (ADR-2611300700 P4).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FlaggedRun {
+    pub run_id: String,
+    pub source: String,
+    pub flags: Vec<String>,
+}
+
+/// Why a dispatched run failed when `hexa do run` reports a cap: Some for the
+/// codes `turn-cap` and `run-budget`, naming the cap; None for any other code
+/// (ADR-2611300700 P4).
+pub fn cap_failure(code: &str) -> Option<String> {
+    match code {
+        "turn-cap" => Some("the run stopped at its turn cap (turn-cap)".into()),
+        "run-budget" => Some("the run stopped at its dollar cap (run-budget)".into()),
+        _ => None,
+    }
+}
+
+/// One `person` item per flagged run, and one for a budget alert: reports
+/// only, never a step (ADR-2611300700 P4).
+fn classify_spend(r: &Readings) -> Vec<Item> {
+    let report = || Action::Report {
+        command: "hexa spend --runs".into(),
+    };
+    let mut out: Vec<Item> = r
+        .flagged_runs
+        .iter()
+        .map(|f| Item {
+            key: format!("run:{}", f.run_id),
+            adr: None,
+            class: Class::Person,
+            action: report(),
+            why: format!(
+                "run {} ({}) was flagged: {}",
+                f.run_id,
+                if f.source.is_empty() { "unknown source" } else { &f.source },
+                f.flags.join(", ")
+            ),
+        })
+        .collect();
+    if r.budget_alert {
+        out.push(Item {
+            key: "spend:budget-alert".into(),
+            adr: None,
+            class: Class::Person,
+            action: report(),
+            why: format!(
+                "today's spend (${:.2}) has reached the budget alert",
+                r.spent_today_usd
+            ),
+        });
+    }
+    out
 }
 
 /// What the supervisor remembers between passes: a file, never a cache of the record.
@@ -1124,6 +1187,7 @@ pub fn classify(r: &Readings, h: &History, cfg: &Config) -> Vec<Item> {
     for pr in &r.prs {
         out.extend(classify_pr(cfg, r, pr));
     }
+    out.extend(classify_spend(r));
     let mut out: Vec<Item> = out
         .into_iter()
         .map(|it| {

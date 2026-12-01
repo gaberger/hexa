@@ -16,7 +16,7 @@
     "sha256": "e68d86e0b52d99283e86cab79b5200c1d5268590343f182c99db87b1ccdeb99f"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2611290029_spec.rs": "552945fc5c49d6893538dc8f82f67e0dee87dfbd851a842d8906eee1e64896b1"
+    "hexa-cli/tests/adr_2611290029_spec.rs": "c25899f89647710128991a9c93686026f56eafbd5448fc50124c84a20cd75256"
   },
   "red": "d37894d",
   "specs": [
@@ -774,6 +774,15 @@
       "from": "05504aeaa00b7b0b4bfd29ea5445557a592165bf0b361b7482f1164626a51fc3",
       "reason": "S59's setup registered a task with no --task and no --lease, which the task ledger refuses by design; the setup now names a task and a lease. The scenario is unchanged. Approved by G in the project chat.",
       "to": "552945fc5c49d6893538dc8f82f67e0dee87dfbd851a842d8906eee1e64896b1"
+    },
+    {
+      "at": "2026-12-01T15:11:16.711299482+00:00",
+      "base_commit": "e906f1b6659d8a15602e48b60e09e2c5a9e44716",
+      "by": "G (approved in chat), recorded by Claude",
+      "file": "hexa-cli/tests/adr_2611290029_spec.rs",
+      "from": "552945fc5c49d6893538dc8f82f67e0dee87dfbd851a842d8906eee1e64896b1",
+      "reason": "ADR-2611300700 P4 adds flagged_runs and budget_alert to supervisor Readings; the part_2 setup that lists every Readings field by hand now ends with ..Default::default() so it compiles. No scenario or assertion changes. Approved by G in the project thread.",
+      "to": "c25899f89647710128991a9c93686026f56eafbd5448fc50124c84a20cd75256"
     }
   ]
 }

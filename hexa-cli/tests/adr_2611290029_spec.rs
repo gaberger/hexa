@@ -1142,6 +1142,7 @@ mod part_2 {
             prs: vec![pr(7, "ADR-9")],
             spent_today_usd: 3.0,
             project_budget_usd_per_day: Some(50.0),
+            ..Default::default()
         };
         let mut h = History {
             pass: 5,
