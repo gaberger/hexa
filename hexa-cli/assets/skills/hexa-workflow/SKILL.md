@@ -275,8 +275,7 @@ hexa states the work; a runner (a lead session, a supervisor, a person) starts
 it. hexa never spawns or schedules an agent (ADR-2611051850).
 
 ```bash
-hexa plan add <plan> --adr ADR-<id> --phase P1 --task T1 --name "<step>" \
-    --files <paths> --gate '<cmd>' [--deps T0] [--dry-run]   # a task from an accepted ADR
+hexa plan add <plan> --adr ADR-<id> --phase P1 --task T1 --name "<step>" --files <paths> --gate '<cmd>'   # a task from an accepted ADR
 hexa plan ready <plan>                  # the pool: tasks that may start now, and why the rest wait
 hexa agent register --plan <plan> --task T1   # claim it: its files become leases, it leaves the pool
 hexa agent report --task T1 --outcome passed --commit <sha>

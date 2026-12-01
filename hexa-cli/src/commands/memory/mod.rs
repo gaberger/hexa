@@ -1,6 +1,6 @@
 //! `hexa memory` — the lessons the agent loop reads before it starts work.
 //!
-//! Backed by `<project>/.hexa/memory.jsonl` through `hexa_exec::local_store`
+//! Backed by `<project>/.hexa/memory.jsonl` through `hexa_exec::memory()`
 //! (ADR-2608241500, scoped by ADR-2609211200). It was the `hexflo_memory`
 //! SpacetimeDB table, reached through the daemon over HTTP — so writing down a
 //! lesson needed a database and a control plane to be up.
@@ -149,7 +149,7 @@ pub async fn run(action: MemoryAction, scope: MemoryScope) -> anyhow::Result<()>
             let cwd = std::env::current_dir()?;
             let p = placement(&cwd);
             if let Placement::Followed { to, .. } = &p {
-                hexa_exec::local_store::pin_memory_project(to.clone());
+                hexa_exec::pin_memory_project(to.clone());
             }
             p
         }

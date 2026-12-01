@@ -149,3 +149,56 @@ tests, through `scripts/gate-*.sh` as the project's other ADRs; a run of zero te
   everything it needs instead.
 - **Detect an agent and refuse its acceptance.** Rejected: an operator's command typed into Claude Code's shell has the
   same environment as the agent's, so a refusal would stop the person and not the agent. Decision 4 records instead.
+
+## Addendum, 2026-12-01: what the build settled
+
+Built by four builders in parallel, one file set each (decisions 2–3; 5; 1 and 4; 6–8), integrated by the lead with
+`git cherry-pick -x` onto `t3/hexa-drives-work`, every gate rerun by the lead on a build server (tt). The judgment calls
+the decisions left open, as built:
+
+- **Decision 1.** A tag is a bold lead ending in `(process)` or `(constraint)`, case-insensitive, trailing `.:;!?`
+  ignored (`adr_decisions::kind_tag`). A spec in the older `scenarios` shape is exempt from needing negatives only when it
+  has no negative scenario at all. `spec draft --dry-run` writes nothing and does not refuse in a project without build
+  files; `spec check`, `spec accept` and `spec draft` keep their text and print one JSON line last when piped.
+- **Decision 2.** The loop index is `<git-common-dir>/hexa/loops.json` (inside `.git`, so no checkout is made dirty),
+  with each session's entry still mirrored to its work checkout's `.hexa/loop.json`, which `pr.rs`, the harden pipeline
+  and many tests read. The checkout's file wins for a session that lives there; an entry found only in a file is imported
+  (the legacy copy on first read). `loop adr` and `loop gate` record the checkout they ran in. Memory follows the session
+  only when its loop has work (an ADR, a gate, a design or a checklist); `HEXA_HOME` and `HEXA_PROJECT_ROOT` still win.
+- **Decision 3.** When no ended session left work, `status` and `loop resume` offer the most recent live one, labelled
+  "still live". This departs from ADR-2611160910 ("a live session's work is never offered") for these two verbs only:
+  sessions that set `HEXA_SESSION_ID` without `HEXA_SESSION_PID` read as live. The hooks, the banner, `hexa loop` and
+  `finish` still offer ended sessions only. The awareness lines ("also here") stay limited to the same checkout.
+- **Decision 4.** The person is `--by`, else `HEXA_PERSON`, else `git config hexa.person`; `user.name` and `$USER` are no
+  longer fallbacks. `recorded_by`, `via` and `at` live in the spec JSON's `accepted` object, not on the domain
+  `Acceptance` (other sealed tests build it as a struct literal). `adr accept --rationale` stays required; the note reads
+  `<reason> (by X via Y, recorded by Z)`. An acceptance without `by` fails `spec verify` as `acceptance-unattributed`.
+- **Decision 5.** A passed task records its count in the outcome (`passed (7 passed)`), in the ledger and the run record.
+  `released` comes from the run record. Added at the lead's request, because they are the forms an agent writes:
+  `register --files` (an alias of `--lease`, comma-separated), `report`/`release --task <name>`, and
+  `register --plan <plan> --task <id>`, which names the ledger task by the plan task id and leases its files.
+- **Decisions 6–7.** `plan add` creates a missing plan file and phase (`plan_created`, `phase_created`); relative files
+  are read from the project root; the lock is `<git-common-dir>/hexa-plan.lock`; the sealed set is the union of the
+  ledger's and every working-tree spec's sealed files. `plan ready` with a plan argument lists the pool; without one it
+  is the older typecheck-and-tests verb (`tests/a_verb_reports_only_the_success_it_earned.rs` runs it). A task is held
+  by its own lease once claimed, which is how it leaves the pool.
+- **Decision 8.** hexa had no `describe` verb; `hexa describe` is new (`commands/describe.rs`). hexa has no
+  `docs/agents.md`; the agent guide is the embedded `hexa-workflow` skill, which documents the new verbs.
+
+### The sealed tests, amended (each through `hexa spec amend`, no assertion changed)
+
+1. Fixtures wrote ADRs to `docs/adr`; hexa reads `docs/adrs`.
+2. S27/S28 set `test.remote` in `.hexa/config.toml`, which hexa never reads, with no `{commit} {cmd}` and a runner that
+   gave no proof; now `.hexa/project.json` with a template, and a runner that runs the batch it is sent (found by
+   builder B).
+3. S18, S19, S22 ran `spec accept` with no `Cargo.toml` and an uncommitted spec, and `adr accept` with no `--rationale`,
+   which ADR-2611161600 and the transition rule refuse; the fixtures now meet them (found by builder C).
+4. S08, S10, S12 called `memory store <text>` with no key.
+5. ADR-2611161600's `adr accept` fixture sets `hexa.person`, which decision 4 now requires.
+
+### Gaps
+
+Closed: `spec-process-decisions`, `agent-report-bash-gate-unrecognised`, `agent-report-shell-gate`,
+`agent-report-gate-runs-only-locally`. Found while building and not decided here: `loop-land-check-repo-wide` ("Land on
+main" checks every worktree of the repository, not this session's branch) and `loop-task-no-handoff` (a loop task
+cannot be marked blocked or handed off).

@@ -23,7 +23,6 @@ use hexa_core::ports::evidence::{read_gate_evidence, Evidence};
 use hexa_core::ports::ledger::{
     find_overlap, never_leasable, normalize_lease, Ledger, LedgerError, Task, TaskStatus,
 };
-use hexa_core::ports::test_runner::{batch_script_for, remote_command, runner_ran, split_batch};
 use serde_json::{json, Value};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -999,43 +998,27 @@ fn earn_passed(cwd: &Path, t: &Task, commit: Option<&str>) -> Result<Earned, Led
     ))
 }
 
-/// Send `gate` for `commit` through the project's `test.remote` template,
-/// from `root`, in the protocol every remote run uses (ADR-2611191120 §3–§5):
-/// one batch whose output must name the commit the runner checked out and
-/// carry the gate's end marker. `Err` is a runner failure, never a result.
+/// Send `gate` for `commit` through the project's `test.remote` template, from `root`, with the
+/// runner every remote run uses (`hexa_exec::test_exec::run_remote_gate`, ADR-2611191120 §3–§5).
+/// `Err` is a runner failure, never a result. `report` is synchronous, so the run gets a runtime
+/// of its own on a scoped thread.
 fn run_remote_gate(
     root: &Path,
     template: &str,
     commit: &str,
     gate: &str,
 ) -> Result<(bool, String), String> {
-    let tag = uuid::Uuid::new_v4().simple().to_string();
-    let script = batch_script_for(&tag, commit, &[gate.to_string()]);
-    let full = remote_command(template, commit, &script)?;
-    // The project's own runner, which hexa does not confine: its confinement
-    // is the runner's (ADR-2611291346 §8).
-    let out = std::process::Command::new("bash")
-        .arg("-c")
-        .arg(format!("set -o pipefail; {full}"))
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("runner failure: the remote runner could not start: {e}"))?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    let last = |n: usize| -> String {
-        let lines: Vec<&str> = text.lines().collect();
-        lines[lines.len().saturating_sub(n)..].join("\n")
-    };
-    if !runner_ran(&text, &tag, commit) {
-        return Err(format!(
-            "runner failure: the remote runner's output does not name commit {commit}, so it is not known to have run it (unreachable, or it checked out something else). Its last lines:\n{}",
-            last(8)
-        ));
-    }
-    let mut segments = split_batch(&tag, 1, &text)
-        .map_err(|e| format!("runner failure: {e}. Its last lines:\n{}", last(8)))?;
-    Ok(segments.remove(0))
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| format!("runner failure: no runtime for the remote run: {e}"))?
+                .block_on(hexa_exec::test_exec::run_remote_gate(root, template, commit, gate))
+        })
+        .join()
+        .unwrap_or_else(|_| Err("runner failure: the remote run panicked".into()))
+    })
 }
 
 pub fn release(cwd: &Path, id: &str, dry_run: bool) -> Result<Value, LedgerError> {

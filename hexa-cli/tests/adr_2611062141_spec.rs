@@ -67,6 +67,7 @@ mod part_1 {
                 .args(args)
                 .current_dir(self.path())
                 .env("HOME", self.path())
+                .env("HEXA_PERSON", "Test Person")
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("NO_COLOR", "1")
                 .env("CLICOLOR", "0")

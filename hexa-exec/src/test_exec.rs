@@ -402,6 +402,17 @@ async fn run_remote(dir: &Path, template: &str, commit: &str, cmds: Vec<String>)
     run_remote_full(dir, template, commit, cmds).await.map(|(v, _)| v)
 }
 
+/// One gate for `commit` through `template`, from `dir`, in the same protocol as every remote run
+/// (ADR-2611191120 §3–§5): (exit 0, output), or why the runner proved nothing. For `hexa agent
+/// report --outcome passed` under `test.remote` (ADR-2612011643 decision 5); never runs it here.
+pub async fn run_remote_gate(dir: &Path, template: &str, commit: &str, gate: &str) -> Result<(bool, String), String> {
+    let mut segments = run_remote(dir, template, commit, vec![gate.to_string()]).await?;
+    if segments.is_empty() {
+        return Err("runner failure: the remote run returned no result for the gate".into());
+    }
+    Ok(segments.remove(0))
+}
+
 /// [`run_remote`], with the runner's whole output too: what it printed around
 /// the commands (which commit it checked out) is evidence as well.
 async fn run_remote_full(
