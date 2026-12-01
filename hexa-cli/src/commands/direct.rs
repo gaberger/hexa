@@ -380,7 +380,10 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if as_json {
-                    emit_result_retry(false, None, attempts_n, code, err, Some(retryable));
+                    // `retryable` is a capped run's field (ADR-2611300700 §4);
+                    // every other failure keeps §9's five keys (ADR-2610281500).
+                    let capped = matches!(code, Some("turn-cap" | "run-budget"));
+                    emit_result_retry(false, None, attempts_n, code, err, capped.then_some(retryable));
                     std::process::exit(1);
                 }
                 if evidence_passed {
