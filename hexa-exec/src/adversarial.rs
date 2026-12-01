@@ -48,6 +48,83 @@ struct FindingsEnvelope {
     findings: Vec<Finding>,
 }
 
+/// The grouping call's answer (ADR-2611152035 §2): each group is a cause and
+/// the indices of the confirmed findings it explains.
+#[derive(Deserialize, Debug, PartialEq)]
+struct ClustersEnvelope {
+    clusters: Vec<ClusterAnswer>,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+struct ClusterAnswer {
+    #[serde(default)]
+    cause: String,
+    findings: Vec<usize>,
+}
+
+/// One unit of fix work: a finding alone, or a group of findings with one
+/// cause, fixed by one shared change (ADR-2611152035 §2).
+#[derive(Debug, Clone, PartialEq)]
+struct FixUnit {
+    /// The finding the fix loop works on; for a group, one that stands for
+    /// every member.
+    finding: Finding,
+    /// For a group, its cause and its members' titles.
+    group: Option<(String, Vec<String>)>,
+}
+
+/// The fix units for `confirmed` under `clusters`, or `None` when the
+/// grouping is unusable: a finding left out, named twice, or out of range.
+/// A bad answer never drops a finding or fixes one twice.
+fn fix_units(confirmed: &[Finding], clusters: &[ClusterAnswer]) -> Option<Vec<FixUnit>> {
+    let mut seen = vec![false; confirmed.len()];
+    for c in clusters {
+        for &i in &c.findings {
+            if i >= confirmed.len() || seen[i] {
+                return None;
+            }
+            seen[i] = true;
+        }
+    }
+    if seen.iter().any(|s| !s) {
+        return None;
+    }
+    let mut units: Vec<FixUnit> = clusters
+        .iter()
+        .filter(|c| !c.findings.is_empty())
+        .map(|c| {
+            let members: Vec<&Finding> = c.findings.iter().map(|&i| &confirmed[i]).collect();
+            if members.len() == 1 {
+                return FixUnit { finding: members[0].clone(), group: None };
+            }
+            let titles: Vec<String> = members.iter().map(|f| f.title.clone()).collect();
+            let finding = Finding {
+                title: titles.join(" + "),
+                location: members.iter().map(|f| f.location.as_str()).collect::<Vec<_>>().join("; "),
+                description: members
+                    .iter()
+                    .map(|f| format!("- {} at {}: {}", f.title, f.location, f.description))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                lens: members[0].lens.clone(),
+            };
+            FixUnit { finding, group: Some((c.cause.clone(), titles)) }
+        })
+        .collect();
+    // Keep the order the findings were confirmed in: a unit goes where its
+    // first member stood.
+    let first = |u: &FixUnit| {
+        let t = u.group.as_ref().map(|(_, m)| m[0].clone()).unwrap_or_else(|| u.finding.title.clone());
+        confirmed.iter().position(|f| f.title == t).unwrap_or(usize::MAX)
+    };
+    units.sort_by_key(first);
+    Some(units)
+}
+
+fn singletons(confirmed: &[Finding]) -> Vec<FixUnit> {
+    confirmed.iter().map(|f| FixUnit { finding: f.clone(), group: None }).collect()
+}
+
 #[derive(Deserialize, Debug, PartialEq)]
 struct VerdictEnvelope {
     is_real: bool,
@@ -215,6 +292,9 @@ pub struct ReviewReport {
     /// Candidates the verifier refuted, each with its reasoning
     /// (ADR-2609160300 §3).
     pub refuted: Vec<(Finding, String)>,
+    /// Findings fixed as one unit because they share a cause
+    /// (ADR-2611152035 §2): each group's cause and its members' titles.
+    pub groups: Vec<(String, Vec<String>)>,
 }
 
 /// One batch of fast-gated fixes and what its full gate said
@@ -266,6 +346,7 @@ impl Default for ReviewReport {
             duplicates: 0,
             test_only: Vec::new(),
             refuted: Vec::new(),
+            groups: Vec::new(),
         }
     }
 }
@@ -1843,7 +1924,41 @@ async fn review(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 async fn review_at(
+    frontier: Arc<dyn Frontier>,
+    history: Option<Arc<dyn GitHistory>>,
+    target: &str,
+    gates: &HardenGates,
+    focus: Option<&str>,
+    at: GateAt,
+    repo_root: &Path,
+    reporter: Reporter,
+) -> ReviewReport {
+    let mut report = review_pass(frontier, history, target, gates, focus, at, repo_root, reporter).await;
+    expand_groups(&mut report);
+    report
+}
+
+/// A group's unit was fixed, left or reverted under its joined title; each of
+/// its members is reported by its own title, so every finding is accounted
+/// for once (ADR-2611152035 §2).
+fn expand_groups(report: &mut ReviewReport) {
+    let groups = report.groups.clone();
+    for list in [&mut report.fixed, &mut report.uncommitted, &mut report.test_only, &mut report.untested] {
+        let mut out = Vec::new();
+        for t in list.drain(..) {
+            match groups.iter().find(|(_, m)| m.join(" + ") == t) {
+                Some((_, members)) => out.extend(members.iter().cloned()),
+                None => out.push(t),
+            }
+        }
+        *list = out;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn review_pass(
     frontier: Arc<dyn Frontier>,
     history: Option<Arc<dyn GitHistory>>,
     target: &str,
@@ -2076,6 +2191,55 @@ async fn review_at(
     }
     verify.finish(format!("{} confirmed real", report.confirmed.len()));
 
+    // ── Group by cause (ADR-2611152035 §2) ───────────────────────────────────
+    // One call groups the confirmed findings by root cause; a group of two or
+    // more is fixed as one unit. An unusable answer, or none, leaves one unit
+    // per finding: grouping saves fixes, it never drops one.
+    let units = if report.confirmed.len() < 2 {
+        singletons(&report.confirmed)
+    } else {
+        let group = Phase::start(&reporter, "group", format!("{} by root cause", plural(report.confirmed.len(), "finding")), HEARTBEAT);
+        let listed: String = report
+            .confirmed
+            .iter()
+            .enumerate()
+            .map(|(i, f)| format!("[{i}] title: {}\n    location: {}\n    description: {}\n", f.title, f.location, f.description))
+            .collect();
+        let prompt = format!(
+            "These bugs in the code under `{target}` are CONFIRMED real. Group these confirmed bugs by root cause: \
+             bugs that one shared change (a helper, a type, a wrapper) would fix belong in one group; a bug with a \
+             cause of its own is a group of one. Read the code at each location. Every index appears in exactly one \
+             group. Do NOT modify files. Output ONLY JSON: \
+             {{\"clusters\":[{{\"cause\":\"the shared root cause, one sentence\",\"findings\":[0,2]}}]}}.\n\nBUGS:\n{listed}"
+        );
+        let (answer, who) = ask::<ClustersEnvelope>(&*frontier, &prompt, &code, truncated, repo_root, 600, DEFAULT_RETRIES).await;
+        report.note_reviewer(&who);
+        match answer {
+            Answer::Answered(v) => match fix_units(&report.confirmed, &v.clusters) {
+                Some(units) => {
+                    for u in &units {
+                        if let Some((cause, members)) = &u.group {
+                            group.note(format!("one cause: {} ({})", members.join(", "), cause));
+                            report.groups.push((cause.clone(), members.clone()));
+                        }
+                    }
+                    group.finish(format!("{}", plural(units.len(), "fix unit")));
+                    units
+                }
+                None => {
+                    report.notes.push("the grouping left a finding out or named one twice: each finding is fixed on its own".to_string());
+                    group.finish("unusable grouping: one unit per finding");
+                    singletons(&report.confirmed)
+                }
+            },
+            Answer::NotAnswered(why) | Answer::Failed(why) => {
+                report.notes.push(format!("findings were not grouped: {why}"));
+                group.finish("not grouped: one unit per finding");
+                singletons(&report.confirmed)
+            }
+        }
+    };
+
     // ── Phase 3: fix-loop (sequential, each fix gated) ───────────────────────
     // With a fast gate, each fix is gated fast and each batch in full
     // (ADR-2610160756 §2–§3); the base of the first batch is HEAD now.
@@ -2099,12 +2263,13 @@ async fn review_at(
         _ => None,
     };
     let under = if batching.is_some() { "the fast gate, each batch under the full gate" } else { "the gate" };
-    let fix = Phase::start(&reporter, "fix", format!("{} to fix, one at a time, each under {under}", plural(report.confirmed.len(), "bug")), HEARTBEAT);
+    let fix = Phase::start(&reporter, "fix", format!("{} to fix, one at a time, each under {under}", plural(units.len(), "unit")), HEARTBEAT);
     let confirmed = report.confirmed.clone();
     // Fixes that failed the gate one after another: two in a row ask whether
     // the tree is red without any fix (ADR-2611151645 §5).
     let mut failed_in_a_row = 0u32;
-    for f in &confirmed {
+    for unit in &units {
+        let f = &unit.finding;
         fix.note(format!("fixing: {}", f.title));
         // The fix edits the target and one regression test named before the
         // call, and runs only the gate (ADR-2610161730 §1).
@@ -2118,7 +2283,15 @@ async fn review_at(
             Some(p) => format!(" Put the regression test in `{p}` (or beside the code, in the target itself)."),
             None => String::new(),
         };
-        let prompt = format!(
+        let prompt = match &unit.group {
+            Some((cause, members)) => format!(
+            "These {n} CONFIRMED bugs in the code under `{target}` share one root cause: {cause}. Fix them with one \
+             shared change (a helper, a type or a wrapper that every site uses), not {n} separate patches, then add \
+             a regression test per bug that fails without the fix.{test_where} Do not commit; hexa gates and \
+             commits each fix. Bugs:\n{desc}{lessons}",
+            n = members.len(), target = target, cause = cause, desc = f.description, test_where = test_where, lessons = lessons,
+            ),
+            None => format!(
             "Fix this CONFIRMED bug in the code under `{target}`, then add a regression test that \
              fails without the fix.{test_where} Make a minimal, correct change. Do not commit; hexa gates and \
              commits each fix. Bug:\ntitle: {title}\nlocation: {loc}\ndescription: {desc}{lessons}{class}",
@@ -2127,7 +2300,8 @@ async fn review_at(
                 "\nIf this bug is an instance of one of these lessons, fix the whole class under the target \
                  (every place the same mistake is made), not only this instance, and test the class."
             }
-        );
+            ),
+        };
         // Only the frontier can edit files; a completion has no way to
         // (ADR-2609131702 §1). And a reply is not an edit: the frontier
         // exits 0 when it declines, so the tree itself is the evidence.
@@ -2274,7 +2448,13 @@ async fn review_at(
                             fix.note("the gate is green without those fixes: they failed on their own");
                             failed_in_a_row = 0;
                         } else {
-                            let judged = report.fixed.len() + report.uncommitted.len();
+                            // A group's unit counts as each of its members.
+                            let judged: usize = report
+                                .fixed
+                                .iter()
+                                .chain(&report.uncommitted)
+                                .map(|t| report.groups.iter().find(|(_, m)| m.join(" + ") == *t).map_or(1, |(_, m)| m.len()))
+                                .sum();
                             report.notes.push(format!(
                                 "the gate is red without any fix, so {} confirmed finding(s) were not judged: {}",
                                 confirmed.len().saturating_sub(judged),
