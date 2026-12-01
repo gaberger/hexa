@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-12-01 Accepted: the owner accepted its spec on gaberger/hexa#110 ("/accept ADR-2611302215", `5724c0a`). Recorded by the implementing agent.
 **Date:** 2026-11-30
+**Built:** proven by its recorded gate passing on 2026-12-01 at `53cd5d2` (`hexa adr gates --record-built`).
 **Drivers:** The owner, 2026-11-30, on `hexa adr features` reading 13 of 118 features done: "how do we only have 13 ouf 118", then "this is critical for hexa to track". On main at `06c92f5` the board read 4 of 90 units built and the features verb 5 of 91 completed, while the CI run of that commit passed 80 ADR gates. The board counts a unit built only from a `**Built:**` line or a `Completed` status (ADR-2611151030), and only 4 ADRs carried one: every ADR older than the convention read as not built. A backfill (the same pull request as this ADR) adds the line to 66 of them. Nothing stops the count from falling behind again: an ADR can be accepted, built and gated green, and still read `accepted` forever because nobody wrote the line.
 **Supersedes:** none. Extends ADR-2610271110 (the ledger's `adr.unbuilt`) with its mirror image, and ADR-2611151030 (the board) is unchanged: progress stays a reading of the ADR's text.
 
