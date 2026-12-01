@@ -212,6 +212,9 @@ pub struct ReviewReport {
     /// Findings whose fix changed only test files: the defect is still
     /// there, so they are not fixed. Reverted, never committed.
     pub test_only: Vec<String>,
+    /// Candidates the verifier refuted, each with its reasoning
+    /// (ADR-2609160300 §3).
+    pub refuted: Vec<(Finding, String)>,
 }
 
 /// One batch of fast-gated fixes and what its full gate said
@@ -262,11 +265,46 @@ impl Default for ReviewReport {
             untested: Vec::new(),
             duplicates: 0,
             test_only: Vec::new(),
+            refuted: Vec::new(),
         }
     }
 }
 
 impl ReviewReport {
+    /// What this pass did not fix, as Markdown (ADR-2609160300 §3): every
+    /// candidate confirmed and not fixed, with what the pass said about it,
+    /// and every candidate refuted, with the reasoning that refuted it. A pass
+    /// that left nothing says so; the record is written either way, so its
+    /// absence never stands for "nothing deferred".
+    pub fn deferred_record(&self, target: &str) -> String {
+        let mut out = format!("# Deferred by hexa harden on `{target}`
+
+");
+        let unfixed: Vec<&Finding> = self.confirmed.iter().filter(|f| !self.fixed.contains(&f.title)).collect();
+        if unfixed.is_empty() && self.refuted.is_empty() {
+            out.push_str("Nothing deferred: every confirmed finding was fixed and no candidate was refuted.\n");
+            return out;
+        }
+        if !unfixed.is_empty() {
+            out.push_str("## Confirmed and not fixed\n\n");
+            for f in unfixed {
+                out.push_str(&format!("- **{}** at `{}`: {}\n", f.title, f.location, f.description));
+                for n in self.notes.iter().filter(|n| n.contains(&f.title)) {
+                    out.push_str(&format!("  - {n}\n"));
+                }
+            }
+            out.push('\n');
+        }
+        if !self.refuted.is_empty() {
+            out.push_str("## Refuted\n\n");
+            for (f, why) in &self.refuted {
+                let why = if why.trim().is_empty() { "the verifier gave no reason" } else { why.trim() };
+                out.push_str(&format!("- **{}** at `{}`: {}\n  - refuted: {why}\n", f.title, f.location, f.description));
+            }
+        }
+        out
+    }
+
     /// Did any lens answer? A pass where none did reviewed nothing and may
     /// not report a clean file (ADR-2609131646 §2).
     pub fn reviewed(&self) -> bool {
@@ -1998,6 +2036,7 @@ async fn review_at(
             Answer::Answered(v) => {
                 verify.note(format!("refuted: {}", f.title));
                 report.notes.push(format!("refuted: {} — {}", f.title, v.reasoning));
+                report.refuted.push((f, v.reasoning));
             }
             // Unverified is not refuted: the claim stands unexamined, and
             // saying so is the point (ADR-2609131646 §1).

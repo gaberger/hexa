@@ -196,6 +196,7 @@ pub async fn run_build(args: BuildArgs) -> anyhow::Result<()> {
         let r = hexa_exec::adversarial::run_review_gated_with(hexa_exec::frontier_agent(), hexa_exec::default_git_history(), &args.target, &gates, &repo_root, reporter("harden", &repo_root)).await;
         running_done(&repo_root);
         print_review(&r, "    ");
+        write_deferred(&repo_root, &r, &args.target);
     }
 
     // The receipt, written by the run that produced the code rather than
@@ -329,6 +330,29 @@ fn reporter(verb: &'static str, repo_root: &std::path::Path) -> hexa_exec::adver
     })
 }
 
+/// What the pass did not fix goes to `.hexa/harden/deferred.md`, written by
+/// every run that reviewed anything, and the run says where (ADR-2609160300
+/// §3). The latest run's record replaces the last one's.
+fn write_deferred(repo_root: &std::path::Path, report: &hexa_exec::adversarial::ReviewReport, target: &str) {
+    if report.lenses == 0 {
+        return;
+    }
+    let dir = repo_root.join(".hexa").join("harden");
+    let path = dir.join("deferred.md");
+    let record = report.deferred_record(target);
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &record)) {
+        Ok(()) => {
+            let n = report.confirmed.iter().filter(|f| !report.fixed.contains(&f.title)).count() + report.refuted.len();
+            if n == 0 {
+                println!("  nothing deferred · {}", ".hexa/harden/deferred.md".dimmed());
+            } else {
+                println!("  {n} deferred (not fixed or refuted) · {}", ".hexa/harden/deferred.md".dimmed());
+            }
+        }
+        Err(e) => eprintln!("  {} could not write .hexa/harden/deferred.md: {e}", "warning:".yellow()),
+    }
+}
+
 /// The run is over; the loop no longer shows it running.
 fn running_done(repo_root: &std::path::Path) {
     let _ = crate::commands::loop_cmd::update_loop(repo_root, serde_json::json!({ "running": serde_json::Value::Null }));
@@ -408,6 +432,7 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
     .await;
     running_done(&repo_root);
     print_review(&report, "  ");
+    write_deferred(&repo_root, &report, &args.target);
     // What the pass's last gate run said, for `hexa status` (ADR-2611151645 §6).
     if let Some(last) = report.gate_runs.last() {
         record.set_gate_result(last.passed, last.secs, &last.tail);
