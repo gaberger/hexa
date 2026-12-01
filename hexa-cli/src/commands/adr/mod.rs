@@ -155,9 +155,9 @@ pub enum AdrAction {
     Accept {
         /// ADR id (e.g. ADR-2026-06-05-1200 or 2606051200)
         adr_id: String,
-        /// Why: one line, recorded under the status with the person. A blank one is refused.
+        /// Why: one line, recorded under the status with the person. Required — a placeholder would record a decision nobody explained.
         #[arg(long, short)]
-        rationale: Option<String>,
+        rationale: String,
     },
     /// Set an ADR to Completed — GATED on its workplan being reconciled done.
     ///
@@ -223,7 +223,7 @@ pub async fn run(action: AdrAction) -> anyhow::Result<()> {
         AdrAction::Gates { ci, dry_run, record_built } => run_gates(ci, dry_run, record_built).await,
         AdrAction::Board { json, text, html, also, product, strict } => board::run(json, text, html, also, product, strict).await,
         AdrAction::Accept { adr_id, rationale } => {
-            accept_adr(&adr_id, rationale.as_deref()).await?;
+            accept_adr(&adr_id, &rationale).await?;
             remember_accepted(&adr_id)
         }
         AdrAction::Complete { adr_id, rationale, force } => complete_adr(&adr_id, &rationale, force).await,
@@ -421,23 +421,21 @@ pub(crate) async fn set_adr_status(
     transition(adr_id, new_status, superseded_by, rationale, None)
 }
 
-/// `hexa adr accept <ADR> [--rationale <why>]` (ADR-2612011643 §4): a person
-/// accepts, and the note under the status names them, who recorded it and
-/// through what. Refused, before anything is written, with `person_unknown`
-/// when neither HEXA_PERSON nor `git config hexa.person` names a person, and
-/// for a blank reason. With no reason, the note is the record of who accepted.
-async fn accept_adr(adr_id: &str, rationale: Option<&str>) -> anyhow::Result<()> {
-    if rationale.is_some_and(|r| r.trim().is_empty()) {
+/// `hexa adr accept <ADR> --rationale <why>` (ADR-2612011643 §4): a person
+/// accepts, and the note under the status gives the reason and names them,
+/// who recorded it and through what. Refused, before anything is written,
+/// for a blank reason, and with `person_unknown` when neither HEXA_PERSON nor
+/// `git config hexa.person` names a person.
+async fn accept_adr(adr_id: &str, rationale: &str) -> anyhow::Result<()> {
+    let rationale = rationale.trim();
+    if rationale.is_empty() {
         anyhow::bail!("give the reason: --rationale \"<why {adr_id} is Accepted>\" — it is recorded under the status");
     }
     let root = std::env::current_dir()?;
     let Some(who) = crate::commands::spec_ledger::acceptance_by(&root, None)? else {
         crate::commands::spec_ledger::refuse_person_unknown(&format!("hexa adr accept {adr_id} --rationale \"<why>\""))
     };
-    let note = match rationale {
-        Some(r) => format!("{} ({})", r.trim(), who.words()),
-        None => who.words(),
-    };
+    let note = format!("{rationale} ({})", who.words());
     transition(adr_id, "Accepted", None, &note, Some(&who.to_json()))
 }
 
