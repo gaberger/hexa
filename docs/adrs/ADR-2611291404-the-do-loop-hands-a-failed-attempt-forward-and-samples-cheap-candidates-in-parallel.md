@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-29 Accepted: the owner asked for it (G, 2026-11-29: "write both ADR and accept" for the first two research techniques, then "Do all of them" for the other seven). Recorded by the agent that wrote it, on their behalf. Its spec is drafted by hand (no completion model was reachable), not accepted: `hexa spec accept` for it is the owner's.
 **Date:** 2026-11-29
+**Built:** C1 and C2 on 2026-12-01, `dd75ea5`, on `claude/research-adrs-unbuilt` (PR #109). Red at `3a036b6`, sealed at `4b60b9e`; `hexa spec verify --prove` finds each scenario red there. The gated commit ran 216 tests, the 20 scenarios among them. Confined on this container, `hexa spec verify` passes 19: S01 stops at its fixture's first `git commit`, which the container's global git config signs through a helper the confinement cannot reach; it passes unconfined and in the gate. Architecture grade A+ 100/100. No run against a real model has been made yet, and the defaults are unmeasured (decision 7).
 **Drivers:** G, 2026-11-29. A review of the AI Research Index against hexa (`hexa-research-review/techniques-for-hexa.md`, in the project's shared files) ranked failure-aware escalation third and parallel sampling with a consensus pick fifth, and said they pair: "sample cheap in parallel first, escalate with a handoff only if none pass." Asked about the seven techniques after the first two, the owner said: "Do all of them". The sources are NeMo Switchyard's stage router (escalate on the agent's recent tool failures), AgentBaton (hand a long task from one model to another, once), AREX-2 (trajectories that keep their failed rounds), NCM's minimum-Bayes-risk pick among many cheap samples, and the QB2 guide's eight agents batched on one box, as the AI Research Index summarises them.
 **Supersedes:** none. Changes how `react_execute_best_of_n` walks its candidates; leaves the evidence gate, the tiers and `react_models` as they are.
 
@@ -84,6 +85,13 @@ Build gates for every phase: `cargo check --workspace`, `cargo test --workspace`
 ## Implementation
 
 C1 first: it changes no defaults that cost more, and its effect is measurable on the bench. C2 after ADR-2611291345's repeats exist.
+
+Notes from the build (2026-12-01):
+
+- `pick_consensus` returns `Option<usize>`, not `usize`: with no passing sample it picks nothing (S12).
+- `failed-calls` ends a candidate early only when another candidate follows it. ADR-2611300700's sealed S22 expects a lone candidate whose reads fail to run to its step limit and be turn-capped, while S01 here expects four failed calls to hand on to the next model. The signal exists to move on; with no one to move to, the turn cap applies. `same-failure` and `no-progress` end any candidate (S02).
+- The picked sample's file passes the evidence again in the operator's tree before it is committed. `--samples` refuses a target file with uncommitted changes, because each sample starts from HEAD and the pick replaces the file.
+- Run slugs now carry the process id. Worktrees of every repository under one parent share `.hexa-autoruns/`, and two processes that started runs in the same second collided there.
 
 ## References
 
