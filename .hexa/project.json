@@ -142,7 +142,7 @@
       "ADR-2610092245": "phases 2 and 3 are not built",
       "ADR-2610221540": "phase 5 (the TypeScript and Go backfill) is not built",
       "ADR-2611051850": "the live subagent run is not built",
-      "ADR-2611152035": "its gate covers P2 to P5; P1, P6 and the class test of §3 are not built",
+      "ADR-2611152035": "its gate covers P2 to P5 and P6's batch size; P1, the class test of §3 and §6's lens choice and unit size are not built",
       "ADR-2611161600": "the re-sealed tests are not built",
       "ADR-2611161830": "its 20 accepted scenarios have no generated tests",
       "ADR-2611291346": "decision 7 is not built"

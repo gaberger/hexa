@@ -115,3 +115,15 @@ Still open: P1 (ADR-2610221834), P6, and §3's class test.
 ## Gate
 
 `cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause && cargo test -p hexa-cli --test harden_leaves_something_behind`
+
+## Addendum, 2026-12-01: P6's batch size is built
+
+`hexa harden` keeps a record per model and verb in `.hexa/harden/record.jsonl`: one line per run, with the fix units whose gate passed first time and the ones whose gate failed on the first try (the fast gate under `--fast-gate`, the full gate otherwise; a retry is not counted). A run with no `--model` is recorded under `default`. The record is the last 20 runs. Under `--fast-gate` with no `--batch`, the batch is the pool of fix units scaled by the share that passed first time, rounded up, at least one: a record of passes is one batch of the whole pool, and a record of failures is batches of one. No record keeps one batch, and `--batch` wins. The record and the batch it decided are printed in the run's first lines. A record line that cannot be read is said and not counted. Red at `a66a5d8`, green at `7e2f3c5`.
+
+Lens choice and the size of a `do run` unit (§6's second and third items) are not built: dropping a lens needs a record of which lens found what, kept per run, and a wider `do run` unit changes what one evidence command proves.
+
+Still open: P1 (ADR-2610221834), §3's class test, and §6's lens choice and unit size.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause && cargo test -p hexa-cli --test harden_leaves_something_behind && cargo test -p hexa-cli --test harden_sizes_batches_from_record`
