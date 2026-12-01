@@ -17,7 +17,7 @@
     "sha256": "bf08682fa5018f49f34c48e5c457b3b31679123b7c19cc6a426542ad3dfe2baa"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2612011643_spec.rs": "90f60c52f8f5c20b7381b6dfeb0ed5b2c9939c33c32b63f71d548d459c94c364"
+    "hexa-cli/tests/adr_2612011643_spec.rs": "55078775ea6decaec16a52fe89b0a62a621df2897c3de43cfcbbd247fe44bc7a"
   },
   "red": "094595b",
   "specs": [
@@ -568,6 +568,15 @@
       "from": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da",
       "reason": "S27/S28's fixture wrote test.remote to .hexa/config.toml as a bare path, which hexa never reads, and S27's fake runner printed a test-result line with none of ADR-2611191120 §5's proof (the commit and the batch markers). No implementation that follows ADR-2612011643 §5 (which defers to ADR-2611191120 §3 and §5) could pass. The fixture now writes .hexa/project.json test.remote = '<runner>' {commit} {cmd}, and S27's runner runs the batch script it is sent with the gate swapped for a remote stand-in reporting 7 passed. No assertion changes. Found by builder B, checked by the lead.",
       "to": "90f60c52f8f5c20b7381b6dfeb0ed5b2c9939c33c32b63f71d548d459c94c364"
+    },
+    {
+      "at": "2026-12-01T17:42:52.974019447+00:00",
+      "base_commit": "3391c0e6c59c779647a2b9d783a35ba79ef8e1d9",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "90f60c52f8f5c20b7381b6dfeb0ed5b2c9939c33c32b63f71d548d459c94c364",
+      "reason": "S18 and S22 (cases 1-2) ran spec accept in fixtures with no Cargo.toml and an uncommitted spec, which ADR-2611161600 sections 1-2 rightly refuse; S19 and S22 case 3 ran adr accept with no --rationale, which hexa requires (an ADR transition records a reason). The fixtures now write a Cargo.toml, commit the spec, and pass a rationale. No assertion changes. Found by builder C, checked by the lead; the older rules are kept.",
+      "to": "55078775ea6decaec16a52fe89b0a62a621df2897c3de43cfcbbd247fe44bc7a"
     }
   ]
 }

@@ -1001,6 +1001,11 @@ mod part_2 {
             ]
         });
         fs::write(&path, serde_json::to_string_pretty(&spec).unwrap()).unwrap();
+        // `spec accept` binds tests only in a project that can build one (ADR-2611161600 §2).
+        let cargo = repo.main.join("Cargo.toml");
+        if !cargo.exists() {
+            fs::write(&cargo, "[package]\nname = \"scratch\"\nversion = \"0.0.0\"\nedition = \"2021\"\n").unwrap();
+        }
         git(repo, &repo.main, &["add", "-A"]);
         git(repo, &repo.main, &["commit", "-q", "-m", "draft spec"]);
         path
@@ -1435,7 +1440,11 @@ mod part_2 {
         git(&repo, &repo.main, &["add", "-A"]);
         git(&repo, &repo.main, &["commit", "-q", "-m", "propose"]);
 
-        let out = hexa_with_tty_stdin(&repo, &repo.main, &["adr", "accept", ADR_A]);
+        let out = hexa_with_tty_stdin(
+            &repo,
+            &repo.main,
+            &["adr", "accept", ADR_A, "--rationale", "accepted in the S19 fixture"],
+        );
         assert!(
             out.status.success(),
             "adr accept failed: {}\n{}",
@@ -1693,6 +1702,14 @@ mod part_3 {
             serde_json::to_string_pretty(&spec_value(accepted)).unwrap(),
         )
         .unwrap();
+        // `spec accept` refuses an untracked spec and a project that cannot build a test
+        // (ADR-2611161600 §1, §2): the fixture is a committed Rust project.
+        let cargo = r.path().join("Cargo.toml");
+        if !cargo.exists() {
+            fs::write(&cargo, "[package]\nname = \"scratch\"\nversion = \"0.0.0\"\nedition = \"2021\"\n").unwrap();
+        }
+        git(r.path(), r.home.path(), &["add", "-A"]);
+        git(r.path(), r.home.path(), &["commit", "-q", "-m", "seed spec"]);
         p
     }
 
@@ -1941,7 +1958,7 @@ mod part_3 {
             let adr = seed_adr(&r, "Proposed");
             let o = hexa(
                 &r,
-                &["adr", "accept", ADR_ID],
+                &["adr", "accept", ADR_ID, "--rationale", "accepted in the S22 fixture"],
                 &[("HEXA_PERSON", PERSON), ("HEXA_SESSION_ID", "hs-1")],
             );
             assert!(o.status.success(), "adr accept failed: {}", text(&o));
