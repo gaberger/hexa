@@ -107,7 +107,7 @@ Ordered by value per change:
 
 ## Addendum, 2026-12-01: §3, §4 and §5's filter are built
 
-`hexa adr accept <id>` stores `adr:<id>` in project memory as one JSON object holding the title, the `## Decision` section, the gate and the commit it was accepted at. A second accept replaces the line. `hexa memory store` takes `--adr <id>` and records the id in the value. It refuses an id that names no ADR, so a lesson cannot cite a decision that does not exist. A lesson stored without one is stored with a warning that says how to name it. A lesson has no path, so the `governing` suggestion §4 describes has nothing to look up. The executor's memory pull keeps only `lesson:` and `adr:` keys before it ranks them. Red at `f965e23` and `ef65fb1`, green at `fe47e56` and `b062933`.
+`hexa adr accept <id>` stores `adr:<id>` in project memory as one JSON object holding the title, the `## Decision` section, the gate and the commit it was accepted at. A second accept replaces the line. `hexa memory store` takes `--adr <id>` and records the id in the value. It refuses an id that names no ADR, so a lesson cannot cite a decision that does not exist. A lesson stored without one is stored with a warning that says how to name it. A lesson has no path, so the `governing` suggestion §4 describes has nothing to look up. The executor's memory pull keeps only `lesson:` and `adr:` keys before it ranks them. Red at `f68811e` and `d2d7b8e`, green at `90ed7f3` and `d194017`.
 
 Still open: the ledger (§1's `docs/adrs/ledger.jsonl` and the hash on accept, and §2's body-hash check in the doctor), and §5's choice of ADRs by `Applies-To` in the session fingerprint.
 

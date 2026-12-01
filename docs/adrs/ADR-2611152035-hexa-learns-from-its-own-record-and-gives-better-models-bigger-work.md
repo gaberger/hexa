@@ -86,7 +86,7 @@ hexa keeps what each run teaches, uses it on the next run, and sizes the work it
 
 ## Addendum, 2026-12-01: P5 is built
 
-`hexa harden --focus "<what to look for>" <target>` runs that one check in place of the four default lenses. `--focus lesson:<key>` takes the check from a lesson stored in project memory, and a key that is not stored is refused before anything is recorded or asked. Verify, the fix loop and the gates are unchanged. Harden takes one target, so "across all targets" is that one. Red at `8bbb8fd`, green at `5ef45f0`.
+`hexa harden --focus "<what to look for>" <target>` runs that one check in place of the four default lenses. `--focus lesson:<key>` takes the check from a lesson stored in project memory, and a key that is not stored is refused before anything is recorded or asked. Verify, the fix loop and the gates are unchanged. Harden takes one target, so "across all targets" is that one. Red at `7b901bc`, green at `dde89fb`.
 
 Still open: P1 (ADR-2610221834), P2, P3 and P6.
 
@@ -96,7 +96,7 @@ Still open: P1 (ADR-2610221834), P2, P3 and P6.
 
 ## Addendum, 2026-12-01: P2 is built
 
-After verify, one call groups the confirmed findings by root cause. A group of two or more is fixed as one unit: the fix prompt names the cause and every member, asks for one shared change, and asks for a regression test per member; the unit is gated and committed once. A singleton is fixed as before. A grouping that leaves a finding out, names one twice or does not answer is not used, and every finding is fixed on its own, so grouping can save fixes but never drop one. One confirmed finding asks no grouping call. The report lists each group's cause and members, and counts a group's members, not its unit, as fixed or deferred. Red at `3add0ae`, green at `7a8150e`.
+After verify, one call groups the confirmed findings by root cause. A group of two or more is fixed as one unit: the fix prompt names the cause and every member, asks for one shared change, and asks for a regression test per member; the unit is gated and committed once. A singleton is fixed as before. A grouping that leaves a finding out, names one twice or does not answer is not used, and every finding is fixed on its own, so grouping can save fixes but never drop one. One confirmed finding asks no grouping call. The report lists each group's cause and members, and counts a group's members, not its unit, as fixed or deferred. Red at `7d57d3f`, green at `f83d93a`.
 
 Still open: P1 (ADR-2610221834), P3 and P6.
 
