@@ -9,7 +9,7 @@ Claude Code reads. `hexa refresh` keeps both current.
 **The hooks** (`.claude/settings.json`, each one runs `hexa hook <event>`):
 
 - When a session starts, it prints where the work stands and the previous session's loop.
-- Before an edit, it refuses a feature-sized edit with no gate recorded (`hexa loop gate '<cmd>'`).
+- Before an edit, it refuses every edit to project source, of any size, while no gate is recorded for the current task (`hexa loop gate '<cmd>'`). A shell command that writes source is held to the same gate.
 - Before a shell command, it refuses a `git commit` of project source, and prints the `hexa do gate` command that does it.
 - When the session stops, it sends unfinished work back (`hexa finish`), at most three times in a row.
 
