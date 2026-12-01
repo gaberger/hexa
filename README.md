@@ -279,7 +279,8 @@ Pick the path by the size of the change. Each step names the verb that does it.
 10. `hexa loop adr <ID>` records the decision the work is under.
 11. `hexa spec draft <ADR>` writes scenarios from the ADR alone;
     `hexa spec check` requires an example and a negative case per decision.
-12. A person runs `hexa spec accept <ADR>`. An agent never does.
+12. A person runs `hexa spec accept <ADR>`. An agent other than the supervisor never does;
+    the supervisor may where `supervise.delegate.accept_spec` is on.
 13. `hexa spec tests <ADR> --crate <dir>` writes sealed tests that fail first;
     `hexa spec red` records the red commit.
 14. `hexa build` builds to the gate; `hexa plan` keeps the workplan for a
