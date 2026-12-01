@@ -103,3 +103,15 @@ Still open: P1 (ADR-2610221834), P3 and P6.
 ## Gate
 
 `cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause`
+
+## Addendum, 2026-12-01: P3 is built, without the class test
+
+After a group is fixed and committed, one call asks what should outlive the run. A proposed rule, in the `[[adr_rules]]` form, is checked on the files the fix changed: it is kept only when it fires on the code before the fix commit and not on the code after it, and is dropped otherwise, with the reason. A kept rule goes to `.hexa/harden/proposed-rules.toml`, named for its fix commit, for a person to review and move into `.hexa/ADR-rules.toml`, since a rule is policy (Consequences). Without a kept rule, the lesson is stored in project memory under its `lesson:` key, and the line for CLAUDE.md is printed as a proposal. A group that leaves neither is reported as having left nothing behind. Red at `6f97f61`, green at `5b01a7d`.
+
+The class test (§3's third item) is not built: the fix prompt already asks for a regression test per member, and a test over every call site needs a way to name the sites that this ADR does not give.
+
+Still open: P1 (ADR-2610221834), P6, and §3's class test.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause && cargo test -p hexa-cli --test harden_leaves_something_behind`
