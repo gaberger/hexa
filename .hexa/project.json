@@ -143,7 +143,8 @@
       "ADR-2611161600": "the re-sealed tests are not built",
       "ADR-2611161800": "the SubagentStop slice is not built",
       "ADR-2611161830": "slices 3 and 4 are not built",
-      "ADR-2611191120": "runner_ran is not built"
+      "ADR-2611191120": "runner_ran is not built",
+      "ADR-2611291346": "decision 7 is not built"
     },
     "unconfined": {
       "ADR-2611291346": "its tests start the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
