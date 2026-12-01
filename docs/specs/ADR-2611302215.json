@@ -325,10 +325,10 @@
         "§6"
       ],
       "kind": "example",
-      "description": "hexa's adr.partial holds the ten ADRs named in Context with reasons",
+      "description": "hexa's adr.partial holds the ten ADRs named in Context and ADR-2611291346, with reasons",
       "given": "hexa's own .hexa/project.json",
       "when": "the ledger test reads adr.partial",
-      "then": "every key is one of ADR-2609151930, ADR-2609160300, ADR-2610092245, ADR-2610221540, ADR-2611051850, ADR-2611152035, ADR-2611161600, ADR-2611161800, ADR-2611161830, ADR-2611191120, each with a one-line reason, and the test passes",
+      "then": "every key is one of ADR-2609151930, ADR-2609160300, ADR-2610092245, ADR-2610221540, ADR-2611051850, ADR-2611152035, ADR-2611161600, ADR-2611161800, ADR-2611161830, ADR-2611191120, ADR-2611291346, each with a one-line reason; ADR-2611291346 is among them; and the test passes",
       "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s26_hexa_partial_is_within_the_ten"
     },
     {

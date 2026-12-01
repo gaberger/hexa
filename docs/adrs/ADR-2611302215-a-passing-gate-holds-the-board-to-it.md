@@ -23,15 +23,19 @@
    `**Built:** proven by its recorded gate passing on <date> at `<commit>` (`hexa adr gates --record-built`).`
    `<commit>` is HEAD's 7-character id and `<date>` is today in UTC, `YYYY-MM-DD`. The insertion is `pub fn with_built_line(content: &str, line: &str) -> Option<String>` in `hexa-core/src/domain/gate_ledger.rs`, which returns `None` and changes nothing when the ADR has no `**Date:**` line, already has a header `**Built:**` line outside a code fence, or has a `## Phases` section. An ADR with phases is named and not written: which phase a single gate proved is the author's to say. It writes the files and commits nothing; it prints each file it wrote, and the run's exit code is what it would have been after the writes. It refuses before running any gate when tracked files differ from HEAD (`dirty-tree`), because the commit it names must be the tree the gates ran on, and it refuses with `--ci` (`record-in-ci`): CI writes nothing.
 5. **Undeclared, unheld ADRs are judged as before.** For a Proposed ADR, an ADR the board reads as built, and an ADR whose gate does not pass, `hold_to_board` returns the verdict `judge` gave. Declaring nothing and holding nothing changes nothing: on a tree where every Accepted ADR with a passing gate carries its line, `hexa adr gates` prints what it prints today.
-6. **hexa's own `adr.partial` may only shrink.** hexa declares the ten ADRs in Context, each with what its text says is not built. A ledger test pins the list at at most those ten ids. A new entry fails it. Building the rest of one, adding its `**Built:**` line and removing it is the only way the list changes.
+6. **hexa's own `adr.partial` may only shrink.** hexa declares the ten ADRs in Context and ADR-2611291346 (amended 2026-12-01, below), each with what its text says is not built. A ledger test pins the list at at most those eleven ids, and requires ADR-2611291346 among them. A new entry fails it. Building the rest of one, adding its `**Built:**` line and removing it is the only way the list changes.
 7. **The judgement is pure.** `hold_to_board`, `partial_errors`, `built_line` and `with_built_line` in `hexa-core/src/domain/gate_ledger.rs` decide, reached through `hexa-core/src/ports/gate_ledger.rs`; `Verdict` gains the variant `Partial { reason: String }`. `run_gates` runs the gates, reads both declarations and the board's reading of each ADR, writes the lines under `--record-built`, and prints.
 
 ## Consequences
 
 - The built count cannot fall behind the gates. A change that makes an ADR's gate pass fails CI until the same change carries the `**Built:**` line or declares what is still missing. That is the close-out rule ("credit is part of the change") enforced, not asked for.
-- The ten partial ADRs stay `accepted` on the board, with the reason in `.hexa/project.json`, instead of reading as either done or forgotten.
+- The eleven partial ADRs stay `accepted` or `building` on the board, with the reason in `.hexa/project.json`, instead of reading as either done or forgotten.
 - The `Released` column of `hexa adr features` reads the commit a `**Built:**` line names. A line written by `--record-built` names the commit the gate was proven at, which may be later than the build: the release it gives is an upper bound. The 66 backfilled lines name `06c92f5` and read "not released" until the next release.
 - `run_gates` in `hexa-cli/src/commands/adr/mod.rs` is also changed by the open pull request #101 (`adr.unconfined`). The two touch the same function; whichever merges second resolves a small conflict there and in `.hexa/project.json`.
+
+## Amendment, 2026-12-01: ADR-2611291346 joins `adr.partial`
+
+Pull request #101 merged to main while this ADR's pull request was open. It brought ADR-2611291346 (a gate runs model-written code inside a confinement): Accepted, with phases S1, S2 and S4 built and decision 7 not built, so the board reads it `building`, and its gate passes in main's CI. Under §1 that fails the gates run unless it is declared partial, and §6 as accepted pinned the list to the ten ADRs in Context. The owner chose, on 2026-12-01, to declare it ("Amend it"): §6 now pins eleven ids, ADR-2611291346 among them, with the reason "decision 7 is not built". The rule that the list may only shrink is unchanged from here on.
 
 ## Not decided / not built here
 
