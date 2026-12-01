@@ -380,7 +380,10 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if as_json {
-                    emit_result_retry(false, None, attempts_n, code, err, Some(retryable));
+                    // `retryable` is a capped run's field (ADR-2611300700 §4);
+                    // every other failure keeps §9's five keys (ADR-2610281500).
+                    let capped = matches!(code, Some("turn-cap" | "run-budget"));
+                    emit_result_retry(false, None, attempts_n, code, err, capped.then_some(retryable));
                     std::process::exit(1);
                 }
                 if evidence_passed {
@@ -479,7 +482,9 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     let commit = run["committed"].as_str().unwrap_or("—");
                     let file = run["file"].as_str().unwrap_or("").rsplit('/').next().unwrap_or("");
                     let instr: String = run["instruction"].as_str().unwrap_or("").chars().take(64).collect();
-                    println!("  {} {:<9} {:<18} {}", mark, commit.yellow(), file.dimmed(), instr);
+                    // The model, `none` for `do apply` (ADR-2610281700 §5).
+                    let model = run["model"].as_str().filter(|m| !m.is_empty()).unwrap_or("?");
+                    println!("  {} {:<9} {:<18} {:<12} {}", mark, commit.yellow(), file.dimmed(), model.dimmed(), instr);
                 }
             }
             if hidden > 0 {

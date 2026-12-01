@@ -34,4 +34,4 @@ date: 2026-10-28
 
 Written first and shown failing before the code:
 
-- `cargo test -q -p hexa-cli --test adr_2610281700_spec` — `hexa do apply` against a fresh repository: green commits, red restores and deletes, refusals change nothing, no model is ever called.
+- `cargo test -q -p hexa-cli --test adr_2610281700_do_apply` — `hexa do apply` against a fresh repository: green commits, red restores and deletes, refusals change nothing, no model is ever called.

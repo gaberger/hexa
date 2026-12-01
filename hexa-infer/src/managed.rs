@@ -283,11 +283,29 @@ pub fn active_or_error() -> Result<Option<&'static Managed>, &'static ManagedErr
             let parsed = Managed::from_env(&|k: &str| std::env::var(k).ok(), &read_inherited_fd);
             if let Ok(Some(_)) = parsed {
                 forbid_dumping();
+                forget_child_env();
             }
             parsed
         })
         .as_ref()
         .map(Option::as_ref)
+}
+
+/// Once the settings are read, take them out of this process's environment, so no child
+/// inherits them whichever way it is spawned (ADR-2610281500 §7): the managed settings and
+/// every `ANTHROPIC_*` variable. Every completion now goes through [`Managed`], so nothing
+/// in this process reads them again.
+fn forget_child_env() {
+    let mut names: Vec<std::ffi::OsString> =
+        ["HEXA_MANAGED_URL", "HEXA_MANAGED_TOKEN_FD", "HEXA_MANAGED_TIERS"].map(Into::into).into();
+    names.extend(
+        std::env::vars_os()
+            .map(|(k, _)| k)
+            .filter(|k| k.to_str().is_some_and(|k| k.starts_with("ANTHROPIC_"))),
+    );
+    for k in names {
+        std::env::remove_var(k);
+    }
 }
 
 unsafe extern "C" {
