@@ -328,6 +328,25 @@ fn pinned_adapter_for_endpoint(endpoint: &Endpoint, upstream: Option<&str>) -> B
     }
 }
 
+/// What `hexa config inference test` found on an endpoint that answered
+/// (ADR-2609121710 §3).
+#[derive(Debug, Clone)]
+pub struct EndpointCheck {
+    /// The model the chat completion went to.
+    pub model: String,
+    /// The chat completion's round trip.
+    pub round_trip: Duration,
+}
+
+/// Will `hexa do` reach this endpoint? The credential goes on the models
+/// probe and on one minimal chat completion to the configured model (the
+/// first advertised one when none is configured), through the adapter
+/// dispatch uses. An `Err` names what failed (ADR-2609121710 §2, §3).
+pub async fn check_endpoint(endpoint: &Endpoint) -> Result<EndpointCheck, String> {
+    let _ = endpoint;
+    Err("not built".to_string())
+}
+
 /// Read an endpoint's key out of the environment variable it names.
 fn resolve_key(endpoint: &Endpoint) -> String {
     if endpoint.secret_key.is_empty() {

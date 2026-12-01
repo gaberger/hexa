@@ -30,6 +30,7 @@ pub use adapters::secondary::{
     AnthropicAdapter, ClaudeCodeInferenceAdapter, OllamaInferenceAdapter, OpenAiCompatAdapter,
 };
 pub use endpoint::Endpoint;
+pub use wiring::{check_endpoint, EndpointCheck};
 pub use tiers::{project_root, react_models, react_models_in_config, tier_model, tool_less_default};
 pub use tiers::configured_tiers;
 pub use ports::{local_provider, LocalProvider};
