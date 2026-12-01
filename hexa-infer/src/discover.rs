@@ -16,8 +16,11 @@ use crate::ports::Found;
 /// Discover from the real environment, the registered `endpoints` and PATH.
 pub fn discover(endpoints: &[Endpoint]) -> Vec<Found> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    // The frontier adapter runs `HEXA_CLAUDE_BINARY` when it is set, so that
+    // is the binary whose presence opens the frontier path.
+    let binary = env("HEXA_CLAUDE_BINARY").unwrap_or_else(|| "claude".to_string());
     let claude = std::process::Command::new("which")
-        .arg("claude")
+        .arg(&binary)
         .output()
         .ok()
         .filter(|o| o.status.success())
