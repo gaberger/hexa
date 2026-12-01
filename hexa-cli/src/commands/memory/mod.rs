@@ -35,6 +35,10 @@ pub enum MemoryAction {
         key: String,
         /// Value to store
         value: String,
+        /// The decision a lesson comes from (ADR-2609151930 §4). Recorded in
+        /// the value; a lesson stored without one is stored with a warning.
+        #[arg(long)]
+        adr: Option<String>,
     },
     /// Retrieve a value by key
     Get {
@@ -80,8 +84,21 @@ fn store_line(scope: MemoryScope) -> String {
 
 pub async fn run(action: MemoryAction, scope: MemoryScope) -> anyhow::Result<()> {
     match action {
-        MemoryAction::Store { key, value } => {
+        MemoryAction::Store { key, value, adr } => {
+            // A decision named that does not exist would be a dangling
+            // citation; it is refused before anything is written.
+            let adr = adr.map(|a| crate::commands::adr::resolve_adr_id(&a).map_err(|e| anyhow::anyhow!("--adr {a}: {e}"))).transpose()?;
+            let value = match &adr {
+                Some(id) => format!("{value} [{id}]"),
+                None => value,
+            };
             hexa_exec::memory().put(scope, &key, &value).map_err(|e| anyhow::anyhow!(e))?;
+            if adr.is_none() && key.starts_with("lesson:") {
+                eprintln!(
+                    "{} warning: this lesson names no decision. Name the ADR it comes from with `--adr <id>`, so the lesson and the decision can be read together.",
+                    "\u{26a0}".yellow()
+                );
+            }
             println!("{} Memory stored", "\u{2b21}".green());
             println!("  Key:   {}", key.bold());
             println!("  Value: {} bytes", value.len());

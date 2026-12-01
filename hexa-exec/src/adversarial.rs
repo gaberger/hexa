@@ -12,7 +12,7 @@
 //! must exit 0) is the only authority on whether a fix counts — the same
 //! evidence-gate discipline as the do-loop.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
 
@@ -46,6 +46,174 @@ pub struct Finding {
 #[derive(Deserialize, Debug, PartialEq)]
 struct FindingsEnvelope {
     findings: Vec<Finding>,
+}
+
+/// The grouping call's answer (ADR-2611152035 §2): each group is a cause and
+/// the indices of the confirmed findings it explains.
+#[derive(Deserialize, Debug, PartialEq)]
+struct ClustersEnvelope {
+    clusters: Vec<ClusterAnswer>,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+struct ClusterAnswer {
+    #[serde(default)]
+    cause: String,
+    findings: Vec<usize>,
+}
+
+/// One unit of fix work: a finding alone, or a group of findings with one
+/// cause, fixed by one shared change (ADR-2611152035 §2).
+#[derive(Debug, Clone, PartialEq)]
+struct FixUnit {
+    /// The finding the fix loop works on; for a group, one that stands for
+    /// every member.
+    finding: Finding,
+    /// For a group, its cause and its members' titles.
+    group: Option<(String, Vec<String>)>,
+}
+
+/// The fix units for `confirmed` under `clusters`, or `None` when the
+/// grouping is unusable: a finding left out, named twice, or out of range.
+/// A bad answer never drops a finding or fixes one twice.
+fn fix_units(confirmed: &[Finding], clusters: &[ClusterAnswer]) -> Option<Vec<FixUnit>> {
+    let mut seen = vec![false; confirmed.len()];
+    for c in clusters {
+        for &i in &c.findings {
+            if i >= confirmed.len() || seen[i] {
+                return None;
+            }
+            seen[i] = true;
+        }
+    }
+    if seen.iter().any(|s| !s) {
+        return None;
+    }
+    let mut units: Vec<FixUnit> = clusters
+        .iter()
+        .filter(|c| !c.findings.is_empty())
+        .map(|c| {
+            let members: Vec<&Finding> = c.findings.iter().map(|&i| &confirmed[i]).collect();
+            if members.len() == 1 {
+                return FixUnit { finding: members[0].clone(), group: None };
+            }
+            let titles: Vec<String> = members.iter().map(|f| f.title.clone()).collect();
+            let finding = Finding {
+                title: titles.join(" + "),
+                location: members.iter().map(|f| f.location.as_str()).collect::<Vec<_>>().join("; "),
+                description: members
+                    .iter()
+                    .map(|f| format!("- {} at {}: {}", f.title, f.location, f.description))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                lens: members[0].lens.clone(),
+            };
+            FixUnit { finding, group: Some((c.cause.clone(), titles)) }
+        })
+        .collect();
+    // Keep the order the findings were confirmed in: a unit goes where its
+    // first member stood.
+    let first = |u: &FixUnit| {
+        let t = u.group.as_ref().map(|(_, m)| m[0].clone()).unwrap_or_else(|| u.finding.title.clone());
+        confirmed.iter().position(|f| f.title == t).unwrap_or(usize::MAX)
+    };
+    units.sort_by_key(first);
+    Some(units)
+}
+
+fn singletons(confirmed: &[Finding]) -> Vec<FixUnit> {
+    confirmed.iter().map(|f| FixUnit { finding: f.clone(), group: None }).collect()
+}
+
+/// The leave-behind call's answer (ADR-2611152035 §3): a rule a pattern can
+/// find the class with, a lesson when none can, or neither.
+#[derive(Deserialize, Debug, PartialEq, Default)]
+struct LeaveEnvelope {
+    #[serde(default)]
+    rule: Option<ProposedRule>,
+    #[serde(default)]
+    lesson: Option<ProposedLesson>,
+}
+
+/// A rule in `.hexa/ADR-rules.toml`'s `[[adr_rules]]` form: a line in a file
+/// whose name ends with one of `file_patterns` (any file when empty) and that
+/// contains one of `violation_patterns` is a violation. Comment lines are not.
+#[derive(Deserialize, Serialize, Debug, PartialEq, Clone)]
+pub struct ProposedRule {
+    pub id: String,
+    pub message: String,
+    #[serde(default)]
+    pub file_patterns: Vec<String>,
+    pub violation_patterns: Vec<String>,
+}
+
+impl ProposedRule {
+    /// How many lines of `text`, the content of `path`, the rule fires on.
+    pub fn fires(&self, path: &str, text: &str) -> usize {
+        if !self.file_patterns.is_empty() && !self.file_patterns.iter().any(|p| path.ends_with(p.as_str())) {
+            return 0;
+        }
+        text.lines()
+            .filter(|line| {
+                let t = line.trim();
+                !(t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') || t.starts_with('#'))
+            })
+            .filter(|line| self.violation_patterns.iter().any(|p| !p.is_empty() && line.contains(p.as_str())))
+            .count()
+    }
+
+    /// The rule as an `[[adr_rules]]` entry, its incident named.
+    pub fn as_toml(&self, incident: &str) -> String {
+        #[derive(Serialize)]
+        struct Entry<'a> {
+            adr: &'a str,
+            id: &'a str,
+            message: String,
+            severity: &'a str,
+            file_patterns: &'a [String],
+            violation_patterns: &'a [String],
+        }
+        #[derive(Serialize)]
+        struct File<'a> {
+            adr_rules: Vec<Entry<'a>>,
+        }
+        let entry = Entry {
+            adr: "ADR-2611152035",
+            id: &self.id,
+            message: format!("{} (proposed by hexa harden: {incident})", self.message),
+            severity: "warning",
+            file_patterns: &self.file_patterns,
+            violation_patterns: &self.violation_patterns,
+        };
+        toml::to_string(&File { adr_rules: vec![entry] }).unwrap_or_default()
+    }
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+struct ProposedLesson {
+    key: String,
+    text: String,
+}
+
+/// What a group fixed in this run left behind (ADR-2611152035 §3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeftBehind {
+    /// The group's members, joined.
+    pub group: String,
+    pub kept: Kept,
+    /// A rule that was proposed and dropped, and why.
+    pub dropped: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kept {
+    /// A rule, as an `[[adr_rules]]` entry: it fired on the code before the
+    /// fix and not after. A proposal, never written into the rules file.
+    Rule { id: String, toml: String },
+    /// A lesson for project memory, and the line proposed for CLAUDE.md.
+    Lesson { key: String, text: String },
+    /// Nothing: a gap, and why.
+    Nothing(String),
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -215,6 +383,17 @@ pub struct ReviewReport {
     /// Candidates the verifier refuted, each with its reasoning
     /// (ADR-2609160300 §3).
     pub refuted: Vec<(Finding, String)>,
+    /// Findings fixed as one unit because they share a cause
+    /// (ADR-2611152035 §2): each group's cause and its members' titles.
+    pub groups: Vec<(String, Vec<String>)>,
+    /// What each fixed group left behind (ADR-2611152035 §3).
+    pub left_behind: Vec<LeftBehind>,
+    /// Fix units whose gate passed on the first try, and ones whose gate
+    /// failed on it (the fast gate under batching, else the full gate). A
+    /// retry is not counted. The model's record is made of these
+    /// (ADR-2611152035 §6).
+    pub first_try_passed: usize,
+    pub first_try_failed: usize,
 }
 
 /// One batch of fast-gated fixes and what its full gate said
@@ -266,6 +445,10 @@ impl Default for ReviewReport {
             duplicates: 0,
             test_only: Vec::new(),
             refuted: Vec::new(),
+            groups: Vec::new(),
+            left_behind: Vec::new(),
+            first_try_passed: 0,
+            first_try_failed: 0,
         }
     }
 }
@@ -1741,6 +1924,28 @@ pub struct HardenGates {
     pub lessons: Vec<(String, String)>,
 }
 
+/// A model's record of fixes on this project, for one verb
+/// (ADR-2611152035 §6): how many fix units passed their gate first time, and
+/// how many did not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FixRecord {
+    pub passed: usize,
+    pub failed: usize,
+}
+
+impl FixRecord {
+    /// The batch for a pool of `pool` fixes: the pool scaled by the share
+    /// that passed first time, rounded up, at least one. A record with
+    /// nothing in it decides nothing: the whole pool, as with no record.
+    pub fn batch_for(&self, pool: usize) -> usize {
+        let total = self.passed + self.failed;
+        if total == 0 {
+            return pool.max(1);
+        }
+        (pool * self.passed).div_ceil(total).clamp(1, pool.max(1))
+    }
+}
+
 /// The lessons a prompt carries for `target` (ADR-2611152035 §4): the ones
 /// that name the target's path or file name first, then the rest by recency,
 /// at most eight. Empty when nothing was learned.
@@ -1809,7 +2014,27 @@ pub async fn run_review_gated_at(
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    review_at(frontier, Some(history), target, gates, at, repo_root, reporter).await
+    review_at(frontier, Some(history), target, gates, None, None, at, repo_root, reporter).await
+}
+
+/// [`run_review_gated_at`] with a focus (ADR-2611152035 §5) and the model's
+/// record (§6). When `focus` is set, the hunt runs that one check in place of
+/// the default lenses; verify, the fix loop and the gates are the same. Under
+/// a fast gate and no explicit batch, the batch is the pool sized by
+/// [`FixRecord::batch_for`]; `None` is today's default, one batch.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_review_sized_at(
+    frontier: Arc<dyn Frontier>,
+    history: Arc<dyn GitHistory>,
+    target: &str,
+    gates: &HardenGates,
+    focus: Option<&str>,
+    record: Option<FixRecord>,
+    at: GateAt,
+    repo_root: &Path,
+    reporter: Reporter,
+) -> ReviewReport {
+    review_at(frontier, Some(history), target, gates, focus, record, at, repo_root, reporter).await
 }
 
 /// The pipeline both entry points share. `history` is needed only with a
@@ -1822,14 +2047,51 @@ async fn review(
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    review_at(frontier, history, target, gates, GateAt::Here, repo_root, reporter).await
+    review_at(frontier, history, target, gates, None, None, GateAt::Here, repo_root, reporter).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn review_at(
     frontier: Arc<dyn Frontier>,
     history: Option<Arc<dyn GitHistory>>,
     target: &str,
     gates: &HardenGates,
+    focus: Option<&str>,
+    record: Option<FixRecord>,
+    at: GateAt,
+    repo_root: &Path,
+    reporter: Reporter,
+) -> ReviewReport {
+    let mut report = review_pass(frontier, history, target, gates, focus, record, at, repo_root, reporter).await;
+    expand_groups(&mut report);
+    report
+}
+
+/// A group's unit was fixed, left or reverted under its joined title; each of
+/// its members is reported by its own title, so every finding is accounted
+/// for once (ADR-2611152035 §2).
+fn expand_groups(report: &mut ReviewReport) {
+    let groups = report.groups.clone();
+    for list in [&mut report.fixed, &mut report.uncommitted, &mut report.test_only, &mut report.untested] {
+        let mut out = Vec::new();
+        for t in list.drain(..) {
+            match groups.iter().find(|(_, m)| m.join(" + ") == t) {
+                Some((_, members)) => out.extend(members.iter().cloned()),
+                None => out.push(t),
+            }
+        }
+        *list = out;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn review_pass(
+    frontier: Arc<dyn Frontier>,
+    history: Option<Arc<dyn GitHistory>>,
+    target: &str,
+    gates: &HardenGates,
+    focus: Option<&str>,
+    record: Option<FixRecord>,
     at: GateAt,
     repo_root: &Path,
     reporter: Reporter,
@@ -1926,23 +2188,28 @@ async fn review_at(
     }
 
     // ── Phase 1: hunt (parallel lenses) ──────────────────────────────────────
-    let hunt = Phase::start(&reporter, "hunt", format!("{} on {target}, {}", plural(LENSES.len(), "lens"), issue_order()), HEARTBEAT);
+    // A focus is the one check the hunt runs; without one, the default lenses.
+    let lenses: Vec<(String, String)> = match focus.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => vec![("focus".to_string(), f.to_string())],
+        None => LENSES.iter().map(|l| (l.key.to_string(), l.focus.to_string())).collect(),
+    };
+    let hunt = Phase::start(&reporter, "hunt", format!("{} on {target}, {}", plural(lenses.len(), "lens"), issue_order()), HEARTBEAT);
     let mut hunts = Vec::new();
-    for lens in LENSES {
+    for (lens_key, lens_focus) in &lenses {
         let prompt = format!(
             "You are an adversarial code reviewer. Read the code under `{target}` (and its tests) \
              and hunt ONLY for this failure class: {focus}. Report exclusively REAL bugs you can \
              point to in the actual code — do NOT invent issues; if the code is correct on this \
              lens, return an empty list. Do NOT modify any files. Output ONLY a JSON object: \
              {{\"findings\":[{{\"title\":\"...\",\"location\":\"file:line or fn\",\"description\":\"the concrete failure\",\"lens\":\"{key}\"}}]}}{lessons}",
-            target = target, focus = lens.focus, key = lens.key, lessons = lessons
+            target = target, focus = lens_focus, key = lens_key, lessons = lessons
         );
         let root = repo_root.to_path_buf();
         let code = code.clone();
         let f = frontier.clone();
-        let agent = hunt.agent(format!("lens: {}", lens.key), format!("hunts {target} for {}", lens.focus));
+        let agent = hunt.agent(format!("lens: {lens_key}"), format!("hunts {target} for {lens_focus}"));
         hunts.push((
-            lens.key,
+            lens_key.clone(),
             tokio::spawn(async move { ask::<FindingsEnvelope>(&*f, &prompt, &code, truncated, &root, 600, DEFAULT_RETRIES).await }),
             agent,
         ));
@@ -2052,6 +2319,55 @@ async fn review_at(
     }
     verify.finish(format!("{} confirmed real", report.confirmed.len()));
 
+    // ── Group by cause (ADR-2611152035 §2) ───────────────────────────────────
+    // One call groups the confirmed findings by root cause; a group of two or
+    // more is fixed as one unit. An unusable answer, or none, leaves one unit
+    // per finding: grouping saves fixes, it never drops one.
+    let units = if report.confirmed.len() < 2 {
+        singletons(&report.confirmed)
+    } else {
+        let group = Phase::start(&reporter, "group", format!("{} by root cause", plural(report.confirmed.len(), "finding")), HEARTBEAT);
+        let listed: String = report
+            .confirmed
+            .iter()
+            .enumerate()
+            .map(|(i, f)| format!("[{i}] title: {}\n    location: {}\n    description: {}\n", f.title, f.location, f.description))
+            .collect();
+        let prompt = format!(
+            "These bugs in the code under `{target}` are CONFIRMED real. Group these confirmed bugs by root cause: \
+             bugs that one shared change (a helper, a type, a wrapper) would fix belong in one group; a bug with a \
+             cause of its own is a group of one. Read the code at each location. Every index appears in exactly one \
+             group. Do NOT modify files. Output ONLY JSON: \
+             {{\"clusters\":[{{\"cause\":\"the shared root cause, one sentence\",\"findings\":[0,2]}}]}}.\n\nBUGS:\n{listed}"
+        );
+        let (answer, who) = ask::<ClustersEnvelope>(&*frontier, &prompt, &code, truncated, repo_root, 600, DEFAULT_RETRIES).await;
+        report.note_reviewer(&who);
+        match answer {
+            Answer::Answered(v) => match fix_units(&report.confirmed, &v.clusters) {
+                Some(units) => {
+                    for u in &units {
+                        if let Some((cause, members)) = &u.group {
+                            group.note(format!("one cause: {} ({})", members.join(", "), cause));
+                            report.groups.push((cause.clone(), members.clone()));
+                        }
+                    }
+                    group.finish(plural(units.len(), "fix unit"));
+                    units
+                }
+                None => {
+                    report.notes.push("the grouping left a finding out or named one twice: each finding is fixed on its own".to_string());
+                    group.finish("unusable grouping: one unit per finding");
+                    singletons(&report.confirmed)
+                }
+            },
+            Answer::NotAnswered(why) | Answer::Failed(why) => {
+                report.notes.push(format!("findings were not grouped: {why}"));
+                group.finish("not grouped: one unit per finding");
+                singletons(&report.confirmed)
+            }
+        }
+    };
+
     // ── Phase 3: fix-loop (sequential, each fix gated) ───────────────────────
     // With a fast gate, each fix is gated fast and each batch in full
     // (ADR-2610160756 §2–§3); the base of the first batch is HEAD now.
@@ -2060,7 +2376,7 @@ async fn review_at(
             history: history.as_ref(),
             gate,
             fast_gate: fast.as_str(),
-            batch: gates.batch.filter(|n| *n > 0),
+            batch: gates.batch.filter(|n| *n > 0).or_else(|| record.map(|r| r.batch_for(units.len()))),
             repo_root,
             base: head(repo_root).await,
             pending: Vec::new(),
@@ -2074,13 +2390,19 @@ async fn review_at(
         }),
         _ => None,
     };
-    let under = if batching.is_some() { "the fast gate, each batch under the full gate" } else { "the gate" };
-    let fix = Phase::start(&reporter, "fix", format!("{} to fix, one at a time, each under {under}", plural(report.confirmed.len(), "bug")), HEARTBEAT);
+    let under = match batching.as_ref().and_then(|b| b.batch) {
+        Some(n) => format!("the fast gate, each batch of up to {n} under the full gate"),
+        None if batching.is_some() => "the fast gate, each batch under the full gate".to_string(),
+        None => "the gate".to_string(),
+    };
+    let fix = Phase::start(&reporter, "fix", format!("{} to fix, one at a time, each under {under}", plural(units.len(), "unit")), HEARTBEAT);
     let confirmed = report.confirmed.clone();
+    let fix_base = head(repo_root).await;
     // Fixes that failed the gate one after another: two in a row ask whether
     // the tree is red without any fix (ADR-2611151645 §5).
     let mut failed_in_a_row = 0u32;
-    for f in &confirmed {
+    for unit in &units {
+        let f = &unit.finding;
         fix.note(format!("fixing: {}", f.title));
         // The fix edits the target and one regression test named before the
         // call, and runs only the gate (ADR-2610161730 §1).
@@ -2094,7 +2416,15 @@ async fn review_at(
             Some(p) => format!(" Put the regression test in `{p}` (or beside the code, in the target itself)."),
             None => String::new(),
         };
-        let prompt = format!(
+        let prompt = match &unit.group {
+            Some((cause, members)) => format!(
+            "These {n} CONFIRMED bugs in the code under `{target}` share one root cause: {cause}. Fix them with one \
+             shared change (a helper, a type or a wrapper that every site uses), not {n} separate patches, then add \
+             a regression test per bug that fails without the fix.{test_where} Do not commit; hexa gates and \
+             commits each fix. Bugs:\n{desc}{lessons}",
+            n = members.len(), target = target, cause = cause, desc = f.description, test_where = test_where, lessons = lessons,
+            ),
+            None => format!(
             "Fix this CONFIRMED bug in the code under `{target}`, then add a regression test that \
              fails without the fix.{test_where} Make a minimal, correct change. Do not commit; hexa gates and \
              commits each fix. Bug:\ntitle: {title}\nlocation: {loc}\ndescription: {desc}{lessons}{class}",
@@ -2103,7 +2433,8 @@ async fn review_at(
                 "\nIf this bug is an instance of one of these lessons, fix the whole class under the target \
                  (every place the same mistake is made), not only this instance, and test the class."
             }
-        );
+            ),
+        };
         // Only the frontier can edit files; a completion has no way to
         // (ADR-2609131702 §1). And a reply is not an edit: the frontier
         // exits 0 when it declines, so the tree itself is the evidence.
@@ -2195,6 +2526,7 @@ async fn review_at(
                 let passed = run.passed;
                 report.gate_runs.push(run.clone());
                 if passed {
+                    report.first_try_passed += 1;
                     failed_in_a_row = 0;
                     fix.note(format!("gate passed: {}", f.title));
                     let held: Vec<&str> = touched
@@ -2232,6 +2564,7 @@ async fn review_at(
                         report.notes.extend(scratch);
                     }
                 } else {
+                    report.first_try_failed += 1;
                     fix.note(format!("gate FAILED after: {}", f.title));
                     for line in run.shown_lines() {
                         fix.note(format!("  │ {line}"));
@@ -2250,7 +2583,13 @@ async fn review_at(
                             fix.note("the gate is green without those fixes: they failed on their own");
                             failed_in_a_row = 0;
                         } else {
-                            let judged = report.fixed.len() + report.uncommitted.len();
+                            // A group's unit counts as each of its members.
+                            let judged: usize = report
+                                .fixed
+                                .iter()
+                                .chain(&report.uncommitted)
+                                .map(|t| report.groups.iter().find(|(_, m)| m.join(" + ") == *t).map_or(1, |(_, m)| m.len()))
+                                .sum();
                             report.notes.push(format!(
                                 "the gate is red without any fix, so {} confirmed finding(s) were not judged: {}",
                                 confirmed.len().saturating_sub(judged),
@@ -2282,6 +2621,16 @@ async fn review_at(
         }
     }
 
+    // ── Leave something behind (ADR-2611152035 §3) ───────────────────────────
+    for unit in &units {
+        let Some((cause, members)) = &unit.group else { continue };
+        if !report.fixed.contains(&unit.finding.title) {
+            continue;
+        }
+        let left = leave_behind(&*frontier, &unit.finding, cause, members, fix_base.as_deref(), &code, truncated, repo_root).await;
+        report.left_behind.push(left);
+    }
+
     // ── Final gate ───────────────────────────────────────────────────────────
     // The last full gate is the final gate when it ran on this very tree
     // (ADR-2610160756 §7): the same HEAD, and the same uncommitted changes —
@@ -2309,6 +2658,94 @@ async fn review_at(
     report.gate_run = true;
     final_gate.finish(if passed { "passed" } else { "FAILED" });
     report
+}
+
+/// The commit that fixed `title` in this run: the newest commit since `base`
+/// whose subject is the fix's, as `commit_result` writes it.
+fn fix_commit(repo_root: &Path, base: Option<&str>, title: &str) -> Option<String> {
+    let subject: String = format!("fix(harden): {title}").chars().take(72).collect();
+    let range = base.map(|b| format!("{b}..HEAD")).unwrap_or_else(|| "HEAD".to_string());
+    let grep = format!("--grep={subject}");
+    git_out(repo_root, &["log", "-F", &grep, "--format=%H", "-1", &range]).filter(|s| !s.is_empty())
+}
+
+/// How many lines `rule` fires on across `paths`, at `rev`. A file that does
+/// not exist at `rev` has none.
+fn fires_at(repo_root: &Path, rule: &ProposedRule, rev: &str, paths: &[String]) -> usize {
+    paths
+        .iter()
+        .filter_map(|p| git_out(repo_root, &["show", &format!("{rev}:{p}")]).map(|text| rule.fires(p, &text)))
+        .sum()
+}
+
+/// Ask what the fixed group should leave behind, and keep a rule only when
+/// it fires on the code before the fix and not on the code after it; else
+/// the lesson; else report the gap (ADR-2611152035 §3).
+#[allow(clippy::too_many_arguments)]
+async fn leave_behind(
+    frontier: &dyn Frontier,
+    unit: &Finding,
+    cause: &str,
+    members: &[String],
+    base: Option<&str>,
+    code: &str,
+    truncated: bool,
+    repo_root: &Path,
+) -> LeftBehind {
+    let group = members.join(" + ");
+    let Some(commit) = fix_commit(repo_root, base, &unit.title) else {
+        return LeftBehind { group, kept: Kept::Nothing("the commit that fixed it was not found".to_string()), dropped: None };
+    };
+    let changed: Vec<String> = git_out(repo_root, &["show", "--name-only", "--format=", &commit])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .filter(|p| !p.is_empty() && !is_test_path(p))
+        .collect();
+    let prompt = format!(
+        "These {n} bugs were one class, with one root cause: {cause}. hexa fixed them in commit {commit}. \
+         Propose what outlives this run, so the class is not written again. First choice: a rule that finds \
+         the class in code, in the form of an [[adr_rules]] entry in .hexa/ADR-rules.toml: an id, a message \
+         that says why it is wrong and what to write instead, file_patterns (file-name suffixes such as \
+         \".rs\") and violation_patterns (substrings; a line containing one is a violation). It must match \
+         the code before the fix and not the code after it. When no substring can find the class, give a \
+         lesson instead: a key \"lesson:<class>\" and one paragraph. Do NOT modify files. Output ONLY JSON: \
+         {{\"rule\":{{\"id\":\"...\",\"message\":\"...\",\"file_patterns\":[\".rs\"],\"violation_patterns\":[\"...\"]}}|null,\
+         \"lesson\":{{\"key\":\"lesson:...\",\"text\":\"...\"}}|null}}.\n\nBUGS:\n{desc}",
+        n = members.len(),
+        desc = unit.description,
+    );
+    let (answer, _) = ask::<LeaveEnvelope>(frontier, &prompt, code, truncated, repo_root, 600, DEFAULT_RETRIES).await;
+    let proposal = match answer {
+        Answer::Answered(v) => v,
+        Answer::NotAnswered(why) | Answer::Failed(why) => {
+            return LeftBehind { group, kept: Kept::Nothing(format!("no proposal: {why}")), dropped: None };
+        }
+    };
+    let mut dropped = None;
+    if let Some(rule) = proposal.rule.filter(|r| !r.id.trim().is_empty() && r.violation_patterns.iter().any(|p| !p.is_empty())) {
+        let before = fires_at(repo_root, &rule, &format!("{commit}^"), &changed);
+        let after = fires_at(repo_root, &rule, &commit, &changed);
+        if before > 0 && after == 0 {
+            let toml = rule.as_toml(&format!("commit {}", &commit[..commit.len().min(12)]));
+            return LeftBehind { group, kept: Kept::Rule { id: rule.id, toml }, dropped: None };
+        }
+        dropped = Some(if before == 0 {
+            format!("rule {} dropped: it does not fire on the code before the fix", rule.id)
+        } else {
+            format!("rule {} dropped: it still fires on the fixed code ({after} line(s))", rule.id)
+        });
+    }
+    match proposal.lesson.filter(|l| !l.text.trim().is_empty()) {
+        Some(l) => {
+            let key = if l.key.starts_with("lesson:") { l.key } else { format!("lesson:{}", l.key.trim()) };
+            LeftBehind { group, kept: Kept::Lesson { key, text: l.text }, dropped }
+        }
+        None => {
+            let why = dropped.clone().unwrap_or_else(|| "no rule and no lesson was proposed".to_string());
+            LeftBehind { group, kept: Kept::Nothing(why), dropped }
+        }
+    }
 }
 
 /// A finding's location, compared loosely: case, whitespace and a leading
@@ -2522,6 +2959,7 @@ impl Batching<'_> {
         let (passed, vacuous) = self.fast_gate(touched).await;
         let subject = format!("fix(harden): {}", f.title);
         if passed {
+            report.first_try_passed += 1;
             fix.note(format!("fast gate passed: {}", f.title));
             let held: Vec<&str> = touched.iter().filter(|p| dirty_before.contains(*p)).map(String::as_str).collect();
             if !held.is_empty() {
@@ -2549,6 +2987,7 @@ impl Batching<'_> {
             }
             return;
         }
+        report.first_try_failed += 1;
         let why = if vacuous { "was rejected: its fast gate ran no tests (vacuous)" } else { "did not pass the fast gate" };
         fix.note(format!("fast gate FAILED after: {}", f.title));
         // Kept retryable as a commit, then reset away. Only when every path
