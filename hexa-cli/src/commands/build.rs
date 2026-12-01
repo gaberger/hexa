@@ -461,6 +461,11 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
         fast,
         model
     );
+    // The model's record sizes the fix batches; it and the decision are said
+    // before anything runs (ADR-2611152035 §6).
+    let model_key = args.model.clone().unwrap_or_else(|| "default".to_string());
+    let fix_record = read_fix_record(&repo_root, &model_key, "harden");
+    println!("  {}", sizing_line(&model_key, fix_record, args.batch, args.fast_gate.is_some()));
     println!("  hunt → skeptical-verify → fix-loop");
     let gates = hexa_exec::adversarial::HardenGates {
         gate: args.gate.clone(),
@@ -484,12 +489,13 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
     if let Some(f) = &focus {
         println!("  focus: {f}");
     }
-    let report = hexa_exec::adversarial::run_review_focused_at(
+    let report = hexa_exec::adversarial::run_review_sized_at(
         frontier,
         hexa_exec::default_git_history(),
         &args.target,
         &gates,
         focus.as_deref(),
+        fix_record.filter(|_| args.batch.is_none()),
         at,
         &repo_root,
         reporter("harden", &repo_root),
@@ -499,6 +505,7 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
     print_review(&report, "  ");
     write_deferred(&repo_root, &report, &args.target);
     write_left_behind(&repo_root, &report);
+    add_to_fix_record(&repo_root, &model_key, "harden", &report);
     // What the pass's last gate run said, for `hexa status` (ADR-2611151645 §6).
     if let Some(last) = report.gate_runs.last() {
         record.set_gate_result(last.passed, last.secs, &last.tail);
@@ -526,6 +533,85 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
     }
     record.finish(if report.gate_line() == "FAIL" { "failed" } else { "passed" });
     Ok(())
+}
+
+/// Where each model's record of fixes is kept, per project (ADR-2611152035 §6).
+const FIX_RECORD: &str = ".hexa/harden/record.jsonl";
+
+/// How many runs back the record reaches: a model's recent work, not its
+/// whole history on the project.
+const FIX_RECORD_RUNS: usize = 20;
+
+/// The record of `model` for `verb` on this project: the first-try passes and
+/// failures of its last [`FIX_RECORD_RUNS`] runs. `None` with no run on file.
+/// A line that cannot be read is said, never skipped in silence.
+fn read_fix_record(repo_root: &std::path::Path, model: &str, verb: &str) -> Option<hexa_exec::adversarial::FixRecord> {
+    let text = std::fs::read_to_string(repo_root.join(FIX_RECORD)).ok()?;
+    let mut runs = Vec::new();
+    for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            println!("  {} {FIX_RECORD} line {} is not a record: not counted", "⚠".yellow(), n + 1);
+            continue;
+        };
+        if v["model"] != model || v["verb"] != verb {
+            continue;
+        }
+        match (v["first_try_passed"].as_u64(), v["first_try_failed"].as_u64()) {
+            (Some(p), Some(f)) => runs.push((p as usize, f as usize)),
+            _ => println!("  {} {FIX_RECORD} line {} has no counts: not counted", "⚠".yellow(), n + 1),
+        }
+    }
+    let recent = &runs[runs.len().saturating_sub(FIX_RECORD_RUNS)..];
+    if recent.is_empty() {
+        return None;
+    }
+    Some(hexa_exec::adversarial::FixRecord {
+        passed: recent.iter().map(|r| r.0).sum(),
+        failed: recent.iter().map(|r| r.1).sum(),
+    })
+}
+
+/// The opening line on the record and the batch it decides.
+fn sizing_line(model: &str, record: Option<hexa_exec::adversarial::FixRecord>, batch: Option<usize>, fast: bool) -> String {
+    let who = if model == "default" { "the default model".to_string() } else { format!("model {model}") };
+    let decided = match (batch, fast, record) {
+        (Some(n), _, _) => format!("--batch {n} sets the batch"),
+        (None, false, _) => "no --fast-gate, so every fix gets the full gate".to_string(),
+        (None, true, None) => "one batch of every fix (hexa bench agentic is the cold start)".to_string(),
+        (None, true, Some(r)) if r.passed == 0 => "batches of one fix".to_string(),
+        (None, true, Some(r)) if r.failed == 0 => "the whole pool in one batch".to_string(),
+        (None, true, Some(r)) => format!("batches of {}% of the fixes, at least one", r.passed * 100 / (r.passed + r.failed)),
+    };
+    match record {
+        Some(r) => format!("record for {who}: {} of {} fixes passed the gate first time · {decided}", r.passed, r.passed + r.failed),
+        None => format!("no record for {who} yet · {decided}"),
+    }
+}
+
+/// Add this run's line to the record. A run that gated no fix adds nothing.
+fn add_to_fix_record(repo_root: &std::path::Path, model: &str, verb: &str, report: &hexa_exec::adversarial::ReviewReport) {
+    if report.first_try_passed + report.first_try_failed == 0 {
+        return;
+    }
+    let line = serde_json::json!({
+        "model": model,
+        "verb": verb,
+        "first_try_passed": report.first_try_passed,
+        "first_try_failed": report.first_try_failed,
+        "at": chrono::Utc::now().to_rfc3339(),
+    });
+    let path = repo_root.join(FIX_RECORD);
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(&path))
+        .and_then(|mut f| {
+            use std::io::Write as _;
+            writeln!(f, "{line}")
+        });
+    if let Err(e) = written {
+        println!("  {} the model's record was not written to {FIX_RECORD}: {e}", "⚠".yellow());
+    }
 }
 
 /// Render a review report. Shared so `hexa build --harden` and `hexa harden`

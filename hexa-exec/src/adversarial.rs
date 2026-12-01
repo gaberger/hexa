@@ -388,6 +388,12 @@ pub struct ReviewReport {
     pub groups: Vec<(String, Vec<String>)>,
     /// What each fixed group left behind (ADR-2611152035 §3).
     pub left_behind: Vec<LeftBehind>,
+    /// Fix units whose gate passed on the first try, and ones whose gate
+    /// failed on it (the fast gate under batching, else the full gate). A
+    /// retry is not counted. The model's record is made of these
+    /// (ADR-2611152035 §6).
+    pub first_try_passed: usize,
+    pub first_try_failed: usize,
 }
 
 /// One batch of fast-gated fixes and what its full gate said
@@ -441,6 +447,8 @@ impl Default for ReviewReport {
             refuted: Vec::new(),
             groups: Vec::new(),
             left_behind: Vec::new(),
+            first_try_passed: 0,
+            first_try_failed: 0,
         }
     }
 }
@@ -1916,6 +1924,28 @@ pub struct HardenGates {
     pub lessons: Vec<(String, String)>,
 }
 
+/// A model's record of fixes on this project, for one verb
+/// (ADR-2611152035 §6): how many fix units passed their gate first time, and
+/// how many did not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FixRecord {
+    pub passed: usize,
+    pub failed: usize,
+}
+
+impl FixRecord {
+    /// The batch for a pool of `pool` fixes: the pool scaled by the share
+    /// that passed first time, rounded up, at least one. A record with
+    /// nothing in it decides nothing: the whole pool, as with no record.
+    pub fn batch_for(&self, pool: usize) -> usize {
+        let total = self.passed + self.failed;
+        if total == 0 {
+            return pool.max(1);
+        }
+        (pool * self.passed).div_ceil(total).clamp(1, pool.max(1))
+    }
+}
+
 /// The lessons a prompt carries for `target` (ADR-2611152035 §4): the ones
 /// that name the target's path or file name first, then the rest by recency,
 /// at most eight. Empty when nothing was learned.
@@ -1984,7 +2014,7 @@ pub async fn run_review_gated_at(
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    review_at(frontier, Some(history), target, gates, None, at, repo_root, reporter).await
+    review_at(frontier, Some(history), target, gates, None, None, at, repo_root, reporter).await
 }
 
 /// [`run_review_gated_at`] with a focus (ADR-2611152035 §5): when `focus` is
@@ -2001,7 +2031,25 @@ pub async fn run_review_focused_at(
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    review_at(frontier, Some(history), target, gates, focus, at, repo_root, reporter).await
+    review_at(frontier, Some(history), target, gates, focus, None, at, repo_root, reporter).await
+}
+
+/// [`run_review_focused_at`] with the model's record (ADR-2611152035 §6):
+/// under a fast gate and no explicit batch, the batch is the pool sized by
+/// [`FixRecord::batch_for`]. `None` is today's default, one batch.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_review_sized_at(
+    frontier: Arc<dyn Frontier>,
+    history: Arc<dyn GitHistory>,
+    target: &str,
+    gates: &HardenGates,
+    focus: Option<&str>,
+    record: Option<FixRecord>,
+    at: GateAt,
+    repo_root: &Path,
+    reporter: Reporter,
+) -> ReviewReport {
+    review_at(frontier, Some(history), target, gates, focus, record, at, repo_root, reporter).await
 }
 
 /// The pipeline both entry points share. `history` is needed only with a
@@ -2014,7 +2062,7 @@ async fn review(
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    review_at(frontier, history, target, gates, None, GateAt::Here, repo_root, reporter).await
+    review_at(frontier, history, target, gates, None, None, GateAt::Here, repo_root, reporter).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2024,11 +2072,12 @@ async fn review_at(
     target: &str,
     gates: &HardenGates,
     focus: Option<&str>,
+    record: Option<FixRecord>,
     at: GateAt,
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    let mut report = review_pass(frontier, history, target, gates, focus, at, repo_root, reporter).await;
+    let mut report = review_pass(frontier, history, target, gates, focus, record, at, repo_root, reporter).await;
     expand_groups(&mut report);
     report
 }
@@ -2057,6 +2106,7 @@ async fn review_pass(
     target: &str,
     gates: &HardenGates,
     focus: Option<&str>,
+    record: Option<FixRecord>,
     at: GateAt,
     repo_root: &Path,
     reporter: Reporter,
@@ -2341,7 +2391,7 @@ async fn review_pass(
             history: history.as_ref(),
             gate,
             fast_gate: fast.as_str(),
-            batch: gates.batch.filter(|n| *n > 0),
+            batch: gates.batch.filter(|n| *n > 0).or_else(|| record.map(|r| r.batch_for(units.len()))),
             repo_root,
             base: head(repo_root).await,
             pending: Vec::new(),
@@ -2355,7 +2405,11 @@ async fn review_pass(
         }),
         _ => None,
     };
-    let under = if batching.is_some() { "the fast gate, each batch under the full gate" } else { "the gate" };
+    let under = match batching.as_ref().and_then(|b| b.batch) {
+        Some(n) => format!("the fast gate, each batch of up to {n} under the full gate"),
+        None if batching.is_some() => "the fast gate, each batch under the full gate".to_string(),
+        None => "the gate".to_string(),
+    };
     let fix = Phase::start(&reporter, "fix", format!("{} to fix, one at a time, each under {under}", plural(units.len(), "unit")), HEARTBEAT);
     let confirmed = report.confirmed.clone();
     let fix_base = head(repo_root).await;
@@ -2487,6 +2541,7 @@ async fn review_pass(
                 let passed = run.passed;
                 report.gate_runs.push(run.clone());
                 if passed {
+                    report.first_try_passed += 1;
                     failed_in_a_row = 0;
                     fix.note(format!("gate passed: {}", f.title));
                     let held: Vec<&str> = touched
@@ -2524,6 +2579,7 @@ async fn review_pass(
                         report.notes.extend(scratch);
                     }
                 } else {
+                    report.first_try_failed += 1;
                     fix.note(format!("gate FAILED after: {}", f.title));
                     for line in run.shown_lines() {
                         fix.note(format!("  │ {line}"));
@@ -2918,6 +2974,7 @@ impl Batching<'_> {
         let (passed, vacuous) = self.fast_gate(touched).await;
         let subject = format!("fix(harden): {}", f.title);
         if passed {
+            report.first_try_passed += 1;
             fix.note(format!("fast gate passed: {}", f.title));
             let held: Vec<&str> = touched.iter().filter(|p| dirty_before.contains(*p)).map(String::as_str).collect();
             if !held.is_empty() {
@@ -2945,6 +3002,7 @@ impl Batching<'_> {
             }
             return;
         }
+        report.first_try_failed += 1;
         let why = if vacuous { "was rejected: its fast gate ran no tests (vacuous)" } else { "did not pass the fast gate" };
         fix.note(format!("fast gate FAILED after: {}", f.title));
         // Kept retryable as a commit, then reset away. Only when every path
