@@ -160,3 +160,8 @@ Files this will touch: `hexa-cli/src/commands/status.rs`, `hexa-cli/src/commands
 - ADR-2611031914: hexa files issues and opens PRs (the secret scan).
 - Issues gaberger/hexa #36 (hexa do commits untracked files), #40 (pid_start reads /proc), #49 (no way to count agents), #50 (retired spec's missing sealed file blocks commits).
 - Claude Code hooks reference: https://code.claude.com/docs/en/hooks
+
+## Addendum, 2026-12-01: `hexa spec retire` is built
+
+- **Decision 6's last sentence is built.** `hexa spec retire <ADR>` adds `retired` (date and status) to the spec record and keeps its seals as history. The sealed-path reader skips a retired record, so its files are no longer refused for a run or a lease, and `hexa spec verify` on it prints "retired" and passes. It is refused unless the ADR's own status is Superseded or Retired, so the verb cannot drop the seal of a decision that still binds. Red at `f8c0641`, green at `2352f70`. The gate is `cargo test -p hexa-cli --test spec_retire`.
+- **Still open:** the live subagent run of phase 3, which needs a real Claude Code session and stays a manual exit step.
