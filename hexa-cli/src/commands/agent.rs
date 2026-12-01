@@ -468,12 +468,17 @@ pub fn resolve_task(
 }
 
 fn task_json(t: &Task) -> Value {
-    json!({
+    let mut v = json!({
         "id": t.id, "name": t.name, "status": t.status, "owner": t.owner,
         "leases": t.leases, "frozen": t.frozen, "worktree": t.worktree, "gate": t.gate, "run": t.run,
-        "outcome": t.outcome, "tests_passed": t.tests_passed, "commit": t.commit, "note": t.note,
+        "outcome": t.outcome, "commit": t.commit, "note": t.note,
         "created": t.created, "updated": t.updated,
-    })
+    });
+    // A count only where a `passed` close earned one (ADR-2612011643 §5).
+    if let Some(n) = t.tests_passed {
+        v["tests_passed"] = json!(n);
+    }
+    v
 }
 
 /// Every check `register` makes, shared by the real call and `--dry-run`.

@@ -504,10 +504,14 @@ pub fn build_report(i: &Inputs) -> Value {
                 tasks.push(json!({
                     "id": t.id, "name": t.name, "status": t.status, "owner": t.owner,
                     "leases": t.leases, "worktree": t.worktree, "gate": t.gate, "run": t.run,
-                    "outcome": t.outcome, "tests_passed": t.tests_passed, "commit": t.commit,
+                    "outcome": t.outcome, "commit": t.commit,
                     "started": t.created, "updated": t.updated,
                     "age_secs": age_secs(parse_ts(Some(&json!(t.created))), i.now),
                 }));
+                // A count only where a `passed` close earned one (ADR-2612011643 §5).
+                if let (Some(n), Some(last)) = (t.tests_passed, tasks.last_mut()) {
+                    last["tests_passed"] = json!(n);
+                }
             }
             json!(l.active().count())
         }
