@@ -35,6 +35,8 @@ pub mod build_keys;
 // rest (ADR-2606071340 P1). Implemented by the STDB/SQLite adapters.
 // How a model used hexa, scored from a transcript (ADR-2611160910).
 pub mod usage_eval;
+// What the supervisor may do about each unfinished ADR, and what it refuses (ADR-2611290029).
+pub mod supervisor;
 // Repeated evals compared against a measured noise floor (ADR-2611291345).
 pub mod eval_stats;
 // What a gate command may reach, and what it ran under (ADR-2611291346).

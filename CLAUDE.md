@@ -9,8 +9,10 @@ exit 0, and an architecture grade that must hold. For a single change, you give
 it a task, a file, and a command that must pass; it edits, runs your command,
 and commits only if the command exits 0.
 
-There is no daemon, no database, no dashboard, and no network peer. Nothing
-needs to be started.
+There is no database, no dashboard, and no network peer,
+and no daemon that any verb depends on. Nothing needs to be started. The one
+long-running process is the opt-in supervisor, `hexa supervise serve`, which
+systemd runs; every verb works with it down.
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the map. This file is the
 operator's manual.
@@ -66,7 +68,7 @@ the top-leaderboard local model scored last on the grid.
 
    | Don't bypass with… | Use… |
    |---|---|
-   | writing tests from the code you just wrote | `hexa spec draft` → a person runs `hexa spec accept` → `hexa spec tests` |
+   | writing tests from the code you just wrote | `hexa spec draft` → a person, or the supervisor where delegated, runs `hexa spec accept` → `hexa spec tests` |
    | "the ADR says it was written first" | `hexa spec verify --prove <ADR>` — red at its commit, or a mirror |
    | hand-editing then hoping | `hexa do run "<task>" --file <f> --evidence "<cmd>"` |
    | building a whole system by hand | `hexa build '<challenge>' --target <dir> --gate '<cmd>'` |
@@ -174,13 +176,20 @@ written.**
    ADR and those port/domain files only, never the implementation. `hexa spec
    check <ADR>` requires an example and a negative scenario per decision.
 3. **Accept** — a person reads the scenarios and runs `hexa spec accept <ADR>`.
-   This is where the business logic is checked. An agent never accepts a spec.
+   This is where the business logic is checked.
+   An agent other than the supervisor never accepts a spec. The supervisor
+   (`hexa supervise`, ADR-2611290029) accepts a complete, committed spec when
+   the project turns on `supervise.delegate.accept_spec` (on by default), and
+   records itself as `hexa-supervisor`.
 4. **Gate** — `hexa spec tests <ADR> --crate <dir>` generates one test per
    scenario. Every test must fail before the code exists. The commit holding
    them is recorded as `red`, and the tests are sealed.
-5. **Build to the sealed tests.** No agent commit can carry an edit to a sealed
-   test. A requirement changes through the ADR, then the spec, then a new
-   acceptance and seal, never by editing a test.
+5. **Build to the sealed tests.** No agent commit other than the supervisor's
+   amend (below) can carry an edit to a sealed test. A requirement changes through the ADR, then the spec, then a new
+   acceptance and seal, never by editing a test. The one exception is
+   `hexa spec amend`, which records a reviewed edit; the supervisor may run it,
+   on its own `supervise/<ADR>` branch only, when `supervise.delegate.amend_sealed`
+   is on.
 6. **Harden** — `hexa harden`: adversarial hunt, default-refute, every fix gated.
 7. **Ship** — `hexa spec verify --ci` (and `--prove` on the spec you changed),
    `hexa drift --since <base>` for the docs the change touched, README, commit.

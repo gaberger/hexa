@@ -19,6 +19,9 @@ pub struct SpendArgs {
     /// Machine-readable output
     #[arg(long)]
     pub json: bool,
+    /// Only the calls tagged with this source, such as `supervise` for the supervisor's runs
+    #[arg(long)]
+    pub source: Option<String>,
     /// One line per agent run: turns, tokens, cache ratio, cost, outcome and
     /// flags, and per source the runs, their median and their largest
     /// (ADR-2611300700 §3). Today's runs unless --since says otherwise.
@@ -198,7 +201,10 @@ fn line(label: &str, t: &Totals) -> String {
 }
 
 pub async fn run(args: SpendArgs) -> anyhow::Result<()> {
-    let rows = hexa_infer::spend_entries();
+    let mut rows = hexa_infer::spend_entries();
+    if let Some(src) = &args.source {
+        rows.retain(|r| r.get("source").and_then(Value::as_str) == Some(src.as_str()));
+    }
     if args.check {
         return check_report(&rows, &args);
     }
@@ -219,6 +225,7 @@ pub async fn run(args: SpendArgs) -> anyhow::Result<()> {
         let group = |m: BTreeMap<String, Totals>| -> Value { m.iter().map(|(k, v)| (k.clone(), t(v))).collect::<serde_json::Map<_, _>>().into() };
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({
             "log": hexa_infer::spend_log_path().display().to_string(),
+            "source": args.source,
             "today": t(&today), "last_7_days": t(&seven), "all": t(&all),
             "by_source_7_days": group(by_key(&week_rows, "source")),
             "by_model_7_days": group(by_key(&week_rows, "model")),
@@ -232,7 +239,10 @@ pub async fn run(args: SpendArgs) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("{} Inference spend ({})", "\u{2b21}".cyan(), hexa_infer::spend_log_path().display());
+    match &args.source {
+        Some(src) => println!("{} Inference spend, source {src} ({})", "\u{2b21}".cyan(), hexa_infer::spend_log_path().display()),
+        None => println!("{} Inference spend ({})", "\u{2b21}".cyan(), hexa_infer::spend_log_path().display()),
+    }
     if rows.is_empty() {
         println!("  nothing recorded yet");
         return Ok(());

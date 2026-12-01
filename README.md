@@ -31,7 +31,8 @@
 hexa is for anyone who uses an AI agent to write code and wants to know that the
 result is still the system they designed. It builds projects in the
 ports-and-adapters style, checks that the boundaries held, and ships in one
-binary with no daemon and no database.
+binary with no database and no daemon anything depends on. The one long-running
+process, the opt-in supervisor (`hexa supervise serve`), is optional.
 
 ## The problem
 
@@ -74,9 +75,10 @@ and [`docs/EVIDENCE.md`](docs/EVIDENCE.md) carries the command.
 A gate is executable, so it fails the moment it stops being true. That is the
 whole difference, and it is why a spec in hexa is not prose. A decision record
 is compiled to given/when/then scenarios by a model that sees the decision and
-its ports, never the code. A person reads and accepts them. Each becomes a
-sealed test that must fail before the code exists, and no agent commit may edit
-it:
+its ports, never the code. A person reads and accepts them (or the opt-in
+supervisor does, where the project delegates it). Each becomes a sealed test
+that must fail before the code exists, and no agent commit may edit it except
+through `hexa spec amend`:
 
 ```bash
 hexa spec draft <ADR>                 # scenarios from the ADR and its ports alone
@@ -277,7 +279,7 @@ Pick the path by the size of the change. Each step names the verb that does it.
 10. `hexa loop adr <ID>` records the decision the work is under.
 11. `hexa spec draft <ADR>` writes scenarios from the ADR alone;
     `hexa spec check` requires an example and a negative case per decision.
-12. A person runs `hexa spec accept <ADR>`. An agent never does.
+12. A person runs `hexa spec accept <ADR>`. An agent other than the supervisor (`hexa supervise`) never does.
 13. `hexa spec tests <ADR> --crate <dir>` writes sealed tests that fail first;
     `hexa spec red` records the red commit.
 14. `hexa build` builds to the gate; `hexa plan` keeps the workplan for a

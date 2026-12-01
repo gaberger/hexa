@@ -29,6 +29,7 @@ pub mod gap;
 pub mod forge;
 pub mod issue;
 pub mod pr;
+pub mod supervise;
 pub mod loop_cmd;
 pub mod spend_cmd;
 pub mod eval;
