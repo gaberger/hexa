@@ -1,14 +1,16 @@
 ---
 id: ADR-2610281500
-status: accepted
+status: completed
 date: 2026-10-28
 ---
 # ADR-2610281500: managed mode, hexa driven by a harness that owns every model call
 
-**Status:** Accepted
+**Status:** Completed
+> 2026-12-01 Completed: Its workplan is done and all 37 spec scenarios pass as sealed tests on main (PR #108); CI green. The circular completion step was taken out of the workplan at the maintainer's instruction.
 > 2026-11-29 Accepted: Accepted at the maintainer's instruction (2026-11-29). Built and its named gates pass; Completed waits on its workplan and every spec scenario bound to a passing test.
 **Date:** 2026-10-28
 **Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
+**Built:** all 37 scenarios sealed in `hexa-cli/tests/adr_2610281500_spec_2.rs`, red at `36ade1d`, merged to main in PR #108 at `34df31d` on 2026-12-01. `hexa spec verify ADR-2610281500`: 37 passed, 0 pending; CI green. The sealed tests found and fixed two bugs: the token and `ANTHROPIC_*` reached git children (S30), and a failed `do run --json` carried a sixth key (S35 to S37). The gate runs unconfined (`adr.unconfined`), by the owner's choice.
 **Drivers:** gary/hexa#13. parley drives hexa as its coding agent (parley D21, D22) inside a sandbox whose only network is parley's metered model proxy (parley design 0003 §4.4, §4.5). Today hexa decides for itself where a model call goes: the registry, `.hexa/project.json`, `ANTHROPIC_*`, `HEXA_OLLAMA_*` and a tool-use path that goes straight to Ollama. It writes its state into the repository's `.hexa/`. Its evidence commands inherit its whole environment. `hexa do run` prints coloured lines rather than a result a caller can parse. Under a harness, each of these is a leak: of budget, of the token, or of the repository's cleanliness.
 
 ## Context
