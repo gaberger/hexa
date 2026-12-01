@@ -1269,12 +1269,50 @@ fn read_prs(
 
 fn spent_today() -> f64 {
     use hexa_infer::spend_report as spend;
+    // Each run once, as the budget counts it (ADR-2611300700 §1).
     let rows = hexa_infer::spend_entries();
-    let today: Vec<Value> = spend::since(&rows, &spend::start_of_today())
-        .into_iter()
-        .cloned()
+    spend::spent_since(&rows, &spend::start_of_today())
+}
+
+/// The `code` of the last JSON object line in a verb's output, if any.
+fn result_code(text: &str) -> Option<String> {
+    text.lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .find(|v| v.is_object())
+        .and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_string))
+}
+
+/// What `hexa spend --check` reports: today's flagged runs and whether the
+/// budget alert holds (ADR-2611300700 P4). Output it cannot read is an error,
+/// never "nothing flagged".
+fn spend_check(ctx: &Ctx, dir: &Path) -> Result<(Vec<sv::FlaggedRun>, bool), String> {
+    let o = hexa(ctx, dir, &["spend", "--check", "--json"], Duration::from_secs(60));
+    let report = o
+        .text
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .find(|v| v.get("flagged").is_some() && v.get("budget").is_some())
+        .ok_or_else(|| format!("hexa spend --check gave no report: {}", o.text.trim()))?;
+    let flagged = report["flagged"]
+        .as_array()
+        .ok_or("hexa spend --check: flagged is not a list")?
+        .iter()
+        .map(|f| sv::FlaggedRun {
+            run_id: f.get("run_id").and_then(Value::as_str).unwrap_or("?").to_string(),
+            source: f.get("source").and_then(Value::as_str).unwrap_or("").to_string(),
+            flags: f
+                .get("flags")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default(),
+        })
         .collect();
-    spend::totals(&today).cost_usd
+    let alert = report["budget"]["alert"]
+        .as_bool()
+        .ok_or("hexa spend --check: budget.alert is not a boolean")?;
+    Ok((flagged, alert))
 }
 
 // ── Acting ───────────────────────────────────────────────────────────────────
@@ -1455,7 +1493,12 @@ fn act(
                     "--json",
                 ];
                 args.extend(ctx.cfg.do_args.iter().map(String::as_str));
-                require(hexa(ctx, wt, &args, deadline), "hexa do run")?;
+                let run = hexa(ctx, wt, &args, deadline);
+                // A cap reached is one failed attempt that names the cap (ADR-2611300700 P4).
+                if let Some(why) = result_code(&run.text).as_deref().and_then(sv::cap_failure) {
+                    anyhow::bail!("{why}");
+                }
+                require(run, "hexa do run")?;
                 let (ok, out) = gate_passes(ctx, wt, gate);
                 if !ok {
                     anyhow::bail!(
@@ -1990,6 +2033,13 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
     for a in readings.adrs.iter_mut() {
         a.declined = state.declined.contains(&a.id);
     }
+    match spend_check(ctx, &probe) {
+        Ok((flagged, alert)) => {
+            readings.flagged_runs = flagged;
+            readings.budget_alert = alert;
+        }
+        Err(e) => rep.errors.push(e),
+    }
     rep.spent_today_usd = readings.spent_today_usd;
     rep.budget_usd_per_day = ctx.cfg.budget_usd_per_day;
     let items = sv::classify(&readings, &state.history, &ctx.cfg);
@@ -2078,6 +2128,7 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
                 "at": chrono::Utc::now().to_rfc3339(), "pass": rep.pass, "trigger": rep.trigger,
                 "project": rep.project, "items": rep.items, "actions": rep.acted, "skipped": rep.skipped,
                 "errors": rep.errors, "spent_today_usd": rep.spent_today_usd,
+                "flagged_runs": readings.flagged_runs, "budget_alert": readings.budget_alert,
             }),
         )?;
     }

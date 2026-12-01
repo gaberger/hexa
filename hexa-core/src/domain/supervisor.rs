@@ -270,8 +270,48 @@ pub struct FlaggedRun {
 /// codes `turn-cap` and `run-budget`, naming the cap; None for any other code
 /// (ADR-2611300700 P4).
 pub fn cap_failure(code: &str) -> Option<String> {
-    let _ = code;
-    None
+    match code {
+        "turn-cap" => Some("the run stopped at its turn cap (turn-cap)".into()),
+        "run-budget" => Some("the run stopped at its dollar cap (run-budget)".into()),
+        _ => None,
+    }
+}
+
+/// One `person` item per flagged run, and one for a budget alert: reports
+/// only, never a step (ADR-2611300700 P4).
+fn classify_spend(r: &Readings) -> Vec<Item> {
+    let report = || Action::Report {
+        command: "hexa spend --runs".into(),
+    };
+    let mut out: Vec<Item> = r
+        .flagged_runs
+        .iter()
+        .map(|f| Item {
+            key: format!("run:{}", f.run_id),
+            adr: None,
+            class: Class::Person,
+            action: report(),
+            why: format!(
+                "run {} ({}) was flagged: {}",
+                f.run_id,
+                if f.source.is_empty() { "unknown source" } else { &f.source },
+                f.flags.join(", ")
+            ),
+        })
+        .collect();
+    if r.budget_alert {
+        out.push(Item {
+            key: "spend:budget-alert".into(),
+            adr: None,
+            class: Class::Person,
+            action: report(),
+            why: format!(
+                "today's spend (${:.2}) has reached the budget alert",
+                r.spent_today_usd
+            ),
+        });
+    }
+    out
 }
 
 /// What the supervisor remembers between passes: a file, never a cache of the record.
@@ -1147,6 +1187,7 @@ pub fn classify(r: &Readings, h: &History, cfg: &Config) -> Vec<Item> {
     for pr in &r.prs {
         out.extend(classify_pr(cfg, r, pr));
     }
+    out.extend(classify_spend(r));
     let mut out: Vec<Item> = out
         .into_iter()
         .map(|it| {
