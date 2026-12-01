@@ -755,7 +755,7 @@ fn tool_result_block(id: &str, ok: bool, payload: &Value) -> Value {
 }
 
 /// The curated tool schema: the read/verify allowlist + the terminal propose_edit.
-fn curated_schema(registry: &ToolRegistry) -> Value {
+pub fn curated_schema(registry: &ToolRegistry) -> Value {
     let mut arr: Vec<Value> = Vec::new();
     for name in ALLOWED_TOOLS {
         if let Some(t) = registry.get(name) {
@@ -780,6 +780,16 @@ fn curated_schema(registry: &ToolRegistry) -> Value {
         }
     }));
     Value::Array(arr)
+}
+
+/// Where a person records the bench result for `repo_read_symbol`
+/// (ADR-2611291406 §5), relative to the project root.
+pub const SYMBOL_READ_BENCH: &str = "docs/benchmarks/ADR-2611291406.json";
+
+/// The do-loop's system prompt for the project at `repo_root`
+/// (ADR-2611291406 §5).
+pub fn system_prompt_for(_repo_root: &std::path::Path, tools_schema: &Value) -> String {
+    build_system_prompt(tools_schema)
 }
 
 fn build_system_prompt(tools_schema: &Value) -> String {

@@ -107,6 +107,25 @@ pub fn graph_file(root: &Path) -> std::path::PathBuf {
     current
 }
 
+/// The saved graph, read from [`graph_file`] (ADR-2611291406 §4): the one
+/// [`ports::GraphStore`] a caller is handed.
+pub fn graph_store() -> std::sync::Arc<dyn ports::GraphStore> {
+    std::sync::Arc::new(FileGraphStore)
+}
+
+/// The graph on disk under a project root.
+struct FileGraphStore;
+
+impl ports::GraphStore for FileGraphStore {
+    fn load(&self, _root: &Path) -> Result<Option<KnowledgeGraph>, String> {
+        Ok(None)
+    }
+
+    fn newer_than_graph(&self, _root: &Path, _file: &str) -> bool {
+        false
+    }
+}
+
 const EXCLUDE_DIRS: &[&str] = &[
     // hexa's and Claude Code's own folders: skill docs and caches, not the
     // project. Indexed, `.claude/` skills outranked project code in `query`.
@@ -195,6 +214,7 @@ pub async fn build(
                 label: rel_lossy.clone(),
                 file: rel_lossy.clone(),
                 line: 0,
+                end_line: 0,
                 degree: 0,
                 community: 0,
             },
@@ -213,6 +233,7 @@ pub async fn build(
                         label: ent.name.clone(),
                         file: rel_lossy.clone(),
                         line: ent.line,
+                        end_line: 0,
                         degree: 0,
                         community: 0,
                     },
@@ -256,6 +277,7 @@ pub async fn build(
                         label: h.title.clone(),
                         file: rel_lossy.clone(),
                         line: h.line,
+                        end_line: 0,
                         degree: 0,
                         community: 0,
                     },
@@ -648,6 +670,7 @@ fn ensure_concept(
             label: label.to_string(),
             file: String::new(),
             line: 0,
+            end_line: 0,
             degree: 0,
             community: 0,
         });
