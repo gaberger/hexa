@@ -699,8 +699,7 @@ pub fn close_task(
         Some(run) => {
             // A released task's record says `released`, so `hexa status` never
             // lists it as abandoned (ADR-2612011643 §5).
-            let run_outcome =
-                run_record::task_run_outcome(outcome, status == TaskStatus::Released);
+            let run_outcome = run_record::task_run_outcome(outcome, status == TaskStatus::Released);
             if let Err(e) = run_record::close_task_run(run, run_outcome, commit) {
                 warnings.push(format!(
                     "the ledger entry is closed but its run record was not: {e}"
@@ -906,7 +905,10 @@ fn earn_done(cwd: &Path, t: &Task, commit: Option<&str>) -> Result<(), LedgerErr
     let Some(c) = commit else {
         return Err(LedgerError::new(
             "commit_required",
-            format!("`done` closes task {} on a commit, and none was given", t.id),
+            format!(
+                "`done` closes task {} on a commit, and none was given",
+                t.id
+            ),
             "Commit and push the task's work, then pass it: --commit $(git rev-parse HEAD).".into(),
             Some("commit"),
             false,
@@ -987,7 +989,11 @@ fn earn_passed(cwd: &Path, t: &Task, commit: Option<&str>) -> Result<Earned, Led
                     true,
                 )
             })?;
-            (ok, text, format!("on the remote runner (test.remote) for {full}"))
+            (
+                ok,
+                text,
+                format!("on the remote runner (test.remote) for {full}"),
+            )
         }
         None => {
             // Confined, like every gate (ADR-2611291346).
@@ -1000,7 +1006,14 @@ fn earn_passed(cwd: &Path, t: &Task, commit: Option<&str>) -> Result<Earned, Led
         return Ok(Earned { tests, ran });
     }
     let why = hexa_exec::direct_exec::evidence_failure(gate, &verdict, "");
-    let tail: Vec<&str> = text.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: Vec<&str> = text
+        .lines()
+        .rev()
+        .take(15)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     Err(LedgerError::new(
         "gate_failed",
         format!("task {}: {}", t.id, why.trim_end_matches(|c: char| c == ':' || c.is_whitespace() || c == '.').trim_end_matches(". Output")),
@@ -1026,7 +1039,9 @@ fn run_remote_gate(
                 .enable_all()
                 .build()
                 .map_err(|e| format!("runner failure: no runtime for the remote run: {e}"))?
-                .block_on(hexa_exec::test_exec::run_remote_gate(root, template, commit, gate))
+                .block_on(hexa_exec::test_exec::run_remote_gate(
+                    root, template, commit, gate,
+                ))
         })
         .join()
         .unwrap_or_else(|_| Err("runner failure: the remote run panicked".into()))
@@ -1034,7 +1049,16 @@ fn run_remote_gate(
 }
 
 pub fn release(cwd: &Path, id: &str, dry_run: bool) -> Result<Value, LedgerError> {
-    close_task(cwd, id, TaskStatus::Released, None, None, None, None, dry_run)
+    close_task(
+        cwd,
+        id,
+        TaskStatus::Released,
+        None,
+        None,
+        None,
+        None,
+        dry_run,
+    )
 }
 
 pub fn list(cwd: &Path, active_only: bool) -> Result<Value, LedgerError> {
@@ -1136,7 +1160,14 @@ mod tests {
     fn commit(d: &Path) -> String {
         let git = |args: &[&str]| {
             let o = std::process::Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"])
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@x",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
                 .args(args)
                 .current_dir(d)
                 .output()
@@ -1225,21 +1256,43 @@ mod tests {
             let task = |gate: Option<&str>| {
                 let mut r = req("one", &["src/a"]);
                 r.gate = gate.map(str::to_string);
-                register(d.path(), &r, false).unwrap()["id"].as_str().unwrap().to_string()
+                register(d.path(), &r, false).unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
             };
             let id = task(Some(GREEN_GATE));
-            let e = report(d.path(), &id, Outcome::Passed, Some("deadbeef"), None, false).unwrap_err();
-            assert_eq!((e.code.as_str(), e.field.as_deref()), ("commit_not_found", Some("commit")));
+            let e = report(
+                d.path(),
+                &id,
+                Outcome::Passed,
+                Some("deadbeef"),
+                None,
+                false,
+            )
+            .unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), e.field.as_deref()),
+                ("commit_not_found", Some("commit"))
+            );
             release(d.path(), &id, false).unwrap();
             for (gate, code) in [
                 (Some("false"), "gate_failed"),
-                (Some("echo 'test result: ok. 0 passed; 0 failed; 0 ignored'"), "gate_failed"),
+                (
+                    Some("echo 'test result: ok. 0 passed; 0 failed; 0 ignored'"),
+                    "gate_failed",
+                ),
                 (None, "gate_missing"),
             ] {
                 let id = task(gate);
-                let e = report(d.path(), &id, Outcome::Passed, Some(&sha), None, false).unwrap_err();
+                let e =
+                    report(d.path(), &id, Outcome::Passed, Some(&sha), None, false).unwrap_err();
                 assert_eq!(e.code, code, "{gate:?}: {}", e.message);
-                assert_eq!(list(d.path(), true).unwrap()["count"]["active"], 1, "the refused task stays open");
+                assert_eq!(
+                    list(d.path(), true).unwrap()["count"]["active"],
+                    1,
+                    "the refused task stays open"
+                );
                 release(d.path(), &id, false).unwrap();
             }
         });
@@ -1283,8 +1336,24 @@ mod tests {
         .unwrap();
         // A seal counts as HEAD has it (main's `seals`: an agent cannot loosen one by editing the
         // spec record in its working tree), so the spec must be committed.
-        for args in [&["add", "-A"][..], &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "seal"][..]] {
-            assert!(std::process::Command::new("git").args(args).current_dir(d.path()).status().unwrap().success());
+        for args in [
+            &["add", "-A"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "seal",
+            ][..],
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(d.path())
+                .status()
+                .unwrap()
+                .success());
         }
         with_home(|| {
             for l in ["tests/s.rs", ".runner", "a/.env"] {
@@ -1308,7 +1377,11 @@ mod tests {
             .current_dir(d)
             .output()
             .unwrap();
-        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
     }
 
     fn record_of(run: &str) -> Value {
@@ -1326,13 +1399,19 @@ mod tests {
         let d = repo();
         let remote = tempfile::tempdir().unwrap();
         git_in(remote.path(), &["init", "--bare", "-q"]);
-        git_in(d.path(), &["remote", "add", "origin", remote.path().to_str().unwrap()]);
+        git_in(
+            d.path(),
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
         let sha = commit(d.path());
         with_home(|| {
             let docs = register(d.path(), &req("docs", &["docs"]), false).unwrap();
             let id = docs["id"].as_str().unwrap().to_string();
             let e = report(d.path(), &id, Outcome::Done, None, None, false).unwrap_err();
-            assert_eq!((e.code.as_str(), e.field.as_deref()), ("commit_required", Some("commit")));
+            assert_eq!(
+                (e.code.as_str(), e.field.as_deref()),
+                ("commit_required", Some("commit"))
+            );
             let e = report(d.path(), &id, Outcome::Done, Some(&sha), None, false).unwrap_err();
             assert_eq!(
                 (e.code.as_str(), e.field.as_deref(), e.retryable),
@@ -1340,7 +1419,11 @@ mod tests {
                 "{}",
                 e.message
             );
-            assert_eq!(list(d.path(), true).unwrap()["count"]["active"], 1, "the refused task stays open");
+            assert_eq!(
+                list(d.path(), true).unwrap()["count"]["active"],
+                1,
+                "the refused task stays open"
+            );
 
             git_in(d.path(), &["push", "-q", "origin", "HEAD:refs/heads/main"]);
             let r = report(d.path(), &id, Outcome::Done, Some(&sha), None, false).unwrap();
@@ -1354,10 +1437,24 @@ mod tests {
             let mut gated = req("gated", &["src/a"]);
             gated.gate = Some(GREEN_GATE.into());
             let g = register(d.path(), &gated, false).unwrap();
-            let e = report(d.path(), g["id"].as_str().unwrap(), Outcome::Done, Some(&sha), None, false)
-                .unwrap_err();
-            assert_eq!((e.code.as_str(), e.field.as_deref()), ("gate_present", Some("outcome")));
-            assert_eq!(list(d.path(), true).unwrap()["count"]["active"], 1, "the gated task stays open");
+            let e = report(
+                d.path(),
+                g["id"].as_str().unwrap(),
+                Outcome::Done,
+                Some(&sha),
+                None,
+                false,
+            )
+            .unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), e.field.as_deref()),
+                ("gate_present", Some("outcome"))
+            );
+            assert_eq!(
+                list(d.path(), true).unwrap()["count"]["active"],
+                1,
+                "the gated task stays open"
+            );
         });
     }
 
@@ -1392,7 +1489,10 @@ mod tests {
         with_home(|| {
             let mut r = req("one", &["src/a"]);
             r.gate = Some("scripts/gate-one.sh".into());
-            let id = register(d.path(), &r, false).unwrap()["id"].as_str().unwrap().to_string();
+            let id = register(d.path(), &r, false).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
             let v = report(d.path(), &id, Outcome::Passed, Some(&sha), None, false).unwrap();
             assert_eq!(v["outcome"], "passed", "{v}");
             assert_eq!(v["tests_passed"], 1, "{v}");
@@ -1408,9 +1508,15 @@ mod tests {
             assert_eq!(resolve_task(d.path(), None, Some("one")).unwrap(), id);
             assert_eq!(resolve_task(d.path(), Some("x"), None).unwrap(), "x");
             let e = resolve_task(d.path(), None, Some("two")).unwrap_err();
-            assert_eq!((e.code.as_str(), e.field.as_deref()), ("task_not_found", Some("task")));
+            assert_eq!(
+                (e.code.as_str(), e.field.as_deref()),
+                ("task_not_found", Some("task"))
+            );
             let e = resolve_task(d.path(), None, None).unwrap_err();
-            assert_eq!((e.code.as_str(), e.field.as_deref()), ("task_unspecified", Some("id")));
+            assert_eq!(
+                (e.code.as_str(), e.field.as_deref()),
+                ("task_unspecified", Some("id"))
+            );
         });
     }
 
@@ -1436,24 +1542,54 @@ mod tests {
         let r = from_plan(p, "T2".into(), vec!["src/a.rs".into()], None, None, None).unwrap();
         assert_eq!(
             (r.name.as_str(), r.leases.clone(), r.gate.as_deref()),
-            ("T2", vec!["src/a.rs".to_string()], Some("scripts/gate-t2.sh"))
+            (
+                "T2",
+                vec!["src/a.rs".to_string()],
+                Some("scripts/gate-t2.sh")
+            )
         );
         assert!(r.note.as_deref().is_some_and(|n| n.contains("T2")));
-        let r = from_plan(p, "T2".into(), vec![], None, Some("cargo test".into()), None).unwrap();
-        assert_eq!(r.gate.as_deref(), Some("cargo test"), "--gate wins over the plan's");
+        let r = from_plan(
+            p,
+            "T2".into(),
+            vec![],
+            None,
+            Some("cargo test".into()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            r.gate.as_deref(),
+            Some("cargo test"),
+            "--gate wins over the plan's"
+        );
         for (task, code, field) in [
             ("T1", "plan_task_done", "task"),
             ("T9", "plan_task_not_found", "task"),
         ] {
-            let e = from_plan(p, task.into(), vec![], None, None, None).err().unwrap();
-            assert_eq!((e.code.as_str(), e.field.as_deref()), (code, Some(field)), "{task}");
+            let e = from_plan(p, task.into(), vec![], None, None, None)
+                .err()
+                .unwrap();
+            assert_eq!(
+                (e.code.as_str(), e.field.as_deref()),
+                (code, Some(field)),
+                "{task}"
+            );
         }
-        let e = from_plan("nope/missing.json", "T2".into(), vec![], None, None, None).err().unwrap();
-        assert_eq!((e.code.as_str(), e.field.as_deref()), ("plan_not_found", Some("plan")));
+        let e = from_plan("nope/missing.json", "T2".into(), vec![], None, None, None)
+            .err()
+            .unwrap();
+        assert_eq!(
+            (e.code.as_str(), e.field.as_deref()),
+            ("plan_not_found", Some("plan"))
+        );
         with_home(|| {
             let r = from_plan(p, "T2".into(), vec![], None, None, None).unwrap();
             let v = register(d.path(), &r, false).unwrap();
-            assert_eq!((v["name"].as_str(), v["leases"][0].as_str()), (Some("T2"), Some("src/a.rs")));
+            assert_eq!(
+                (v["name"].as_str(), v["leases"][0].as_str()),
+                (Some("T2"), Some("src/a.rs"))
+            );
         });
     }
 }
