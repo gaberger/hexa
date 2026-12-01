@@ -654,7 +654,7 @@ fn close_subagent_task(agent_id: &str, project_dir: &Path) {
     let passed = hexa_exec::confine::run_blocking(gate, &dir).0;
     let (status, outcome) = if passed { (TaskStatus::Done, "passed") } else { (TaskStatus::Failed, "failed") };
     let note = format!("closed by SubagentStop for {agent_id}: gate `{gate}` {outcome}");
-    match agent::close_task(project_dir, &task.id, status, Some(outcome), commit.as_deref(), Some(&note), false) {
+    match agent::close_task(project_dir, &task.id, status, Some(outcome), None, commit.as_deref(), Some(&note), false) {
         Ok(_) => println!("task {} ({}) closed {outcome} by its gate; leases released", task.id, task.name),
         Err(e) => eprintln!("[hexa hook] could not close task {}: {e}", task.id),
     }

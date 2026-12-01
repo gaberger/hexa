@@ -471,7 +471,7 @@ fn task_json(t: &Task) -> Value {
     json!({
         "id": t.id, "name": t.name, "status": t.status, "owner": t.owner,
         "leases": t.leases, "frozen": t.frozen, "worktree": t.worktree, "gate": t.gate, "run": t.run,
-        "outcome": t.outcome, "commit": t.commit, "note": t.note,
+        "outcome": t.outcome, "tests_passed": t.tests_passed, "commit": t.commit, "note": t.note,
         "created": t.created, "updated": t.updated,
     })
 }
@@ -594,6 +594,7 @@ pub fn register(cwd: &Path, req: &Register, dry_run: bool) -> Result<Value, Ledg
             status: TaskStatus::Claimed,
             run: Some(run),
             outcome: None,
+            tests_passed: None,
             commit: None,
             note: req.note.clone(),
             created: now.clone(),
@@ -653,6 +654,7 @@ pub fn close_task(
     id: &str,
     status: TaskStatus,
     outcome: Option<&str>,
+    tests_passed: Option<u64>,
     commit: Option<&str>,
     note: Option<&str>,
     dry_run: bool,
@@ -664,6 +666,9 @@ pub fn close_task(
         }
         t.status = status;
         t.outcome = outcome.map(str::to_string);
+        if tests_passed.is_some() {
+            t.tests_passed = tests_passed;
+        }
         if commit.is_some() {
             t.commit = commit.map(str::to_string);
         }
@@ -728,12 +733,13 @@ pub fn report(
     if !t.status.is_active() {
         return Err(not_active(t));
     }
-    let (status, label, evidence) = match outcome {
+    let (status, label, tests, evidence) = match outcome {
         Outcome::Passed => {
             let earned = earn_passed(cwd, t, commit)?;
             (
                 TaskStatus::Done,
-                Task::passed_label(earned.tests),
+                outcome.as_str().to_string(),
+                Some(earned.tests),
                 Some(json!({ "tests": { "passed": earned.tests }, "ran": earned.ran })),
             )
         }
@@ -742,6 +748,7 @@ pub fn report(
             (
                 TaskStatus::Done,
                 Task::DONE_UNCOUNTED.to_string(),
+                None,
                 Some(json!({
                     "tests": Value::Null,
                     "ran": "nothing: the task has no gate, and its commit is on the remote",
@@ -749,10 +756,10 @@ pub fn report(
             )
         }
         Outcome::Failed | Outcome::Killed => {
-            (TaskStatus::Failed, outcome.as_str().to_string(), None)
+            (TaskStatus::Failed, outcome.as_str().to_string(), None, None)
         }
     };
-    let mut v = close_task(cwd, id, status, Some(&label), commit, note, dry_run)?;
+    let mut v = close_task(cwd, id, status, Some(&label), tests, commit, note, dry_run)?;
     if let Some(e) = evidence {
         v["evidence"] = e;
     }
@@ -1022,7 +1029,7 @@ fn run_remote_gate(
 }
 
 pub fn release(cwd: &Path, id: &str, dry_run: bool) -> Result<Value, LedgerError> {
-    close_task(cwd, id, TaskStatus::Released, None, None, None, dry_run)
+    close_task(cwd, id, TaskStatus::Released, None, None, None, None, dry_run)
 }
 
 pub fn list(cwd: &Path, active_only: bool) -> Result<Value, LedgerError> {
@@ -1155,7 +1162,7 @@ mod tests {
                     r["outcome"].as_str(),
                     r["commit"].as_str()
                 ),
-                (Some("done"), Some("passed (1 passed)"), Some(sha.as_str()))
+                (Some("done"), Some("passed"), Some(sha.as_str()))
             );
             assert_eq!(r["evidence"]["tests"]["passed"], 1, "{r}");
             assert_eq!(r["warnings"].as_array().unwrap().len(), 0, "{r}");
@@ -1166,7 +1173,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 (rec["outcome"].as_str(), rec["commit"].as_str()),
-                (Some("passed (1 passed)"), Some(sha.as_str()))
+                (Some("passed"), Some(sha.as_str()))
             );
             assert!(rec["ended"].is_string() && rec["task"] == id);
             register(d.path(), &req("reuse", &["src/a"]), false).expect("the lease is free again");
@@ -1382,7 +1389,8 @@ mod tests {
             r.gate = Some("scripts/gate-one.sh".into());
             let id = register(d.path(), &r, false).unwrap()["id"].as_str().unwrap().to_string();
             let v = report(d.path(), &id, Outcome::Passed, Some(&sha), None, false).unwrap();
-            assert_eq!(v["outcome"], "passed (1 passed)", "{v}");
+            assert_eq!(v["outcome"], "passed", "{v}");
+            assert_eq!(v["tests_passed"], 1, "{v}");
         });
     }
 

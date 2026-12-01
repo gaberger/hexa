@@ -319,6 +319,14 @@ pub fn build_report(i: &Inputs) -> Value {
     let mine = |dir: Option<&str>| i.scope.as_deref().is_none_or(|roots| in_scope(dir, roots));
     // The last finished run of each gate here: (sort key, entry).
     let mut gates: std::collections::BTreeMap<String, (String, Value)> = std::collections::BTreeMap::new();
+    // How many tests a task's `passed` close counted, by ledger id (ADR-2612011643 §5): shown
+    // wherever status shows that task's run, while its outcome stays `passed`.
+    let tests_by_task: std::collections::BTreeMap<String, u64> = i
+        .ledger
+        .as_ref()
+        .map(|l| l.tasks.iter().filter_map(|t| t.tests_passed.map(|n| (t.id.clone(), n))).collect())
+        .unwrap_or_default();
+    let tests_of = |rec: &RunRecord| rec.task.as_ref().and_then(|t| tests_by_task.get(t).copied());
     let mut earliest_record: Option<String> = None;
     let runs_count: Value = match run_record::read_all(&i.runs_dir) {
         Err(e) => {
@@ -363,13 +371,19 @@ pub fn build_report(i: &Inputs) -> Value {
                 if let (Some(g), Some(passed)) = (rec.gate.as_deref().filter(|g| !g.is_empty()), passed) {
                     let key = rec.ended.clone().unwrap_or_else(|| rec.started.clone());
                     if gates.get(g).is_none_or(|(k, _)| *k < key) {
-                        let e = json!({ "passed": passed, "at": key, "verb": rec.verb, "target": rec.target, "id": rec.id });
+                        let mut e = json!({ "passed": passed, "at": key, "verb": rec.verb, "target": rec.target, "id": rec.id });
+                        if let Some(n) = tests_of(rec) {
+                            e["tests_passed"] = json!(n);
+                        }
                         gates.insert(g.to_string(), (key, e));
                     }
                 }
                 let started = parse_ts(Some(&json!(rec.started)));
                 let mut entry = run_entry(rec, &state);
                 entry["age_secs"] = age_secs(started, i.now);
+                if let Some(n) = tests_of(rec) {
+                    entry["tests_passed"] = json!(n);
+                }
                 match state.as_str() {
                     "running" => running.push(entry),
                     other => {
@@ -490,7 +504,7 @@ pub fn build_report(i: &Inputs) -> Value {
                 tasks.push(json!({
                     "id": t.id, "name": t.name, "status": t.status, "owner": t.owner,
                     "leases": t.leases, "worktree": t.worktree, "gate": t.gate, "run": t.run,
-                    "outcome": t.outcome, "commit": t.commit,
+                    "outcome": t.outcome, "tests_passed": t.tests_passed, "commit": t.commit,
                     "started": t.created, "updated": t.updated,
                     "age_secs": age_secs(parse_ts(Some(&json!(t.created))), i.now),
                 }));
@@ -1105,6 +1119,7 @@ mod tests {
             status,
             run: None,
             outcome: None,
+            tests_passed: None,
             commit: None,
             note: None,
             created: "2026-11-06T10:00:00Z".into(),

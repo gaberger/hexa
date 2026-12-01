@@ -85,11 +85,6 @@ impl Task {
     /// holds (ADR-2612011643 §5).
     pub const DONE_UNCOUNTED: &'static str = "done (uncounted)";
 
-    /// The outcome of a task whose gate passed with `tests` tests counted
-    /// (ADR-2612011643 §5; a one-script gate counts as one, ADR-2611191120 §7).
-    pub fn passed_label(tests: u64) -> String {
-        format!("passed ({tests} passed)")
-    }
 
     /// Whether the task was registered with a gate that is not blank.
     pub fn has_gate(&self) -> bool {
@@ -122,6 +117,10 @@ pub struct Task {
     /// for a released task, whose `status` says `released`.
     #[serde(default)]
     pub outcome: Option<String>,
+    /// How many tests a `passed` close counted (ADR-2612011643 §5); the outcome itself stays
+    /// `passed`, as the run record's does (ADR-2611051850 §1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_passed: Option<u64>,
     #[serde(default)]
     pub commit: Option<String>,
     #[serde(default)]
@@ -366,6 +365,7 @@ mod tests {
             status: TaskStatus::Claimed,
             run: None,
             outcome: None,
+            tests_passed: None,
             commit: None,
             note: None,
             created: "x".into(),
@@ -562,7 +562,6 @@ mod tests {
 
     #[test]
     fn outcome_labels_carry_their_evidence_and_a_blank_gate_is_no_gate() {
-        assert_eq!(Task::passed_label(7), "passed (7 passed)");
         assert_eq!(Task::DONE_UNCOUNTED, "done (uncounted)");
         let mut t = task(&["src/a"]);
         assert!(!t.has_gate());
