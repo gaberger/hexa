@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-29 Accepted: the owner asked for it (G, 2026-11-29: "write both ADR and accept" for the first two research techniques, then "Do all of them" for the other seven). Recorded by the agent that wrote it, on their behalf. Its spec is drafted by hand (no completion model was reachable), not accepted: `hexa spec accept` for it is the owner's.
 **Date:** 2026-11-29
+**Built:** R1 and R2 on 2026-12-01, `5ab90ec`, on `claude/research-adrs-unbuilt`: `end_line` on graph nodes from the syntax tree, `GraphStore` in hexa-graph's ports, `slice_symbol` and its port, the `repo_read_symbol` tool in the do-loop's schema, and the prompt advice held until a bench verdict is recorded at `docs/benchmarks/ADR-2611291406.json`. `hexa spec verify ADR-2611291406`: 13 passed, each red at `84833fc`; S04's fixture amended by G.
 **Drivers:** G, 2026-11-29. A review of the AI Research Index against hexa (`hexa-research-review/techniques-for-hexa.md`, in the project's shared files) ranked graph-anchored sparse reads sixth. Asked about the seven techniques after the first two, the owner said: "Do all of them". The sources are SparseRead (a layer in front of an agent's read tools that passes bounded, source-anchored slices and falls back to a full read when needed; up to 92.9% fewer tokens with quality held or better in 97% of settings, per its paper) and Anthropic's "Code execution with MCP" (load only what is needed), as the AI Research Index summarises them.
 **Supersedes:** none. Adds a tool beside `repo_read`; changes neither it nor the graph's existing nodes.
 
@@ -78,3 +79,10 @@ R1 then R2.
 ## Gate
 
 `hexa spec verify ADR-2611291406`.
+
+## Notes from the build
+
+- The graph has no entity-to-entity edges (`Calls` is reserved), so a symbol's callees are the graph's symbols that its definition calls by name: a whole word followed by `(`. Where a name is defined more than once, the definition in the same file wins.
+- A consumer's line is the first whole-word use of the name in that file, which is often its import.
+- A span the graph records that no longer fits the file is a whole read with `span-outside-file`, a fifth reason beside the four this decision names.
+- In the landlock confinement on this machine, `hexa-exec/tests/harden_concurrent.rs::a_commit_made_between_batches_is_never_dropped` fails and passes unconfined; it predates this change and touches nothing it changed.
