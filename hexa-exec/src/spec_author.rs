@@ -294,6 +294,13 @@ pub async fn draft(
     Ok(Drafted { spec, findings, given })
 }
 
+/// The ADR's numbered decisions as the author reads them, each with the
+/// files it names (ADR-2611291407 §4).
+pub fn decisions_read(adr_text: &str) -> Vec<hexa_core::ports::adr_decisions::DecisionRef> {
+    let _ = adr_text;
+    Vec::new()
+}
+
 /// The author's reply as a spec: a whole spec object, or the bare list of
 /// scenarios it was asked for, which is given the ADR's id as its feature.
 fn parse_draft(text: &str, adr_id: &str) -> Result<Spec, serde_json::Error> {

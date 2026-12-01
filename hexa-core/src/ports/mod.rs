@@ -45,4 +45,5 @@ pub mod handoff;
 // ADR-2611291405: the hook event log.
 pub mod hook_events;
 pub mod symbol_read;
+pub mod adr_decisions;
 pub mod consensus;
