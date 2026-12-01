@@ -780,6 +780,9 @@ mod part_3 {
         "ADR-2611191120",
     ];
 
+    /// Added to the pinned ids by the 2026-12-01 amendment of §6.
+    const AMENDED: [&str; 1] = ["ADR-2611291346"];
+
     fn held_message(id: &str) -> String {
         format!(
         "{id}'s gate passes but the ADR reads as not built: add a **Built:** line (hexa adr gates --record-built), or declare what is not built in adr.partial"
@@ -792,9 +795,9 @@ mod part_3 {
     fn pinned_violations(partial: &Partial) -> Vec<String> {
         let mut out = Vec::new();
         for (id, reason) in partial {
-            if !PINNED.contains(&id.as_str()) {
+            if !PINNED.contains(&id.as_str()) && !AMENDED.contains(&id.as_str()) {
                 out.push(format!(
-                    "adr.partial gained {id}, outside the ten pinned ids"
+                    "adr.partial gained {id}, outside the pinned ids"
                 ));
             }
             if reason.trim().is_empty() || reason.contains('\n') {
@@ -1037,7 +1040,10 @@ mod part_3 {
             violations.is_empty(),
             "adr.partial violations: {violations:?}"
         );
-        assert!(partial.len() <= 10);
+        for id in AMENDED {
+            assert!(partial.contains_key(id), "adr.partial should declare {id}");
+        }
+        assert!(partial.len() <= PINNED.len() + AMENDED.len());
     }
 
     /// S27: A new entry in hexa's adr.partial fails the ledger test
