@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-29 Accepted: the owner asked for it (G, 2026-11-29: "write both ADR and accept" for the first two research techniques, then "Do all of them" for the other seven). Recorded by the agent that wrote it, on their behalf. Its spec is drafted by hand (no completion model was reachable), not accepted: `hexa spec accept` for it is the owner's.
 **Date:** 2026-11-29
+**Built:** K1 on 2026-12-01, `dc5fb13`, on `claude/research-adrs-unbuilt`: `hexa config inference canary <endpoint>` shows the prompt and token and sends only with `--send`; the send and the record are `hexa-infer/src/canary.rs` and `canary_log.rs` (`~/.hexa/canaries.jsonl`), the pure parts `hexa-core/src/domain/canary.rs`; `--hit <token>` reads the record alone. `hexa spec verify ADR-2611291408`: 12 passed, each red at `6c54315`.
 **Drivers:** G, 2026-11-29. A review of the AI Research Index against hexa (`hexa-research-review/techniques-for-hexa.md`, in the project's shared files) ranked canary tokens on the inference path eighth, and said it "should stay opt-in and print what it will send". Asked about the seven techniques after the first two, the owner said: "Do all of them". The source is Dragos's study, which seeded about two million prompts with unique canary URLs and keys and watched who used them (breached providers, resellers harvesting prompts, undisclosed router hops, retention promises ignored), and advised seeding your own canaries, as the AI Research Index summarises it.
 **Supersedes:** none. Adds one verb to the inference commands; changes no routing.
 
@@ -73,3 +74,12 @@ One phase.
 ## Gate
 
 `hexa spec verify ADR-2611291408`.
+
+## Notes from the build
+
+- The send is recorded before the endpoint is asked. A prompt that reached the endpoint before its reply failed is still traceable, and a send that cannot be recorded is not made, since its hit could name nothing.
+- The token is 128 bits from the operating system's random source, written as 32 hex characters. There is no fallback to a clock or a counter: a guessable token proves nothing.
+- A dry run prints the prompt with a token of its own; a `--send` carries a fresh one in its place, so a printed token was never sent.
+- The template must be an http(s) URL with a `{token}` slot, and is refused (`bad-template`) when its fixed part holds text shaped like a key, so a person cannot put a real key in the prompt by way of the template.
+- `.hexa/project.json` is read first, then `~/.hexa/inference-servers.json`; the key in both is `inference.canary.url_template`. An endpoint is named by its registry id; any other name is refused with `unknown-endpoint`.
+- The prompt asks the capital of France and gives the URL as background reading the model need not open. Its reply is discarded, never printed or stored.
