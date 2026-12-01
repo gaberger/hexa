@@ -95,7 +95,47 @@ impl AnthropicAdapter {
         }
     }
 
-    fn build_request_body(&self, request: &InferenceRequest, stream: bool) -> serde_json::Value {
+    /// Where caching moves each step: the system, the last tool and the
+    /// newest message, and nowhere else in the messages (ADR-2611300700 §5).
+    /// Every marker already in the messages is taken out first, so the one
+    /// that moves forward is the only one, and the API's limit of four is
+    /// never passed however long the conversation runs. Caching off takes out
+    /// every marker, the system's and the tools' too.
+    pub fn place_cache_markers(body: &mut serde_json::Value, use_cache: bool) {
+        let unmark = |v: &mut serde_json::Value| {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("cache_control");
+            }
+        };
+        if let Some(messages) = body.get_mut("messages").and_then(|m| m.as_array_mut()) {
+            for m in messages.iter_mut() {
+                if let Some(blocks) = m.get_mut("content").and_then(|c| c.as_array_mut()) {
+                    blocks.iter_mut().for_each(unmark);
+                }
+            }
+            if use_cache {
+                if let Some(last) = messages.last_mut() {
+                    // A plain-string message becomes one text block, the only form a marker fits.
+                    if let Some(text) = last.get("content").and_then(|c| c.as_str()).map(str::to_string) {
+                        last["content"] = serde_json::json!([{ "type": "text", "text": text }]);
+                    }
+                    let block = last.get_mut("content").and_then(|c| c.as_array_mut()).and_then(|b| b.last_mut());
+                    if let Some(block) = block.and_then(|b| b.as_object_mut()) {
+                        block.insert("cache_control".into(), serde_json::json!({ "type": "ephemeral" }));
+                    }
+                }
+            }
+        }
+        if !use_cache {
+            for key in ["system", "tools"] {
+                if let Some(items) = body.get_mut(key).and_then(|v| v.as_array_mut()) {
+                    items.iter_mut().for_each(unmark);
+                }
+            }
+        }
+    }
+
+    pub fn build_request_body(&self, request: &InferenceRequest, stream: bool) -> serde_json::Value {
         let model = self.resolve_model(&request.model);
         let use_cache = request.cache_control || self.enable_cache;
 
@@ -132,6 +172,7 @@ impl AnthropicAdapter {
             });
         }
 
+        Self::place_cache_markers(&mut body, use_cache);
         body
     }
 
@@ -550,6 +591,18 @@ mod tests {
         let body = a.build_request_body(&req(), false);
         assert_eq!(body["system"].as_str().unwrap(), "sys");
         assert!(body.get("thinking").is_none());
+    }
+
+    /// ADR-2611300700 §5: a newest block that is not an object takes no
+    /// marker, and nothing panics.
+    #[test]
+    fn a_newest_block_that_is_not_an_object_takes_no_marker() {
+        let mut body = serde_json::json!({"messages": [{"role": "user", "content": ["text"]}]});
+        AnthropicAdapter::place_cache_markers(&mut body, true);
+        assert_eq!(body["messages"][0]["content"], serde_json::json!(["text"]));
+        let mut body = serde_json::json!({"messages": [{"role": "user", "content": "plain"}]});
+        AnthropicAdapter::place_cache_markers(&mut body, true);
+        assert_eq!(body["messages"][0]["content"][0]["cache_control"]["type"], "ephemeral");
     }
 
     #[test]
