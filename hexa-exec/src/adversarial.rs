@@ -2017,26 +2017,11 @@ pub async fn run_review_gated_at(
     review_at(frontier, Some(history), target, gates, None, None, at, repo_root, reporter).await
 }
 
-/// [`run_review_gated_at`] with a focus (ADR-2611152035 §5): when `focus` is
-/// set, the hunt runs that one check in place of the default lenses. Verify,
-/// the fix loop and the gates are the same.
-#[allow(clippy::too_many_arguments)]
-pub async fn run_review_focused_at(
-    frontier: Arc<dyn Frontier>,
-    history: Arc<dyn GitHistory>,
-    target: &str,
-    gates: &HardenGates,
-    focus: Option<&str>,
-    at: GateAt,
-    repo_root: &Path,
-    reporter: Reporter,
-) -> ReviewReport {
-    review_at(frontier, Some(history), target, gates, focus, None, at, repo_root, reporter).await
-}
-
-/// [`run_review_focused_at`] with the model's record (ADR-2611152035 §6):
-/// under a fast gate and no explicit batch, the batch is the pool sized by
-/// [`FixRecord::batch_for`]. `None` is today's default, one batch.
+/// [`run_review_gated_at`] with a focus (ADR-2611152035 §5) and the model's
+/// record (§6). When `focus` is set, the hunt runs that one check in place of
+/// the default lenses; verify, the fix loop and the gates are the same. Under
+/// a fast gate and no explicit batch, the batch is the pool sized by
+/// [`FixRecord::batch_for`]; `None` is today's default, one batch.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_review_sized_at(
     frontier: Arc<dyn Frontier>,
