@@ -5,8 +5,8 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 if [ "${SKIP_SELFTEST:-0}" != "1" ]; then
-  ./selftest.sh >/tmp/run-st.$$ 2>&1 || { echo "refusing to run: the bench failed its own self-test"; cat /tmp/run-st.$$; rm -f /tmp/run-st.$$; exit 2; }
-  rm -f /tmp/run-st.$$
+  ./selftest.sh >"${TMPDIR:-/tmp}"/run-st.$$ 2>&1 || { echo "refusing to run: the bench failed its own self-test"; cat "${TMPDIR:-/tmp}"/run-st.$$; rm -f "${TMPDIR:-/tmp}"/run-st.$$; exit 2; }
+  rm -f "${TMPDIR:-/tmp}"/run-st.$$
 fi
 [ $# -ge 1 ] || { echo "usage: run.sh <dir> [dir...]"; exit 2; }
 PROBES=(probes/p*.sh)

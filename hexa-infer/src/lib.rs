@@ -64,10 +64,57 @@ pub fn spend_budget() -> Option<f64> {
     spend::budget_in(&tiers::project_root())
 }
 
+/// A fresh id for one agent run (ADR-2611300700 §1).
+pub fn new_run_id() -> String {
+    spend::new_run_id()
+}
+
+/// Append one run's `"kind":"run"` row to the spend log. Best-effort.
+pub fn record_run(record: &hexa_core::ports::run_cost::RunRecord) {
+    spend::record_run(record)
+}
+
+/// The operator's prices for `model`, if the registry declares them (§2).
+pub fn run_rates(model: &str) -> Option<hexa_core::ports::run_cost::Rates> {
+    registry::rates(model)
+}
+
+/// The project's run caps, cache check and budget-alert fraction
+/// (ADR-2611300700 §3, §4).
+pub fn run_settings() -> spend::RunSettings {
+    spend::run_settings_in(&tiers::project_root())
+}
+
 /// Whether the frontier path may spend today: the log and the budget, judged
 /// by [`spend_report::budget_verdict`].
 pub fn spend_budget_check() -> Result<(), String> {
     spend_report::budget_verdict(&spend::entries(), spend::budget_in(&tiers::project_root()))
+}
+
+/// The host the delegated frontier process reaches for inference: the host of
+/// `ANTHROPIC_BASE_URL`, else the provider's default API host. A confined
+/// model process may reach it and nothing else the project did not allow
+/// (ADR-2611291346 §6). Named here because only this crate names a provider.
+pub fn delegate_endpoint_host() -> String {
+    let url = std::env::var("ANTHROPIC_BASE_URL").ok().filter(|u| !u.trim().is_empty());
+    let url = url.unwrap_or_else(|| "https://api.anthropic.com".to_string());
+    let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or(v6)
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    };
+    host.to_ascii_lowercase()
+}
+
+/// The variables the delegated frontier process needs to reach its endpoint
+/// and its login, by prefix or name: the provider's own settings and where
+/// the CLI keeps its login (ADR-2611291346 §6). A confined gate never gets
+/// them; only the model process does.
+pub fn delegate_env(key: &str) -> bool {
+    key.starts_with("ANTHROPIC_") || key == "CLAUDE_CONFIG_DIR"
 }
 
 /// Discovery, wired: the environment, the registry and PATH.

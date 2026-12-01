@@ -292,22 +292,8 @@ fn grade_floor(letter: &str) -> Result<u8> {
 }
 
 fn run_gate(dir: &Path, gate: &str) -> (bool, String) {
-    let out = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(gate)
-        .current_dir(dir)
-        .output();
-    match out {
-        Ok(o) => (
-            o.status.success(),
-            format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            ),
-        ),
-        Err(e) => (false, format!("could not run `{gate}`: {e}")),
-    }
+    // Confined, like every gate (ADR-2611291346).
+    hexa_exec::confine::run_blocking(gate, dir)
 }
 
 /// The last `n` lines — where a test runner puts its verdict. The head is where

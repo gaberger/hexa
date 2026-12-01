@@ -609,15 +609,8 @@ fn close_subagent_task(agent_id: &str, project_dir: &Path) {
         );
         return;
     };
-    let passed = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(gate)
-        .current_dir(&dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    // Confined, like every gate (ADR-2611291346).
+    let passed = hexa_exec::confine::run_blocking(gate, &dir).0;
     let (status, outcome) = if passed { (TaskStatus::Done, "passed") } else { (TaskStatus::Failed, "failed") };
     let note = format!("closed by SubagentStop for {agent_id}: gate `{gate}` {outcome}");
     match agent::close_task(project_dir, &task.id, status, Some(outcome), commit.as_deref(), Some(&note), false) {

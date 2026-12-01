@@ -16,6 +16,13 @@ pub mod local_store;
 pub mod provenance;
 pub mod adversarial;
 pub mod compress;
+// Every gate command runs inside a confinement (ADR-2611291346).
+pub mod confine;
+pub mod confine_container;
+pub mod confine_landlock;
+pub mod confine_none;
+pub mod confine_record;
+pub mod confine_sandbox_exec;
 pub mod direct_apply;
 pub mod direct_exec;
 pub mod direct_react;
@@ -144,11 +151,39 @@ impl ports::SpendLog for InferSpend {
         let model = hexa_infer::spend::model_from_frontier_json(reply);
         hexa_infer::spend::record_with(&model, input_tokens, output_tokens, cost_usd, source);
     }
+    /// The delegate's call row and its run row, under one run id
+    /// (ADR-2611300700 §1). Its cost is the one it reported, else the
+    /// operator's rates, else unpriced.
+    fn record_frontier_run(&self, reply: &serde_json::Value, source: &str, outcome: hexa_core::ports::run_cost::Outcome) {
+        use hexa_core::ports::run_cost::{cost, flags, RunRecord};
+        let model = hexa_infer::spend::model_from_frontier_json(reply);
+        let usage = hexa_infer::spend::run_usage_of_answer(reply);
+        let run_id = hexa_infer::new_run_id();
+        let call = hexa_infer::ports::Usage {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+            cost_usd: usage.reported_cost_usd,
+        };
+        hexa_infer::spend::record_call(&model, &call, Some(&run_id), source);
+        let settings = hexa_infer::run_settings();
+        hexa_infer::record_run(&RunRecord {
+            run_id,
+            source: source.to_string(),
+            cost_usd: cost(&usage, hexa_infer::run_rates(&model).as_ref()),
+            flags: flags(&usage, outcome, &settings.cache),
+            model,
+            usage,
+            outcome,
+            upstream_switches: None,
+        });
+    }
 }
 
 /// The frontier agent, wired: the operator's logged-in `claude` CLI.
 pub fn frontier_agent() -> std::sync::Arc<dyn ports::Frontier> {
-    std::sync::Arc::new(frontier::ClaudeCli::new(std::sync::Arc::new(InferSpend)))
+    std::sync::Arc::new(frontier::ClaudeCli::new(std::sync::Arc::new(InferSpend)).with_caps(hexa_infer::run_settings().caps))
 }
 
 /// The forge for `target`, wired (ADR-2611031914 §1): `gh` at `gh` for
@@ -184,6 +219,35 @@ pub fn gap_log() -> impl ports::GapLog {
 /// The run log, wired: the local runs file.
 pub fn run_log() -> impl ports::RunLog {
     local_store::LocalRuns
+}
+
+/// The confinement adapters, wired (ADR-2611291346 §3): `none`, `landlock`,
+/// `container` and `sandbox-exec`, behind the [`ports::Confinement`] port.
+/// `confine::resolve` picks one by the project's `sandbox.adapter`.
+pub fn confinements() -> Vec<std::sync::Arc<dyn ports::Confinement>> {
+    // The launcher is hexa itself, and only hexa answers its hidden verb. A
+    // test binary handed `__hexa-confine run <spec>` reads them as test
+    // filters and runs tests that start gates, each starting it again: so a
+    // process that is not the hexa binary has no launcher, and `auto` falls
+    // back to `none` with its note.
+    let launcher = std::env::current_exe()
+        .ok()
+        .filter(|p| p.file_stem().and_then(|s| s.to_str()) == Some("hexa"));
+    confine_record::switched(vec![
+        std::sync::Arc::new(confine_none::NoConfinement),
+        std::sync::Arc::new(confine_landlock::Landlock { launcher }),
+        std::sync::Arc::new(confine_container::Container),
+        std::sync::Arc::new(confine_sandbox_exec::SandboxExec),
+    ])
+}
+
+/// The hidden verb the landlock adapter's launcher answers to.
+pub const CONFINE_VERB: &str = confine_landlock::VERB;
+
+/// The launcher's entry, called by the binary before it parses its
+/// arguments when the first one is [`CONFINE_VERB`]. Returns the exit code.
+pub fn confine_main(args: &[String]) -> i32 {
+    confine_landlock::main(args)
 }
 
 /// Where hexa keeps user-level state: `$HEXA_HOME`, else `~/.hexa`. The run

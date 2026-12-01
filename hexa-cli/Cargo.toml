@@ -64,6 +64,10 @@ jsonschema = { version = "0.26", default-features = false }
 # The sealed spec test tests/adr_2610301129_spec.rs writes `x % 2 == 0`, which
 # clippy 1.94 flags. A sealed test changes only through its spec, never by hand.
 manual_is_multiple_of = "allow"
+# The sealed spec test tests/adr_2611300700_spec.rs compares two messages as
+# `a.to_string() == b.to_string()`, byte for byte on purpose (decision 6: a
+# message is unchanged when its serialized bytes are), which clippy flags.
+cmp_owned = "allow"
 
 [build-dependencies]
 hexa-core = { path = "../hexa-core" }

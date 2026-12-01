@@ -1240,13 +1240,11 @@ enum GateResult {
 
 /// Run a shell command as a gate check. Returns Pass or Fail with stderr.
 async fn run_gate(cmd: &str) -> GateResult {
-    match tokio::process::Command::new("sh")
-        .args(["-c", cmd])
-        .output()
-        .await
-    {
-        Ok(o) if o.status.success() => GateResult::Pass,
-        Ok(o) => {
+    // Confined, like every gate (ADR-2611291346).
+    let here = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    match hexa_exec::confine::output_blocking(cmd, &here) {
+        Ok((o, _)) if o.status.success() => GateResult::Pass,
+        Ok((o, _)) => {
             let stderr = String::from_utf8_lossy(&o.stderr).to_string();
             let stdout = String::from_utf8_lossy(&o.stdout).to_string();
             GateResult::Fail(if stderr.is_empty() { stdout } else { stderr })
@@ -1794,13 +1792,9 @@ fn run_done_command(cmd: &str) -> bool {
     if cmd.is_empty() {
         return false;
     }
-    std::process::Command::new("sh")
-        .args(["-c", cmd])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    // Confined, like every gate (ADR-2611291346).
+    let here = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    hexa_exec::confine::run_blocking(cmd, &here).0
 }
 
 // Reconcile logic extracted to reconcile.rs (ADR-2026-04-14-2201).

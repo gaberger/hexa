@@ -202,19 +202,34 @@ pub async fn complete_raw_with(
             .unwrap_or(u32::MAX),
         temperature: req.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
         thinking_budget: None,
-        cache_control: false,
+        // A multi-step loop asks for the moving cache marker (ADR-2611300700 §5).
+        cache_control: req.get("cache_control").and_then(|v| v.as_bool()).unwrap_or(false),
         priority: Priority::default(),
         grammar: None,
     };
 
     // Which backend runs it — including sending a tool-using request to one
     // that carries tools and the transcript — is the port's decision.
-    let mut response = backends.complete(request).await.map_err(|e| e.to_string())?;
+    // A run's later steps ask for the upstream its first step was served by (§7).
+    let mut response = match req.get("upstream").and_then(|v| v.as_str()) {
+        Some(upstream) => backends.complete_pinned(request, Some(upstream)).await,
+        None => backends.complete(request).await,
+    }
+    .map_err(|e| e.to_string())?;
 
     // Merge compression telemetry into the response
     response.telemetry.extend(compression_telemetry);
 
-    backends.record_spend(model, response.input_tokens, response.output_tokens);
+    // A call of a run carries the run's id, so its run row can sum it and the
+    // budget counts it once (ADR-2611300700 §1, §8).
+    let usage = crate::ports::Usage::of(&response);
+    match req.get("run_id").and_then(|v| v.as_str()) {
+        Some(run_id) => {
+            let source = req.get("source").and_then(|v| v.as_str()).unwrap_or("complete");
+            backends.record_call(model, &usage, Some(run_id), source);
+        }
+        None => backends.record_spend(model, response.input_tokens, response.output_tokens),
+    }
 
     Ok(serde_json::json!({
         "content": serde_json::to_value(&response.content).map_err(|e| e.to_string())?,
@@ -222,6 +237,8 @@ pub async fn complete_raw_with(
         "usage": {
             "input_tokens": response.input_tokens,
             "output_tokens": response.output_tokens,
+            "cache_read_tokens": usage.cache_read_tokens,
+            "cache_write_tokens": usage.cache_write_tokens,
         },
         "telemetry": response.telemetry,
     }))

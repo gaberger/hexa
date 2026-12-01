@@ -2444,6 +2444,7 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
     }
     use hexa_core::ports::gate_ledger::{declaration_errors, judge, Outcome, Verdict};
     let unbuilt = read_unbuilt(&root);
+    let unconfined = read_unconfined(&root);
     let mut gated = std::collections::BTreeMap::new();
     let (mut passed, mut failed, mut unrunnable, mut here, mut none, mut unproven, mut declared) = (0, 0, 0, 0, 0, 0, 0);
     for f in &files {
@@ -2460,7 +2461,14 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
             }
             Some(cmd) => {
                 let shell = format!("export PATH={:?} HEXA_NO_SKIP=1; {}", path, cmd);
-                let (ok, out) = hexa_exec::direct_exec::run_evidence(&shell, &root).await;
+                let (ok, out) = match unconfined.get(&id) {
+                    Some(why) => {
+                        println!("  {} {} runs unconfined: {}", "\u{2b21}".dimmed(), name, why);
+                        let hexa_why = is_one_hexa_command(&cmd).then_some(why.as_str());
+                        hexa_exec::direct_exec::run_evidence_unconfined(&shell, &root, hexa_why).await
+                    }
+                    None => hexa_exec::direct_exec::run_evidence(&shell, &root).await,
+                };
                 match classify_gate(ok, &out, gate_uncounted(&text)) {
                     GateOutcome::Passed => (Outcome::Passed, String::new(), String::new()),
                     GateOutcome::Failed(tail) => (Outcome::Failed, format!("gate failed: {cmd}"), tail),
@@ -2510,6 +2518,10 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
         }
     }
     let declaration = declaration_errors(&unbuilt, &gated);
+    let unconfined_wrong = unconfined_errors(&unconfined, &gated);
+    for e in &unconfined_wrong {
+        println!("  {} {}", "\u{2717}".red(), e);
+    }
     for e in &declaration {
         println!("  {} {}", "\u{2717}".red(), e);
     }
@@ -2517,7 +2529,7 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
         "\n  {passed} passed · {failed} failed · {unrunnable} unrunnable · {here} cannot run here · {unproven} not proven here · {declared} unbuilt (declared) · {none} without a gate"
     );
     let unproven_fails = if ci { unproven } else { 0 };
-    if failed + unrunnable + here + unproven_fails + declaration.len() > 0 {
+    if failed + unrunnable + here + unproven_fails + declaration.len() + unconfined_wrong.len() > 0 {
         let mut parts = Vec::new();
         if unproven_fails > 0 {
             parts.push(format!("{unproven_fails} not proven here (--ci)"));
@@ -2533,6 +2545,9 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
         }
         if !declaration.is_empty() {
             parts.push(format!("{} wrong in adr.unbuilt", declaration.len()));
+        }
+        if !unconfined_wrong.is_empty() {
+            parts.push(format!("{} wrong in adr.unconfined", unconfined_wrong.len()));
         }
         anyhow::bail!("recorded gate(s) did not pass: {}", parts.join(", "));
     }
@@ -2555,9 +2570,93 @@ fn read_unbuilt(root: &std::path::Path) -> hexa_core::ports::gate_ledger::Unbuil
         .unwrap_or_default()
 }
 
+/// `.hexa/project.json → adr.unconfined`: ADR id → why its gate runs with
+/// no confinement. A gate whose own tests start a confinement cannot start
+/// it inside another one, so the person may choose to run it unconfined
+/// (ADR-2611291346, addendum of 2026-11-30). None when the file or key is
+/// absent.
+pub(crate) fn read_unconfined(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read_to_string(root.join(".hexa/project.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("adr")?.get("unconfined")?.as_object().cloned())
+        .map(|m| m.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect())
+        .unwrap_or_default()
+}
+
+/// Whether `cmd` is one hexa invocation and nothing else: the only gate whose
+/// own program confines what it runs, so the only one told to stop. A chain
+/// (`hexa … && cargo test`) would hand the variable to the rest as well.
+fn is_one_hexa_command(cmd: &str) -> bool {
+    let cmd = cmd.trim();
+    cmd.split_whitespace().next() == Some("hexa")
+        && !["&&", "||", ";", "|", "`", "$(", "\n"].iter().any(|op| cmd.contains(op))
+}
+
+/// An `adr.unconfined` entry that names no ADR with a recorded gate, or
+/// gives no reason, is an error: an exemption nobody can read the reason
+/// for, or one that outlived its gate, is not a decision anyone made.
+fn unconfined_errors(
+    unconfined: &std::collections::BTreeMap<String, String>,
+    gated: &std::collections::BTreeMap<String, bool>,
+) -> Vec<String> {
+    unconfined
+        .iter()
+        .filter_map(|(id, why)| {
+            if !gated.contains_key(id) {
+                Some(format!("{id} is in adr.unconfined but has no recorded gate"))
+            } else if why.trim().is_empty() {
+                Some(format!("{id} is in adr.unconfined with no reason"))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod adr_gates {
-    use super::{gate_command, looks_runnable, program_exists};
+    use super::{gate_command, is_one_hexa_command, looks_runnable, program_exists, read_unconfined, unconfined_errors};
+
+    #[test]
+    fn only_a_lone_hexa_command_is_told_to_run_its_own_gates_unconfined() {
+        assert!(is_one_hexa_command("hexa spec verify ADR-2611291346"));
+        assert!(!is_one_hexa_command("cargo test --workspace"));
+        assert!(!is_one_hexa_command("hexa spec verify X && cargo test"));
+        assert!(!is_one_hexa_command("hexa a; cargo test"));
+        assert!(!is_one_hexa_command("hexa a | tee log"));
+        assert!(!is_one_hexa_command("hexab run"));
+    }
+
+    #[test]
+    fn an_unconfined_entry_needs_a_recorded_gate_and_a_reason() {
+        let mut gated = std::collections::BTreeMap::new();
+        gated.insert("ADR-1".to_string(), true);
+        let mut u = std::collections::BTreeMap::new();
+        u.insert("ADR-1".to_string(), "its tests start a confinement".to_string());
+        assert!(unconfined_errors(&u, &gated).is_empty());
+        u.insert("ADR-2".to_string(), "why".to_string());
+        u.insert("ADR-1".to_string(), "  ".to_string());
+        let e = unconfined_errors(&u, &gated);
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e.iter().any(|m| m.contains("ADR-1") && m.contains("no reason")));
+        assert!(e.iter().any(|m| m.contains("ADR-2") && m.contains("no recorded gate")));
+    }
+
+    #[test]
+    fn unconfined_is_read_from_project_json_and_absent_means_none() {
+        let d = std::env::temp_dir().join(format!("hexa-unconfined-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".hexa")).unwrap();
+        assert!(read_unconfined(&d).is_empty());
+        std::fs::write(
+            d.join(".hexa/project.json"),
+            r#"{"adr":{"unconfined":{"ADR-9":"nested confinement"},"unbuilt":{}}}"#,
+        )
+        .unwrap();
+        let u = read_unconfined(&d);
+        assert_eq!(u.get("ADR-9").map(String::as_str), Some("nested confinement"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// ADR-2609132122 §1: the first backquoted command under the heading,
     /// and nothing from a later section.
