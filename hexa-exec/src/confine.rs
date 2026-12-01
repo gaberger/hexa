@@ -51,10 +51,15 @@ impl RunDirs {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
+        // Short: a run nested in another puts its directory under the outer
+        // one's `TMPDIR`, and a Unix socket a test makes in a tempdir there
+        // must stay under the 104-byte address limit. The low 32 bits of the
+        // clock keep a recycled pid from meeting a stale directory.
         let base = std::env::temp_dir().join(format!(
-            "hexa-gate-{}-{}-{nanos}",
+            "hg-{:x}-{:x}{:08x}",
             std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
+            N.fetch_add(1, Ordering::Relaxed),
+            nanos as u32
         ));
         let made = std::fs::create_dir_all(base.join("tmp"))
             .and_then(|_| std::fs::create_dir_all(base.join("ctl")));
