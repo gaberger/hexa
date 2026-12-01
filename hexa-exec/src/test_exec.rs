@@ -144,6 +144,10 @@ pub fn test_config(root: &Path) -> Result<TestConfig, String> {
 pub enum Where<'a> {
     /// In the checkout given, on this machine.
     Here,
+    /// In the checkout given, on this machine, building into this directory
+    /// outside it (a prove checkout's shared `CARGO_TARGET_DIR`), which the
+    /// confinement lets it write.
+    HereBuildingInto(&'a Path),
     /// Through the remote template, for this full commit id.
     Remote { template: &'a str, commit: &'a str },
 }
@@ -162,6 +166,18 @@ enum Judge {
 pub struct Planned {
     pub cmd: String,
     judge: Judge,
+    /// Why this test runs unconfined, when its project's owner chose that
+    /// for its ADR in `adr.unconfined` (ADR-2611291346): a test that starts
+    /// the confinement itself cannot start inside another.
+    unconfined: Option<String>,
+}
+
+impl Planned {
+    /// This plan, run here without the confinement, for the owner's reason `why`.
+    pub fn unconfined(mut self, why: &str) -> Self {
+        self.unconfined = Some(why.to_string());
+        self
+    }
 }
 
 /// The environment a test runs under. `path_env` and `target_dir` are for a
@@ -226,7 +242,7 @@ pub fn plan_test(root: &Path, r: &str, cfg: &TestConfig, prefix: &str) -> Result
                 return Err(TestRun::NotFound(format!("{} is in no crate's tests/ or src/", t.file)));
             };
             let quoted: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
-            Ok(Planned { cmd: format!("{prefix}cargo {}", quoted.join(" ")), judge: Judge::Cargo { module } })
+            Ok(Planned { cmd: format!("{prefix}cargo {}", quoted.join(" ")), judge: Judge::Cargo { module }, unconfined: None })
         }
         Runner::Vitest => {
             let Some(pkg) = nearest(root, &abs, "package.json") else {
@@ -242,15 +258,15 @@ pub fn plan_test(root: &Path, r: &str, cfg: &TestConfig, prefix: &str) -> Result
                 shell_quote(&in_pkg),
                 shell_quote(&vitest_pattern(&name))
             );
-            Ok(Planned { cmd, judge: Judge::Vitest(name) })
+            Ok(Planned { cmd, judge: Judge::Vitest(name), unconfined: None })
         }
         Runner::Bash => {
             let arg = t.name.as_deref().map(|a| format!(" {}", shell_quote(a))).unwrap_or_default();
-            Ok(Planned { cmd: format!("{prefix}bash {}{arg}", shell_quote(&t.file)), judge: Judge::Script })
+            Ok(Planned { cmd: format!("{prefix}bash {}{arg}", shell_quote(&t.file)), judge: Judge::Script, unconfined: None })
         }
         Runner::Configured(template) => {
             let cmd = fill(&template, &[("file", &t.file), ("name", &name)]);
-            Ok(Planned { cmd: format!("{prefix}{cmd}"), judge: Judge::Counted })
+            Ok(Planned { cmd: format!("{prefix}{cmd}"), judge: Judge::Counted, unconfined: None })
         }
     }
 }
@@ -264,7 +280,8 @@ fn tail(out: &str, n: usize) -> String {
 pub fn judge(p: &Planned, ok: bool, out: &str) -> TestRun {
     if let Some(line) = out.lines().find(|l| l.contains(NOT_PROVEN_HERE)) {
         let reason = line.split(NOT_PROVEN_HERE).nth(1).unwrap_or("").trim();
-        return TestRun::NotProvenHere(reason.trim_matches(|c| c == '"' || c == '\'').to_string());
+        let reason = reason.trim_matches(|c| c == '"' || c == '\'');
+        return TestRun::NotProvenHere(with_context(reason, out, line));
     }
     let verdict = match &p.judge {
         Judge::Cargo { module } => return judge_cargo(*module, ok, out),
@@ -278,6 +295,28 @@ pub fn judge(p: &Planned, ok: bool, out: &str) -> TestRun {
         Verdict::Vacuous => TestRun::Vacuous,
         Verdict::Ambiguous(n) => TestRun::Ambiguous(n),
         Verdict::Unreadable(why) => TestRun::Broken { compile: false, tail: format!("{why}\n{}", tail(out, 10)) },
+    }
+}
+
+/// A case that refuses to skip often prints what was missing on the lines
+/// after its reason (a refused gate's error, say). Up to four of them follow
+/// the reason, each cut to 160 characters, so the one line a ledger shows
+/// says why, not only that.
+fn with_context(reason: &str, out: &str, line: &str) -> String {
+    let after: Vec<String> = out
+        .lines()
+        .skip_while(|l| *l != line)
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("note: run with `RUST_BACKTRACE"))
+        .take_while(|l| !l.starts_with("test result:") && !l.starts_with("failures:"))
+        .take(4)
+        .map(|l| l.chars().take(160).collect())
+        .collect();
+    if after.is_empty() {
+        reason.to_string()
+    } else {
+        format!("{reason} · {}", after.join(" · "))
     }
 }
 
@@ -315,10 +354,16 @@ pub async fn run_plans(dir: &Path, at: Where<'_>, plans: &[Planned]) -> Vec<Test
         return Vec::new();
     }
     match at {
-        Where::Here => {
+        Where::Here | Where::HereBuildingInto(_) => {
             let mut out = Vec::with_capacity(plans.len());
             for p in plans {
-                let (ok, text) = crate::direct_exec::run_evidence(&p.cmd, dir).await;
+                let (ok, text) = match at {
+                    _ if p.unconfined.is_some() => crate::direct_exec::run_evidence_unconfined(&p.cmd, dir, None).await,
+                    Where::HereBuildingInto(target) => {
+                        crate::direct_exec::run_evidence_writing(&p.cmd, dir, target).await
+                    }
+                    _ => crate::direct_exec::run_evidence(&p.cmd, dir).await,
+                };
                 out.push(judge(p, ok, &text));
             }
             out
@@ -346,7 +391,7 @@ async fn run_remote_full(
 ) -> Result<(Vec<(bool, String)>, String), String> {
     let n = run_tag();
     let full = remote_command(template, commit, &batch_script_for(&n, commit, &cmds))?;
-    let (_, out) = crate::direct_exec::run_evidence(&full, dir).await;
+    let (_, out) = crate::direct_exec::run_runner_template(&full, dir).await;
     if !runner_ran(&out, commit) {
         return Err(format!(
             "runner failure: the remote runner's output does not name commit {commit}, so it is not known to have run it \
@@ -714,7 +759,7 @@ pub async fn gate_patch_remote(
         let tree = git_ok(root, &["write-tree"], &env)?;
         let adr = if expect == Expect::Red { "ADR-2611231400 §4" } else { "ADR-2611221610 §7" };
         let msg = format!(
-            "{}\n\nGate: {evidence} ({}; remote: test.remote; hexa do gate, {adr})",
+            "{}\n\nGate: {evidence} ({}; remote: test.remote; confined: remote; hexa do gate, {adr})",
             message.trim(),
             crate::direct_exec::gate_how(uncounted, expect)
         );
@@ -802,6 +847,37 @@ pub async fn gate_patch_remote(
 
 #[cfg(test)]
 mod tests {
+
+    /// A plan its owner marked unconfined runs outside the confinement: it
+    /// may write beyond its checkout, which a confined run may not
+    /// (ADR-2611291346, `adr.unconfined`).
+    #[tokio::test]
+    async fn a_plan_marked_unconfined_runs_outside_the_confinement() {
+        let checkout = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let mark = outside.path().join("reached");
+        let plan = super::Planned {
+            cmd: format!("touch {}", super::shell_quote(&mark.display().to_string())),
+            judge: super::Judge::Script,
+            unconfined: None,
+        }
+        .unconfined("its tests start the confinement");
+        let runs = super::run_plans(checkout.path(), super::Where::Here, &[plan]).await;
+        assert!(matches!(runs[..], [super::TestRun::Passed]), "{runs:?}");
+        assert!(mark.exists(), "the unconfined plan wrote outside its checkout");
+    }
+
+    #[test]
+    fn a_not_proven_reason_carries_the_lines_that_say_what_was_missing() {
+        let out = "running 1 test\nthread 't' panicked at x.rs:1:\nnot proven here: landlock cannot confine: \u{2717} not committed\n\nhexa: confinement proxy: path too long\nnote: run with `RUST_BACKTRACE=1` to see a backtrace\n\nfailures:\n    t\n";
+        let line = out.lines().find(|l| l.contains(NOT_PROVEN_HERE)).unwrap();
+        assert_eq!(
+            with_context("landlock cannot confine: \u{2717} not committed", out, line),
+            "landlock cannot confine: \u{2717} not committed \u{b7} hexa: confinement proxy: path too long"
+        );
+        let bare = "not proven here: no frobnicator\n";
+        assert_eq!(with_context("no frobnicator", bare, bare.trim_end()), "no frobnicator");
+    }
     use super::*;
 
     #[test]

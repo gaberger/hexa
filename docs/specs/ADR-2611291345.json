@@ -1,0 +1,312 @@
+{
+  "adr": "ADR-2611291345",
+  "feature": "repeated-evals",
+  "description": "Repeated evals measure a change against its noise floor",
+  "accepted": {
+    "by": "G (recorded by an agent on G's order, 2026-11-29)",
+    "sha256": "35f94c9b20f2757abf40819ccd937774d71cdbb0cba487c68e1dd3bbe205bb08"
+  },
+  "sealed": {
+    "hexa-cli/tests/adr_2611291345_spec.rs": "74e343ccc937aec8312dcf7f8617688560a26e0537711b74ff5c860661ba6c80",
+    "hexa-core/tests/adr_2611291345_spec.rs": "aaef68c18bd125175cf96d47ebae9a5cb6c9f46a61df364aaf8043ca926e0687"
+  },
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "--repeat N runs each scenario N times, each from a fresh repository, and keeps every run",
+      "given": "a scenarios directory with two scenarios, a stub model command, and a budget large enough for six runs",
+      "when": "hexa eval run --repeat 3",
+      "then": "the result file has two rows; each row's runs list has 3 entries with the five numbers of ADR-2611160910 §1; each run's repository was a different temporary directory; the row's outcome is the pass rate over its runs, process the mean, bypasses and refusals the totals, turns and cost the means",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s01_repeat_runs_each_scenario_n_times_from_a_fresh_repository_and_keeps_every_run",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "A repeat outside 1 to 20 is refused before anything runs",
+      "given": "the same scenarios",
+      "when": "hexa eval run --repeat 0, and then hexa eval run --repeat 21",
+      "then": "each exits non-zero with the code bad-repeat and the field repeat; no model command was started and no result file was written",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s02_a_repeat_outside_1_to_20_is_refused_before_anything_runs",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A result file written before repeats reads as one run per scenario",
+      "given": "a committed baseline result file whose rows have no runs field",
+      "when": "the file is read for a report or a comparison",
+      "then": "each row reads as having exactly one run, equal to the row's own numbers; nothing fails",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s03_a_result_file_written_before_repeats_reads_as_one_run_per_scenario",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "bench agentic --repeat N runs each fixture and arm N times and keeps every run",
+      "given": "a fixtures directory with one verified fixture, the react arm, and a stub model",
+      "when": "hexa bench agentic --repeat 2 --arms react",
+      "then": "the result holds one row for the fixture and arm, with a runs list of 2 entries, and the row's aggregate is computed from those runs",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s04_bench_agentic_repeat_runs_each_fixture_and_arm_n_times_and_keeps_every_run",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "bench agentic refuses a repeat outside 1 to 20",
+      "given": "the same fixture",
+      "when": "hexa bench agentic --repeat 0",
+      "then": "it exits non-zero with the code bad-repeat; no fixture ran",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s05_bench_agentic_refuses_a_repeat_outside_1_to_20",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "compare pairs scenarios by name and gives each paired delta an interval",
+      "given": "result file A with scenarios s1 and s2 and result file B with s1 and s2, each scenario with 5 runs, where B's process score on s1 is higher in every run",
+      "when": "hexa eval compare A B --json",
+      "then": "two paired rows, each with deltas for pass rate, mean process, mean turns and mean cost, each delta with a low and a high end of a 95% interval; s1's process delta is positive; an overall row is present",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s06_compare_pairs_scenarios_by_name_and_gives_each_paired_delta_an_interval",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "A scenario in only one file is unpaired and not compared",
+      "given": "result file A with s1 and s2, and result file B with s1 and s3",
+      "when": "hexa eval compare A B --json",
+      "then": "s1 is the only compared row; s2 and s3 are listed as unpaired with no delta; the overall row is computed from s1 alone",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s07_a_scenario_in_only_one_file_is_unpaired_and_not_compared",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "The same two files always give the same numbers",
+      "given": "two result files A and B",
+      "when": "hexa eval compare A B --json is run twice",
+      "then": "the two outputs are byte for byte the same",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s08_the_same_two_files_always_give_the_same_numbers",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "An unreadable result file is an error, not an empty comparison",
+      "given": "a file A that is not a result file (invalid JSON) and a valid file B",
+      "when": "hexa eval compare A B --json",
+      "then": "it exits non-zero with ok false and a code, message, hint and field naming A; no comparison is printed",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s09_an_unreadable_result_file_is_an_error_not_an_empty_comparison",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "An A/A baseline writes a noise floor naming what it measured",
+      "given": "a stub model, two scenarios and enough budget",
+      "when": "hexa eval baseline --aa --repeat 3",
+      "then": "evals/hexa-usage/baselines/noise-floor-<model>.json exists; it names the binary, the model, N = 3 and the date; it has a band for every measure, per scenario and overall, each the larger absolute end of the A/A interval",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s10_an_aa_baseline_writes_a_noise_floor_naming_what_it_measured",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "An A/A baseline refuses to run with one run per side",
+      "given": "the same scenarios",
+      "when": "hexa eval baseline --aa --repeat 1",
+      "then": "it exits non-zero with the code too-few-runs, and no noise-floor file is written: one run per side gives no interval",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s11_an_aa_baseline_refuses_to_run_with_one_run_per_side",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "A delta outside the noise band with an interval excluding zero is better or worse",
+      "given": "a noise floor with a process band of 0.05 on s1, and result files where s1's process delta is 0.30 with an interval of 0.20 to 0.40",
+      "when": "compare reads the floor",
+      "then": "s1's process verdict is better; a turns delta of +3 with an interval excluding zero and outside the band is worse, because fewer turns is better",
+      "test": "hexa-core/tests/adr_2611291345_spec.rs::s12_a_delta_outside_the_band_with_an_interval_excluding_zero_is_better_or_worse",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "A delta inside the band, or with an interval that includes zero, is noise",
+      "given": "a noise floor with a process band of 0.10 on s1; one pair of files where s1's process delta is 0.06 with an interval of 0.02 to 0.10, and another where it is 0.30 with an interval of -0.05 to 0.60",
+      "when": "compare reads the floor for each pair",
+      "then": "both verdicts are noise",
+      "test": "hexa-core/tests/adr_2611291345_spec.rs::s13_a_delta_inside_the_band_or_with_an_interval_including_zero_is_noise",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "A scenario with fewer than two runs on either side is insufficient",
+      "given": "result file A with one run of s1 and result file B with five runs of s1",
+      "when": "compare",
+      "then": "s1's verdict for every measure is insufficient, not better, worse or noise",
+      "test": "hexa-core/tests/adr_2611291345_spec.rs::s14_a_scenario_with_fewer_than_two_runs_on_either_side_is_insufficient",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "With no noise floor the band is zero and the output says so",
+      "given": "no noise-floor file for the model and no --noise-floor flag",
+      "when": "compare --json",
+      "then": "the output carries no-noise-floor; verdicts are decided by the interval alone",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s15_with_no_noise_floor_the_band_is_zero_and_the_output_says_so",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "--exit-code fails on a scenario whose outcome or process got worse",
+      "given": "result files where s1's outcome pass rate falls from 1.0 to 0.2 with an interval excluding zero and outside the band",
+      "when": "hexa eval compare A B --exit-code",
+      "then": "it exits 1 and names s1 and the measure",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s16_exit_code_fails_on_a_scenario_whose_outcome_or_process_got_worse",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "--exit-code passes when nothing got worse",
+      "given": "result files where every paired scenario's verdicts are better or noise, each side with 3 runs",
+      "when": "hexa eval compare A B --exit-code",
+      "then": "it exits 0",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s17_exit_code_passes_when_nothing_got_worse",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "--exit-code refuses a comparison that could not have found a regression",
+      "given": "result files where every paired scenario has one run on each side, and separately two files that share no scenario",
+      "when": "hexa eval compare A B --exit-code on each pair",
+      "then": "each exits 1 with the code too-few-runs, not 0",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s18_exit_code_refuses_a_comparison_that_could_not_have_found_a_regression",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "compare is a pure function of its inputs",
+      "given": "two lists of scenario runs, a noise floor, 2000 resamples and seed 7",
+      "when": "eval_stats::compare is called twice with the same arguments",
+      "then": "the two results are equal; a call with seed 8 may differ in the interval ends but not in the deltas",
+      "test": "hexa-core/tests/adr_2611291345_spec.rs::s19_compare_is_a_pure_function_of_its_inputs",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "The statistics module reaches nothing outside its arguments",
+      "given": "the source of hexa-core/src/domain/eval_stats.rs",
+      "when": "it is read",
+      "then": "it uses no file, environment, clock, thread_rng or OsRng, process, or network API; hexa analyze reports it in the domain layer with no violation",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s20_the_statistics_module_reaches_nothing_outside_its_arguments",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "--dry-run prints the number of runs and the cost ceiling and spends nothing",
+      "given": "4 scenarios each with budget_usd 0.50",
+      "when": "hexa eval run --repeat 5 --dry-run",
+      "then": "it prints 20 runs and a ceiling of $10.00; no model command was started",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s21_dry_run_prints_the_number_of_runs_and_the_cost_ceiling_and_spends_nothing",
+      "red": "80c6f6b"
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "A real run stops at the daily budget, checked before every run",
+      "given": "a daily budget of $1.00, 2 scenarios, --repeat 5, and a stub model that reports $0.30 per run",
+      "when": "hexa eval run --repeat 5",
+      "then": "it stops after the run that brings the spend to $0.90 or before the one that would pass $1.00, records the runs it made, and says the budget stopped it; no run starts once the budget is reached",
+      "test": "hexa-cli/tests/adr_2611291345_spec.rs::s22_a_real_run_stops_at_the_daily_budget_checked_before_every_run",
+      "red": "80c6f6b"
+    }
+  ],
+  "amendments": [
+    {
+      "at": "2026-11-29T23:56:15.783230870+00:00",
+      "base_commit": "80c6f6b968698009aa3f0845146da921724b60e5",
+      "by": "G",
+      "file": "hexa-cli/tests/adr_2611291345_spec.rs",
+      "from": "ea0f919e13c5322877ee052e72b9e4ff6cfb68ab1f1da68dc8e88718e9edefef",
+      "reason": "A gate now runs the model confined (ADR-2611291346 §6): the stand-in claude's run log moves into the login directory (CLAUDE_CONFIG_DIR), the one place outside the scenario's repository the model may write. Every scenario and assertion is unchanged.",
+      "to": "74e343ccc937aec8312dcf7f8617688560a26e0537711b74ff5c860661ba6c80"
+    }
+  ]
+}
