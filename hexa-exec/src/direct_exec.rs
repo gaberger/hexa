@@ -1238,7 +1238,7 @@ pub(crate) async fn gather_context(memory: &dyn crate::ports::MemoryStore, task:
     out
 }
 
-/// Best-effort pull of `lesson:`/`gap:` entries from the local memory file.
+/// Best-effort pull of `lesson:`/`adr:` entries from the local memory file.
 ///
 /// Was a SQL query against the `hexflo_memory` table over SpacetimeDB's HTTP endpoint, so the
 /// agent could not recall a lesson without a database up — for a read of key/value pairs it never
@@ -1248,9 +1248,16 @@ pub(crate) async fn gather_context(memory: &dyn crate::ports::MemoryStore, task:
 /// One JSON object per line, `{"key": "lesson:…", "value": "…"}`, at this project's
 /// `.hexa/memory.jsonl` (ADR-2609211200). An absent file is an empty memory, not an error — a
 /// fresh install has learned nothing yet, and neither has a repository nobody has taught.
+///
+/// Only `lesson:` and `adr:` entries are returned (ADR-2609151930 §5): a `gap:` to file or a
+/// scratch note is not something the executor should rank against a lesson about the file.
 pub async fn fetch_lessons(memory: &dyn crate::ports::MemoryStore) -> Vec<(String, String)> {
     const CAP: usize = 200;
-    memory.entries(crate::ports::MemoryScope::Project, CAP)
+    memory
+        .entries(crate::ports::MemoryScope::Project, CAP)
+        .into_iter()
+        .filter(|(k, _)| k.starts_with("lesson:") || k.starts_with("adr:"))
+        .collect()
 }
 
 // ─── the one inference call ───────────────────────────────────────────────────
