@@ -14,7 +14,7 @@
     "sha256": "cdaef0dffb4b9a31c700de5e9f364c637eaa75a985b9707c916c36a39f9b9a30"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2610281516_spec.rs": "cba4e268edf763a67e5ced7275ffca9802579ca6d91599cffbe7e730936fd88a"
+    "hexa-cli/tests/adr_2610281516_spec.rs": "08239625d7e725e1459a344b0fe13356529efc1a08977124cf5d9527687221c3"
   },
   "red": "02c6cea",
   "specs": [
@@ -334,6 +334,15 @@
       "from": "876765e5dc7cb33a7bd1ff4b3b8f17dc06b6e009aae26bc921537917584617d9",
       "reason": "fixture: the draft is committed before it is accepted (ADR-2611161600 §1, §4)",
       "to": "cba4e268edf763a67e5ced7275ffca9802579ca6d91599cffbe7e730936fd88a"
+    },
+    {
+      "at": "2026-12-01T17:58:42.438170348+00:00",
+      "base_commit": "a290dc0efe10f7515cb3516079e23ddd7346246f",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2610281516_spec.rs",
+      "from": "cba4e268edf763a67e5ced7275ffca9802579ca6d91599cffbe7e730936fd88a",
+      "reason": "ADR-2612011643 decision 4 makes spec accept and adr accept record the person and refuse with person_unknown when none is set; this file's hexa helper set none, so its accepting tests failed on that refusal. The helper now sets HEXA_PERSON. No assertion changes.",
+      "to": "08239625d7e725e1459a344b0fe13356529efc1a08977124cf5d9527687221c3"
     }
   ]
 }

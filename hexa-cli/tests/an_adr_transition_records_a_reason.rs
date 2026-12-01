@@ -24,6 +24,7 @@ fn run(dir: &Path, args: &[&str]) -> Run {
         .args(args)
         .current_dir(dir)
         .env("HOME", &home)
+        .env("HEXA_PERSON", "Test Person")
         .env("HEXA_HOME", home.join(".hexa"))
         .env("CLAUDE_PROJECT_DIR", dir)
         .env_remove("HEXA_TASK")

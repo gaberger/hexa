@@ -66,6 +66,8 @@ impl Repo {
             .args(args)
             .current_dir(&self.dir)
             .env("HOME", &self.home)
+            // An acceptance records the person who accepts (ADR-2612011643 decision 4).
+            .env("HEXA_PERSON", "Test Person")
             .env("HEXA_HOME", self.home.join(".hexa"))
             .env("HEXA_PROJECT_ROOT", &self.dir)
             .env("CLAUDE_PROJECT_DIR", &self.dir)

@@ -217,6 +217,7 @@ mod tests {
             status: TaskStatus::Claimed,
             run: None,
             outcome: None,
+            tests_passed: None,
             commit: None,
             note: None,
             created: now(),

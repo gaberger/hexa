@@ -155,6 +155,7 @@ impl Env {
             .env("PATH", path)
             .env("CARGO_HOME", cargo_home)
             .env("RUSTUP_HOME", rustup_home)
+            .env("HEXA_PERSON", "Test Person")
             .env_remove("HEXA_NO_CACHE");
         for (k, v) in envs {
             cmd.env(k, v);

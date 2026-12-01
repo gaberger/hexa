@@ -37,6 +37,7 @@ impl Ledger {
             .args(args)
             .current_dir(&self.root)
             .env("HOME", self.root.join("home"))
+            .env("HEXA_PERSON", "Test Person")
             .output()
             .expect("run hexa");
         let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);

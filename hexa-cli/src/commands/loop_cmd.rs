@@ -12,6 +12,13 @@
 //! progress, so the feedback is there at session start and on every
 //! feature-sized prompt.
 //!
+//! A session's loop lives in its work checkout: the checkout `hexa loop adr`
+//! or `hexa loop gate` was last run in, recorded in the entry as `worktree`.
+//! Every session's entry is also in the repository's loop index, found
+//! through `git rev-parse --git-common-dir`, so every checkout sees every
+//! loop and where it lives, and a command run from the main checkout reads
+//! and writes the session's loop in its worktree (ADR-2612011643 §2).
+//!
 //! The hooks read it: session start prints it, a feature-sized prompt prints
 //! it, and an edit in a feature-sized session with no gate recorded is stopped
 //! until the gate is written. `hexa do`, `hexa build` and `hexa harden` record
@@ -116,6 +123,354 @@ pub fn project_name(dir: &Path) -> String {
 /// Where the loop lives: `.hexa/loop.json` in the project.
 fn loop_path(dir: &Path) -> PathBuf {
     dir.join(".hexa").join("loop.json")
+}
+
+// ── the repository's loop index (ADR-2612011643 §2) ──────────────────────────
+//
+// Each checkout's `.hexa/loop.json` holds the sessions whose loop lives in
+// that checkout: the session's work checkout, recorded in its entry as
+// `worktree`. The index, `<git-common-dir>/hexa/loops.json`, holds every
+// session's entry in the repository, so every checkout sees every loop and
+// where it lives, the way the task ledger is found (ADR-2611051850 §3). It is
+// inside git's own directory, so it is never in a working tree and never
+// dirty. Outside a git repository there is no index and the checkout's file
+// is the whole state, as before.
+//
+// The index also records, under `mirrors`, the checkout each session's entry
+// was last written to. A checkout's file wins for the sessions that live
+// there (a person or a test may edit it), and an entry hexa wrote there and
+// that is gone from it was removed. An entry the index never wrote, from a
+// file recorded before the index existed, is copied in on first read and
+// kept when the file goes (ADR-2612011643, Consequences).
+
+/// A path as a loop's `worktree` is recorded and compared: canonical where it exists.
+fn canon(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// The checkout a command run in `dir` records into: `dir` itself, canonical.
+fn here(dir: &Path) -> PathBuf {
+    canon(dir)
+}
+
+/// The repository `dir` belongs to, for its loop state.
+struct LoopRepo {
+    /// `<git-common-dir>/hexa`: the index and its lock.
+    index_dir: PathBuf,
+    /// The checkouts whose `.hexa/loop.json` are read: the main checkout,
+    /// each linked worktree that still exists, and `dir` itself.
+    checkouts: Vec<PathBuf>,
+}
+
+/// `None` outside a git repository. One `git` call; the linked worktrees are
+/// read from `<git-common-dir>/worktrees/*/gitdir`, which is what
+/// `git worktree list` reads.
+fn loop_repo(dir: &Path) -> Option<LoopRepo> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--git-common-dir"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(&text);
+    let common = canon(&if p.is_absolute() { p } else { dir.join(p) });
+    let mut checkouts = Vec::new();
+    if common.file_name().is_some_and(|n| n == ".git") {
+        if let Some(main) = common.parent() {
+            checkouts.push(main.to_path_buf());
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(common.join("worktrees")) {
+        let mut linked: Vec<PathBuf> = rd
+            .flatten()
+            .filter_map(|e| {
+                let gitdir = std::fs::read_to_string(e.path().join("gitdir")).ok()?;
+                let gitdir = PathBuf::from(gitdir.trim());
+                let gitdir = if gitdir.is_absolute() { gitdir } else { e.path().join(gitdir) };
+                let root = gitdir.parent()?.to_path_buf();
+                root.is_dir().then(|| canon(&root))
+            })
+            .collect();
+        linked.sort();
+        checkouts.extend(linked);
+    }
+    let me = here(dir);
+    if !checkouts.contains(&me) {
+        checkouts.push(me);
+    }
+    Some(LoopRepo { index_dir: common.join("hexa"), checkouts })
+}
+
+type Entries = serde_json::Map<String, serde_json::Value>;
+
+fn index_path(r: &LoopRepo) -> PathBuf {
+    r.index_dir.join("loops.json")
+}
+
+/// The index: `(sessions, mirrors)`. Absent or empty is empty; present and
+/// unreadable is an error, which a writer must not mistake for empty.
+fn read_index(r: &LoopRepo) -> Result<(Entries, Entries), String> {
+    let p = index_path(r);
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Entries::new(), Entries::new())),
+        Err(e) => return Err(format!("cannot read {}: {e}", p.display())),
+    };
+    if text.trim().is_empty() {
+        return Ok((Entries::new(), Entries::new()));
+    }
+    let v: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{} is not valid JSON ({e}); leaving it as it is", p.display()))?;
+    let get = |k: &str| v.get(k).and_then(|x| x.as_object()).cloned().unwrap_or_default();
+    Ok((get("sessions"), get("mirrors")))
+}
+
+/// Written whole and renamed into place; removed with its last session.
+fn write_index(r: &LoopRepo, sessions: &Entries, mirrors: &Entries) -> Result<(), String> {
+    let p = index_path(r);
+    if sessions.is_empty() {
+        if p.is_file() {
+            std::fs::remove_file(&p).map_err(|e| format!("cannot remove {}: {e}", p.display()))?;
+        }
+        return Ok(());
+    }
+    std::fs::create_dir_all(&r.index_dir).map_err(|e| format!("cannot create {}: {e}", r.index_dir.display()))?;
+    let text = serde_json::to_string_pretty(&serde_json::json!({ "sessions": sessions, "mirrors": mirrors }))
+        .map_err(|e| e.to_string())?
+        + "\n";
+    let tmp = r.index_dir.join(format!("loops.json.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &p).map_err(|e| format!("cannot replace {}: {e}", p.display()))
+}
+
+/// The index's writer hold, on a sibling lock file for the reason
+/// [`lock_for_write`] gives. Taken before any checkout's hold, never after.
+fn lock_index(r: &LoopRepo) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(&r.index_dir).map_err(|e| format!("cannot create {}: {e}", r.index_dir.display()))?;
+    let p = r.index_dir.join("loops.lock");
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&p)
+        .map_err(|e| format!("cannot open {}: {e}", p.display()))?;
+    f.lock().map_err(|e| format!("cannot lock {}: {e}", p.display()))?;
+    Ok(f)
+}
+
+/// The checkout an entry records as its `worktree`, canonical.
+fn entry_worktree(e: &serde_json::Value) -> Option<PathBuf> {
+    e.get("worktree").and_then(|v| v.as_str()).filter(|w| !w.is_empty()).map(|w| canon(Path::new(w)))
+}
+
+/// Fold every checkout's file into the index. Returns whether anything
+/// changed, so a reader writes the index only when it must. A file that
+/// cannot be read is left out, neither imported nor taken as emptied; a flat
+/// file from before ADR-2609131408 belongs to whoever asks, and is read by
+/// [`repo_entries_strict`] for that session alone.
+fn fold_checkouts(r: &LoopRepo, sessions: &mut Entries, mirrors: &mut Entries) -> bool {
+    let mut changed = false;
+    for c in &r.checkouts {
+        let file = match read_file_strict(c) {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        let in_file: Entries = match &file {
+            None => Entries::new(),
+            Some(f) => match f.get("sessions").and_then(|v| v.as_object()) {
+                Some(m) => m.clone(),
+                None => continue,
+            },
+        };
+        let c_str = c.display().to_string();
+        for (id, e) in &in_file {
+            let lives_here = match sessions.get(id).and_then(entry_worktree) {
+                None => true,
+                Some(w) => w == *c || !w.is_dir(),
+            };
+            if !lives_here {
+                continue;
+            }
+            let mut e = e.clone();
+            if let Some(o) = e.as_object_mut() {
+                o.insert("worktree".to_string(), serde_json::json!(c_str));
+            }
+            if sessions.get(id) != Some(&e) {
+                sessions.insert(id.clone(), e);
+                changed = true;
+            }
+        }
+        // An entry hexa wrote to this checkout and that is gone from it was removed there.
+        let gone: Vec<String> = mirrors
+            .iter()
+            .filter(|(id, w)| w.as_str() == Some(c_str.as_str()) && !in_file.contains_key(id.as_str()))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            mirrors.remove(&id);
+            if sessions.get(&id).and_then(entry_worktree).is_none_or(|w| w == *c) {
+                sessions.remove(&id);
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Every session's entry in the repository `dir` belongs to, each with its
+/// `worktree`; outside git, the entries of `dir`'s own file. Entries found
+/// only in a checkout's file are copied into the index here, under its hold.
+fn repo_entries_strict(dir: &Path, asking: &str) -> Result<Entries, String> {
+    let Some(r) = loop_repo(dir) else {
+        return Ok(read_file_strict(dir)?.map(|f| entries(&f, asking)).unwrap_or_default());
+    };
+    let (mut sessions, mut mirrors) = read_index(&r)?;
+    if fold_checkouts(&r, &mut sessions, &mut mirrors) {
+        // Re-read and re-fold under the hold, so a writer that landed in
+        // between is not overwritten by this reader's older copy.
+        let _hold = lock_index(&r)?;
+        let (mut s, mut m) = read_index(&r)?;
+        fold_checkouts(&r, &mut s, &mut m);
+        write_index(&r, &s, &m)?;
+        sessions = s;
+    }
+    if !sessions.contains_key(asking) {
+        if let Ok(Some(f)) = read_file_strict(dir) {
+            if f.get("sessions").is_none() {
+                if let Some(e) = entries(&f, asking).remove(asking) {
+                    sessions.insert(asking.to_string(), e);
+                }
+            }
+        }
+    }
+    Ok(sessions)
+}
+
+/// The same, for a reader, which has nothing to lose by treating what it
+/// cannot read as absent.
+fn repo_entries(dir: &Path, asking: &str) -> Entries {
+    repo_entries_strict(dir, asking).unwrap_or_default()
+}
+
+/// Write one session's entry into checkout `c`'s file, under its hold.
+fn write_to_checkout(c: &Path, session: &str, state: &serde_json::Value) -> Result<(), String> {
+    let _hold = lock_for_write(c)?;
+    let mut m = read_file_strict(c)?.map(|f| entries(&f, session)).unwrap_or_default();
+    m.insert(session.to_string(), state.clone());
+    write_entries(c, m)
+}
+
+/// Remove one session's entry from checkout `c`'s file, under its hold; the
+/// file goes with the last one. Returns whether there was an entry.
+fn remove_from_checkout(c: &Path, session: &str) -> Result<bool, String> {
+    if !c.join(".hexa").is_dir() {
+        return Ok(false);
+    }
+    let _hold = lock_for_write(c)?;
+    let Some(f) = read_file_strict(c)? else { return Ok(false) };
+    let mut m = entries(&f, session);
+    let was = m.remove(session).is_some();
+    if was {
+        write_entries(c, m)?;
+    }
+    Ok(was)
+}
+
+/// The checkout this session's loop lives in, when it has one (an ADR, a
+/// gate, a design or a checklist) and that checkout still has a `.hexa/`
+/// (ADR-2612011643 §2). `hexa memory` writes there.
+pub fn session_loop_worktree(dir: &Path) -> Option<PathBuf> {
+    let e = read_loop(dir).filter(has_work)?;
+    entry_worktree(&e).filter(|w| w.join(".hexa").is_dir())
+}
+
+/// `45s`, `3m`, `2h`, `4d`: an age for a label.
+fn ago(secs: i64) -> String {
+    let s = secs.max(0);
+    match s {
+        s if s < 90 => format!("{s}s"),
+        s if s < 5400 => format!("{}m", s / 60),
+        s if s < 172_800 => format!("{}h", s / 3600),
+        s => format!("{}d", s / 86_400),
+    }
+}
+
+/// Seconds since an entry last wrote, if it says when.
+fn entry_age_secs(e: &serde_json::Value, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
+    let t = chrono::DateTime::parse_from_rfc3339(e.get("updated")?.as_str()?).ok()?;
+    Some((now - t.with_timezone(&chrono::Utc)).num_seconds().max(0))
+}
+
+fn entry_alive(e: &serde_json::Value, alive: &dyn Fn(u64, Option<u64>) -> bool) -> bool {
+    alive(e.get("pid").and_then(|v| v.as_u64()).unwrap_or(0), e.get("pid_start").and_then(|v| v.as_u64()))
+}
+
+/// How another session's loop is labelled wherever it is offered
+/// (ADR-2612011643 §3): that session, whether it is live, its worktree and its age.
+fn offer_label(session: &str, e: &serde_json::Value, alive: bool, now: chrono::DateTime<chrono::Utc>) -> String {
+    let wt = e.get("worktree").and_then(|v| v.as_str()).unwrap_or("an unrecorded worktree");
+    let age = entry_age_secs(e, now).map(ago).unwrap_or_else(|| "?".to_string());
+    format!(
+        "session {session} ({}) in {wt}, last written {age} ago",
+        if alive { "still live" } else { "ended" }
+    )
+}
+
+/// One loop as `hexa status` lists it (ADR-2612011643 §3).
+fn loop_listing(
+    session: &str,
+    e: &serde_json::Value,
+    me: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    alive: &dyn Fn(u64, Option<u64>) -> bool,
+) -> serde_json::Value {
+    let s = |k: &str, d: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
+    let checklist: Vec<serde_json::Value> = task_list(e)
+        .into_iter()
+        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status }))
+        .collect();
+    let done = checklist.iter().filter(|t| t["status"] == "done").count();
+    let total = checklist.len();
+    let age = entry_age_secs(e, now);
+    serde_json::json!({
+        "session": session,
+        "this_session": session == me,
+        "worktree": e.get("worktree").and_then(|v| v.as_str()),
+        "adr": s("adr", "none"),
+        "stage": s("stage", "decide"),
+        "gate": s("gate", "none"),
+        "fast_gate": e.get("fast_gate").and_then(|v| v.as_str()),
+        "checklist": checklist,
+        "checklist_done": done,
+        "checklist_total": total,
+        "updated": e.get("updated").and_then(|v| v.as_str()),
+        "age_secs": age,
+        "age": age.map(ago),
+        "alive": entry_alive(e, alive),
+    })
+}
+
+/// Every loop in `all`: this session's first, then the most recent.
+fn loops_list(
+    all: &Entries,
+    me: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    alive: &dyn Fn(u64, Option<u64>) -> bool,
+) -> Vec<serde_json::Value> {
+    let mut ids: Vec<(&String, &serde_json::Value)> = all.iter().collect();
+    let updated = |e: &serde_json::Value| e.get("updated").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    ids.sort_by_key(|(id, e)| (id.as_str() != me, std::cmp::Reverse(updated(e))));
+    ids.into_iter().map(|(id, e)| loop_listing(id, e, me, now, alive)).collect()
 }
 
 /// Who is running hexa (ADR-2609131408 §2). The contract is hexa's own:
@@ -252,7 +607,9 @@ fn read_file_strict(dir: &Path) -> Result<Option<serde_json::Value>, String> {
 }
 
 /// The whole file for a reader, which has nothing to lose by treating an
-/// unreadable file as absent.
+/// unreadable file as absent. Readers go through [`repo_entries`] now; the
+/// tests still read one checkout's file directly.
+#[cfg(test)]
 fn read_file(dir: &Path) -> Option<serde_json::Value> {
     read_file_strict(dir).ok().flatten()
 }
@@ -288,9 +645,10 @@ fn entries(file: &serde_json::Value, asking: &str) -> serde_json::Map<String, se
     m
 }
 
-/// One session's recorded state, if any.
+/// One session's recorded state, if any, wherever its worktree is
+/// (ADR-2612011643 §2).
 fn read_entry(dir: &Path, session: &str) -> Option<serde_json::Value> {
-    read_file(dir).and_then(|f| entries(&f, session).get(session).cloned())
+    repo_entries(dir, session).get(session).cloned()
 }
 
 /// This session's recorded state, if any.
@@ -318,17 +676,28 @@ pub fn read_loop(dir: &Path) -> Option<serde_json::Value> {
 /// session), `{"readable": true, "recorded": true, ...}`, and
 /// `{"readable": false, "error": ...}` for a file that is there and cannot be
 /// read. The last is not "nothing recorded".
+///
+/// `loops` lists every loop recorded in the repository, this session's
+/// first, each with its session, worktree, ADR, stage, gate, checklist, age
+/// and whether its session is alive (ADR-2612011643 §3). This session's own
+/// fields are its loop's wherever its worktree is.
 pub fn loop_summary(dir: &Path) -> serde_json::Value {
-    let file = match read_file_strict(dir) {
-        Ok(f) => f,
+    if let Err(e) = read_file_strict(dir) {
+        return serde_json::json!({ "readable": false, "error": e });
+    }
+    let session = session_id();
+    let all = match repo_entries_strict(dir, &session) {
+        Ok(m) => m,
         Err(e) => return serde_json::json!({ "readable": false, "error": e }),
     };
-    let session = session_id();
-    // ADR-2611160910 finding 2: a session with no work of its own is shown
-    // the most recent ended session's, labelled `previous`.
-    let previous = previous_of(dir, &session, &pid_alive).map(|(id, e)| previous_summary(&id, &e));
-    let Some(entry) = file.and_then(|f| entries(&f, &session).get(&session).cloned()) else {
-        let mut v = serde_json::json!({ "readable": true, "recorded": false });
+    let now = chrono::Utc::now();
+    let loops = loops_list(&all, &session, now, &pid_alive);
+    // ADR-2611160910 finding 2, ADR-2612011643 §3: a session with no work of
+    // its own is offered another session's, labelled with that session, its
+    // worktree and its age, as `previous`.
+    let previous = offer_from(&all, &session, &pid_alive).map(|(id, e, live)| previous_summary(&id, &e, live, now));
+    let Some(entry) = all.get(&session).cloned() else {
+        let mut v = serde_json::json!({ "readable": true, "recorded": false, "session": session, "loops": loops });
         if let Some(p) = previous {
             v["previous"] = p;
         }
@@ -351,6 +720,9 @@ pub fn loop_summary(dir: &Path) -> serde_json::Value {
         "checklist": checklist,
         "checklist_done": done,
         "running": running_line(&entry),
+        "session": session,
+        "worktree": entry.get("worktree").and_then(|v| v.as_str()),
+        "loops": loops,
     });
     if let Some(p) = previous {
         v["previous"] = p;
@@ -378,6 +750,12 @@ fn write_entries(dir: &Path, m: serde_json::Map<String, serde_json::Value>) -> R
 /// edit and the write all under the writer's hold, so what `edit` sees is
 /// what is on disk when its result lands. Only in a project that has a
 /// `.hexa/` directory; elsewhere there is nothing to record into.
+///
+/// In a git repository the entry is written to the session's work checkout
+/// (its recorded `worktree`, while that checkout has a `.hexa/`; else `dir`)
+/// and to the repository's index, under the index's hold and then the
+/// checkout's (ADR-2612011643 §2). An entry that moves checkout leaves the
+/// old checkout's file.
 fn edit_entry(
     dir: &Path,
     session: &str,
@@ -387,6 +765,55 @@ fn edit_entry(
     if !dir.join(".hexa").is_dir() {
         return Err(format!("{} has no .hexa/ directory; run `hexa init .` first", dir.display()));
     }
+    let Some(r) = loop_repo(dir) else {
+        return edit_in_checkout(dir, session, pid, edit);
+    };
+    let _index_hold = lock_index(&r)?;
+    let (mut sessions, mut mirrors) = read_index(&r)?;
+    fold_checkouts(&r, &mut sessions, &mut mirrors);
+    // A file here that cannot be read is refused, not replaced (as below).
+    let own = read_file_strict(dir)?;
+    let prev = sessions.get(session).cloned().or_else(|| {
+        own.as_ref().filter(|f| f.get("sessions").is_none()).and_then(|f| entries(f, session).remove(session))
+    });
+    let old_wt = prev.as_ref().and_then(entry_worktree);
+    let mut state = prev.unwrap_or_else(|| serde_json::json!({}));
+    let mut wt = here(dir);
+    if let Some(obj) = state.as_object_mut() {
+        edit(obj);
+        obj.insert("pid".to_string(), serde_json::json!(pid));
+        obj.insert("pid_start".to_string(), serde_json::json!(pid_start(pid)));
+        obj.insert("updated".to_string(), serde_json::Value::String(chrono::Utc::now().to_rfc3339()));
+        if let Some(w) = obj.get("worktree").and_then(entry_worktree_str).filter(|w| w.join(".hexa").is_dir()) {
+            wt = w;
+        }
+        obj.insert("worktree".to_string(), serde_json::json!(wt.display().to_string()));
+    }
+    if let Some(old) = old_wt.filter(|o| *o != wt) {
+        // Best effort: the index now says where the loop is, and a stale
+        // copy in a file that cannot be read is ignored by every reader.
+        let _ = remove_from_checkout(&old, session);
+        mirrors.remove(session);
+    }
+    write_to_checkout(&wt, session, &state)?;
+    mirrors.insert(session.to_string(), serde_json::json!(wt.display().to_string()));
+    sessions.insert(session.to_string(), state.clone());
+    write_index(&r, &sessions, &mirrors)?;
+    Ok(state)
+}
+
+/// A `worktree` value as a canonical path.
+fn entry_worktree_str(v: &serde_json::Value) -> Option<PathBuf> {
+    v.as_str().filter(|w| !w.is_empty()).map(|w| canon(Path::new(w)))
+}
+
+/// [`edit_entry`] outside a git repository: the checkout's file is the whole state.
+fn edit_in_checkout(
+    dir: &Path,
+    session: &str,
+    pid: u64,
+    edit: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> Result<serde_json::Value, String> {
     let _hold = lock_for_write(dir)?;
     let mut m = read_file_strict(dir)?.map(|f| entries(&f, session)).unwrap_or_default();
     let mut state = m.get(session).cloned().unwrap_or_else(|| serde_json::json!({}));
@@ -521,15 +948,33 @@ pub fn note_run_gate(gate: &str, stage: &str, fast_gate: Option<&str>) {
 
 /// Remove one session's entry; the file goes with the last one. Returns
 /// whether there was an entry.
+///
+/// In a git repository the entry leaves the index and its work checkout's
+/// file, wherever that is (ADR-2612011643 §2).
 fn clear_entry(dir: &Path, session: &str) -> Result<bool, String> {
     if !dir.join(".hexa").is_dir() {
         return Ok(false);
     }
-    let _hold = lock_for_write(dir)?;
-    let Some(f) = read_file_strict(dir)? else { return Ok(false) };
-    let mut m = entries(&f, session);
-    let was = m.remove(session).is_some();
-    write_entries(dir, m)?;
+    let Some(r) = loop_repo(dir) else {
+        return remove_from_checkout(dir, session);
+    };
+    let _index_hold = lock_index(&r)?;
+    let (mut sessions, mut mirrors) = read_index(&r)?;
+    fold_checkouts(&r, &mut sessions, &mut mirrors);
+    let mut was = false;
+    if let Some(e) = sessions.remove(session) {
+        was = true;
+        if let Some(w) = entry_worktree(&e).filter(|w| *w != here(dir)) {
+            // Best effort, as in `edit_entry`; this checkout's own file is strict, below.
+            let _ = remove_from_checkout(&w, session);
+        }
+    }
+    mirrors.remove(session);
+    // A flat file here, or a stale copy of the entry, goes too.
+    if remove_from_checkout(dir, session)? {
+        was = true;
+    }
+    write_index(&r, &sessions, &mirrors)?;
     Ok(was)
 }
 
@@ -551,13 +996,15 @@ pub struct Other {
     pub running: Option<String>,
 }
 
-/// Every session but `session`, liveness judged by `alive` from the pid and
-/// the start time it was recorded with.
+/// Every session but `session` whose loop lives in this checkout, liveness
+/// judged by `alive` from the pid and the start time it was recorded with.
+/// The awareness lines say "also here": a session in another worktree edits
+/// other files, and `hexa status` lists it (ADR-2612011643 §3).
 fn others_of(dir: &Path, session: &str, alive: &dyn Fn(u64, Option<u64>) -> bool) -> Vec<Other> {
-    let Some(f) = read_file(dir) else { return Vec::new() };
-    let mut out: Vec<Other> = entries(&f, session)
+    let me = here(dir);
+    let mut out: Vec<Other> = repo_entries(dir, session)
         .iter()
-        .filter(|(id, _)| id.as_str() != session)
+        .filter(|(id, e)| id.as_str() != session && entry_worktree(e).is_none_or(|w| w == me))
         .map(|(id, e)| Other {
             session: id.clone(),
             alive: alive(e.get("pid").and_then(|v| v.as_u64()).unwrap_or(0), e.get("pid_start").and_then(|v| v.as_u64())),
@@ -589,25 +1036,40 @@ fn has_work(e: &serde_json::Value) -> bool {
 }
 
 /// The most recent ended session other than `session` that recorded work,
-/// with its id (ADR-2611160910 finding 2). A live session's work is its own:
-/// the awareness lines show it, and it is never offered for resuming.
+/// with its id (ADR-2611160910 finding 2), in any checkout of the repository
+/// (ADR-2612011643 §2). A live session's work is its own: the awareness lines
+/// show it, and the hooks never offer it for resuming.
 fn previous_of(
     dir: &Path,
     session: &str,
     alive: &dyn Fn(u64, Option<u64>) -> bool,
 ) -> Option<(String, serde_json::Value)> {
-    let f = read_file(dir)?;
-    let mut ended: Vec<(String, serde_json::Value)> = entries(&f, session)
-        .into_iter()
-        .filter(|(id, e)| {
-            id != session
-                && has_work(e)
-                && !alive(e.get("pid").and_then(|v| v.as_u64()).unwrap_or(0), e.get("pid_start").and_then(|v| v.as_u64()))
-        })
-        .collect();
+    let all = repo_entries(dir, session);
+    let mut ended: Vec<(String, serde_json::Value)> =
+        all.into_iter().filter(|(id, e)| id != session && has_work(e) && !entry_alive(e, alive)).collect();
     let updated = |e: &serde_json::Value| e.get("updated").and_then(|v| v.as_str()).unwrap_or("").to_string();
     ended.sort_by_key(|(_, e)| std::cmp::Reverse(updated(e)));
     ended.into_iter().next()
+}
+
+/// The loop `hexa status` and `hexa loop resume` offer a session that has no
+/// work of its own (ADR-2612011643 §3): the most recent ended session's that
+/// recorded work, else the most recent live one's, with whether it is live.
+/// Never this session's own; the callers offer it only while this session
+/// has no work.
+fn offer_from(
+    all: &Entries,
+    session: &str,
+    alive: &dyn Fn(u64, Option<u64>) -> bool,
+) -> Option<(String, serde_json::Value, bool)> {
+    let updated = |e: &serde_json::Value| e.get("updated").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut found: Vec<(String, serde_json::Value, bool)> = all
+        .iter()
+        .filter(|(id, e)| id.as_str() != session && has_work(e))
+        .map(|(id, e)| (id.clone(), e.clone(), entry_alive(e, alive)))
+        .collect();
+    found.sort_by_key(|(_, e, live)| (*live, std::cmp::Reverse(updated(e))));
+    found.into_iter().next()
 }
 
 /// The previous session's work, when this session has recorded none of its
@@ -620,15 +1082,29 @@ pub fn previous(dir: &Path) -> Option<(String, serde_json::Value)> {
 }
 
 /// The previous session's work for `hexa status --json`: what `loop_summary`
-/// reports for a recorded entry, plus the session and when it last wrote.
-fn previous_summary(session: &str, e: &serde_json::Value) -> serde_json::Value {
+/// reports for a recorded entry, plus the session, when it last wrote, its
+/// worktree, its age, whether it is live, and the label every offer of it
+/// carries (ADR-2612011643 §3).
+fn previous_summary(
+    session: &str,
+    e: &serde_json::Value,
+    alive: bool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> serde_json::Value {
     let s = |k: &str, d: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(e)
         .into_iter()
         .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status }))
         .collect();
     let done = checklist.iter().filter(|t| t["status"] == "done").count();
+    let age = entry_age_secs(e, now);
     serde_json::json!({
+        "worktree": e.get("worktree").and_then(|v| v.as_str()),
+        "age_secs": age,
+        "age": age.map(ago),
+        "alive": alive,
+        "label": offer_label(session, e, alive, now),
+        "command": "hexa loop resume",
         "session": session,
         "adr": s("adr", "none"),
         "stage": s("stage", "decide"),
@@ -934,8 +1410,11 @@ pub fn status_line(dir: &Path) -> String {
             let tasks = work_list(&e);
             let done = tasks.iter().filter(|t| t.status == "done").count();
             let tasks = if tasks.is_empty() { String::new() } else { format!(" · tasks {done}/{}", tasks.len()) };
+            // Where it lives and how old it is (ADR-2612011643 §3).
+            let wt = e.get("worktree").and_then(|v| v.as_str()).map(|w| format!(" · worktree {w}")).unwrap_or_default();
+            let age = entry_age_secs(&e, chrono::Utc::now()).map(|a| format!(" · last written {} ago", ago(a))).unwrap_or_default();
             format!(
-                "Loop ({project}): nothing recorded in this session. The previous session ({}, ended) left: stage {} · ADR {} · gate {}{tasks}",
+                "Loop ({project}): nothing recorded in this session. The previous session ({}, ended) left: stage {} · ADR {} · gate {}{tasks}{wt}{age}",
                 short(&id),
                 s("stage", "decide"),
                 s("adr", "none"),
@@ -1294,7 +1773,9 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                 if let Some(u) = st.get("updated").and_then(|v| v.as_str()) {
                     println!("  updated {u}");
                 }
-                println!("  file    {}", loop_path(&cwd).display());
+                // The session's work checkout, wherever it is (ADR-2612011643 §2).
+                let work = entry_worktree(&st).filter(|w| w.join(".hexa").is_dir()).unwrap_or_else(|| cwd.clone());
+                println!("  file    {}", loop_path(&work).display());
             }
             for l in awareness_lines(&cwd) {
                 println!("  {l}");
@@ -1310,7 +1791,10 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
             let stage = read_loop(&cwd)
                 .and_then(|s| s.get("stage").and_then(|v| v.as_str()).map(String::from))
                 .unwrap_or_else(|| "decide".to_string());
-            update_loop(&cwd, serde_json::json!({ "adr": id, "stage": stage })).map_err(|e| anyhow::anyhow!(e))?;
+            // The loop lives in the checkout it is recorded in (ADR-2612011643 §2).
+            let worktree = here(&cwd).display().to_string();
+            update_loop(&cwd, serde_json::json!({ "adr": id, "stage": stage, "worktree": worktree }))
+                .map_err(|e| anyhow::anyhow!(e))?;
             // the plan's end, written in from its start (ADR-2611161800 §2)
             let mut tasks = tasks_json(&cwd);
             ensure_closeout(&mut tasks, &id);
@@ -1328,21 +1812,25 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
             // is a legitimate fast gate, not the proof.
             let full = full_gate(&cwd).filter(|f| *f != command);
             // `gate_at`: re-running this re-confirms the gate for the current
-            // task, which the hooks require (ADR-2611160730 §4).
+            // task, which the hooks require (ADR-2611160730 §4). `worktree`:
+            // the loop lives in the checkout it is recorded in (ADR-2612011643 §2).
+            let worktree = here(&cwd).display().to_string();
             let patch = match &full {
                 Some(full) => serde_json::json!({
                     "gate": full,
                     "fast_gate": command,
                     "gate_uncounted": false,
                     "gate_at": chrono::Utc::now().to_rfc3339(),
-                    "stage": "gate"
+                    "stage": "gate",
+                    "worktree": worktree
                 }),
                 None => serde_json::json!({
                     "gate": command,
                     "fast_gate": null,
                     "gate_uncounted": uncounted,
                     "gate_at": chrono::Utc::now().to_rfc3339(),
-                    "stage": "gate"
+                    "stage": "gate",
+                    "worktree": worktree
                 }),
             };
             update_loop(&cwd, patch).map_err(|e| anyhow::anyhow!(e))?;
@@ -1518,13 +2006,20 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                     mine.get("gate").and_then(|v| v.as_str()).unwrap_or("none"),
                 );
             }
-            let Some((from, prev)) = previous_of(&cwd, &session_id(), &pid_alive) else {
-                anyhow::bail!("no ended session in this repository recorded work (an ADR, a gate or a checklist) to resume");
+            // What `hexa status` offers (ADR-2612011643 §3): an ended
+            // session's loop, else a live one's, from any checkout.
+            let session = session_id();
+            let Some((from, prev, live)) = offer_from(&repo_entries(&cwd, &session), &session, &pid_alive) else {
+                anyhow::bail!(
+                    "no ended session in this repository recorded work (an ADR, a gate or a checklist) to resume, and no live one did either"
+                );
             };
+            let label = offer_label(&from, &prev, live, chrono::Utc::now());
             // The work, not the session: pid, touched files and runs stay
-            // with the session that made them.
+            // with the session that made them. The worktree goes with the
+            // work: the resumed loop lives where that work is.
             let mut patch = serde_json::json!({ "resumed_from": from });
-            for k in ["adr", "gate", "gate_uncounted", "fast_gate", "stage", "tasks", "evidence", "design"] {
+            for k in ["adr", "gate", "gate_uncounted", "fast_gate", "stage", "tasks", "evidence", "design", "worktree"] {
                 if let Some(v) = prev.get(k).filter(|v| !v.is_null()) {
                     patch[k] = v.clone();
                 }
@@ -1535,7 +2030,13 @@ pub async fn run(action: Option<LoopAction>) -> anyhow::Result<()> {
                 patch["gate_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
             }
             update_loop(&cwd, patch).map_err(|e| anyhow::anyhow!(e))?;
-            println!("{} resumed session {}'s work", "\u{2b21}".green(), short(&from));
+            println!("{} resumed the work of {label}", "\u{2b21}".green());
+            if live {
+                println!(
+                    "  {} session {from} is still live: its loop was copied, not moved, so both sessions now hold this work",
+                    "warning:".yellow().bold()
+                );
+            }
             println!("{} {}", "\u{2b21}".green(), status_line(&cwd));
             for l in checklist(&read_loop(&cwd).unwrap_or_default()) {
                 println!("  {l}");

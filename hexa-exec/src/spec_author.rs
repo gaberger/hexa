@@ -249,8 +249,10 @@ fn keep_answer(adr: &str, part: usize, answer: &str) -> Option<PathBuf> {
 const AUTHOR: &str = "You are the spec author. Turn an architecture decision record into behaviour: \
 given / when / then scenarios a person can read and a test can check. You are given the ADR and the \
 port and domain signatures it names, and nothing else; you have not seen and must not guess at any \
-implementation. Every numbered decision (§n) needs at least one `example` scenario and at least one \
-`negative` scenario (what the decision must refuse). Every decision you list as `universal` also needs \
+implementation. Every behaviour decision (§n) you are listed needs at least one `example` scenario and at least one \
+`negative` scenario (what the decision must refuse). A decision whose bold lead ends with `(process)` or \
+`(constraint)` is prose, not behaviour: it is not listed, and you write no scenario for it. Every scenario's \
+`when` names a route, verb, tool or port the ADR names in backquotes. Every decision you list as `universal` also needs \
 at least one `property` scenario (the rule, stated over all inputs). Cite decisions as \"§n\". Answer with one JSON \
 object and nothing else.";
 
@@ -273,12 +275,13 @@ pub async fn draft(
 ) -> Result<Drafted, String> {
     refuse_an_agent(model)?;
     let text = adr_text(root, adr_id)?;
-    let read = decisions_read(&text);
+    // Only behaviour decisions are given to the author (ADR-2612011643 §1).
+    let read: Vec<DecisionRef> = decisions_read(&text).into_iter().filter(DecisionRef::is_behaviour).collect();
     let decisions: Vec<String> = read.iter().map(|d| d.section.clone()).collect();
     let given = given_files(root, &text);
     let user = format!(
         "The ADR, {adr_id}:\n\n{text}\n\nThe port and domain files it names:\n\n{}\n\
-         Its numbered decisions: {}.\n\nAnswer with:\n\
+         Its behaviour decisions, the only ones to write scenarios for: {}.\n\nAnswer with:\n\
          {{\"adr\":\"{adr_id}\",\"feature\":\"<short name>\",\"description\":\"<one line>\",\
          \"universal\":[\"§n\" for each decision that states a rule over all inputs],\
          \"specs\":[{{\"id\":\"S01\",\"decision\":[\"§1\"],\"kind\":\"example|negative|property\",\

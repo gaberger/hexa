@@ -147,13 +147,20 @@ pub enum AdrAction {
         #[arg(long = "stub-orphans")]
         stub_orphans: bool,
     },
-    /// Set an ADR to Accepted (the decision is approved).
+    /// Set an ADR to Accepted (the decision is approved). The note under the
+    /// status names the person (HEXA_PERSON, else `git config hexa.person`),
+    /// who recorded it (git user.name) and through what (claude-code,
+    /// terminal or other); refused with `person_unknown` when no person is
+    /// named (ADR-2612011643 §4)
     Accept {
         /// ADR id (e.g. ADR-2026-06-05-1200 or 2606051200)
         adr_id: String,
-        /// Why: one line, recorded under the status. Required — a placeholder would record a decision nobody explained.
+        /// Why: one line, recorded under the status with the person. Required — a placeholder would record a decision nobody explained.
         #[arg(long, short)]
         rationale: String,
+        /// Who accepts; defaults to HEXA_PERSON, then `git config hexa.person` (ADR-2612011643 §4)
+        #[arg(long)]
+        by: Option<String>,
     },
     /// Set an ADR to Completed — GATED on its workplan being reconciled done.
     ///
@@ -218,8 +225,8 @@ pub async fn run(action: AdrAction) -> anyhow::Result<()> {
         AdrAction::List => list().await,
         AdrAction::Gates { ci, dry_run, record_built } => run_gates(ci, dry_run, record_built).await,
         AdrAction::Board { json, text, html, also, product, strict } => board::run(json, text, html, also, product, strict).await,
-        AdrAction::Accept { adr_id, rationale } => {
-            set_adr_status(&adr_id, "Accepted", None, &rationale).await?;
+        AdrAction::Accept { adr_id, rationale, by } => {
+            accept_adr(&adr_id, &rationale, by.as_deref()).await?;
             remember_accepted(&adr_id)
         }
         AdrAction::Complete { adr_id, rationale, force } => complete_adr(&adr_id, &rationale, force).await,
@@ -414,6 +421,36 @@ pub(crate) async fn set_adr_status(
     superseded_by: Option<&str>,
     rationale: &str,
 ) -> anyhow::Result<()> {
+    transition(adr_id, new_status, superseded_by, rationale, None)
+}
+
+/// `hexa adr accept <ADR> --rationale <why>` (ADR-2612011643 §4): a person
+/// accepts, and the note under the status gives the reason and names them,
+/// who recorded it and through what. Refused, before anything is written,
+/// for a blank reason, and with `person_unknown` when neither HEXA_PERSON nor
+/// `git config hexa.person` names a person.
+async fn accept_adr(adr_id: &str, rationale: &str, by: Option<&str>) -> anyhow::Result<()> {
+    let rationale = rationale.trim();
+    if rationale.is_empty() {
+        anyhow::bail!("give the reason: --rationale \"<why {adr_id} is Accepted>\" — it is recorded under the status");
+    }
+    let root = std::env::current_dir()?;
+    let Some(who) = crate::commands::spec_ledger::acceptance_by(&root, by)? else {
+        crate::commands::spec_ledger::refuse_person_unknown(&format!("hexa adr accept {adr_id} --rationale \"<why>\""))
+    };
+    let note = format!("{rationale} ({})", who.words());
+    transition(adr_id, "Accepted", None, &note, Some(&who.to_json()))
+}
+
+/// The transition behind `set_adr_status` and `accept_adr`. `accepted` is the
+/// acceptance record, printed as JSON when stdout is not a terminal.
+fn transition(
+    adr_id: &str,
+    new_status: &str,
+    superseded_by: Option<&str>,
+    rationale: &str,
+    accepted: Option<&serde_json::Value>,
+) -> anyhow::Result<()> {
     let path = find_adr_file(adr_id)?;
     let content = std::fs::read_to_string(&path)?;
     let old = parse_adr_status(&content).to_string();
@@ -440,6 +477,12 @@ pub(crate) async fn set_adr_status(
     }
     println!("  {} (recorded under the status)", rationale.dimmed());
     println!("  {} file updated (uncommitted — commit to record the transition in history)", "\u{2192}".dimmed());
+    if let Some(record) = accepted {
+        use std::io::IsTerminal;
+        if !std::io::stdout().is_terminal() {
+            println!("{}", serde_json::json!({ "ok": true, "adr": canonical_adr_id(adr_id), "file": id, "status": new_status, "accepted": record }));
+        }
+    }
     Ok(())
 }
 

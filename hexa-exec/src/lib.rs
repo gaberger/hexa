@@ -149,6 +149,13 @@ pub async fn generate_spec_tests(
 }
 
 /// The memory store, wired: `memory.jsonl` files under the project or `~/.hexa`.
+/// Pin the project memory store to `dir` for the rest of this process: the session's work
+/// checkout (ADR-2612011643 decision 2). The composition root's face of
+/// `local_store::pin_memory_project`, so a primary adapter never reaches the store directly.
+pub fn pin_memory_project(dir: std::path::PathBuf) {
+    local_store::pin_memory_project(dir);
+}
+
 pub fn memory() -> impl ports::MemoryStore {
     local_store::LocalMemory
 }

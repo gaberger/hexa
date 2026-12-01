@@ -38,7 +38,11 @@ pub struct RunRecord {
     pub started: String,
     /// `None` while the run is in progress.
     pub ended: Option<String>,
-    /// `running|passed|failed|killed|abandoned|unknown`
+    /// `running|passed|failed|killed|abandoned|unknown`; a registered task's
+    /// record closes with the task's own outcome label (`passed (<n> passed)`,
+    /// `done (uncounted)`, `failed`, `killed`) or `released` (ADR-2612011643
+    /// §5). `abandoned` is never written for a task: it is what a reader says
+    /// of a record whose process died without an outcome.
     pub outcome: String,
     pub commit: Option<String>,
     pub worktree: Option<String>,
@@ -335,6 +339,18 @@ pub fn begin_for_task_in(
     Ok(rec.id)
 }
 
+/// The outcome a task's run record closes with (ADR-2612011643 §5): the
+/// task's own outcome when it has one; `released` for a task freed by
+/// `hexa agent release`, so `hexa status` lists it as released and never as
+/// abandoned; `abandoned` only for a task closed with neither.
+pub fn task_run_outcome(outcome: Option<&str>, released: bool) -> &str {
+    match outcome {
+        Some(o) => o,
+        None if released => "released",
+        None => "abandoned",
+    }
+}
+
 /// Close the record of a task with its outcome and commit. Errs when the record
 /// is missing or cannot be read: the caller says so, it does not pretend.
 pub fn close_task_run(id: &str, outcome: &str, commit: Option<&str>) -> Result<(), String> {
@@ -530,6 +546,20 @@ mod tests {
         let all = read_all(d.path()).unwrap();
         assert_eq!(all.records.len(), 1, "one run, one record");
         assert_eq!(all.records[0].outcome, "passed");
+    }
+
+    #[test]
+    fn a_released_task_record_closes_released_and_reads_released_not_abandoned() {
+        assert_eq!(task_run_outcome(None, true), "released");
+        assert_eq!(task_run_outcome(Some("done (uncounted)"), false), "done (uncounted)");
+        assert_eq!(task_run_outcome(None, false), "abandoned");
+        let d = tmp();
+        let id = begin_for_task_in(d.path(), "task-1", "T-rel", Some("true"), None).unwrap();
+        close_task_run_in(d.path(), &id, task_run_outcome(None, true), None).unwrap();
+        let r = read_one(d.path(), &id).unwrap();
+        assert!(r.ended.is_some());
+        // Its process is long gone; an ended record is read by its own outcome.
+        assert_eq!(effective_state(&r, &|_, _| false), "released");
     }
 
     #[test]

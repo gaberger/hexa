@@ -1576,7 +1576,7 @@ fn act(
             &format!("supervise({adr}): accept it on the owner's delegation"),
             |wt| {
                 require(
-                    hexa(ctx, wt, &["adr", "accept", adr, "-r", reason], deadline),
+                    hexa(ctx, wt, &["adr", "accept", adr, "-r", reason, "--by", SUPERVISOR_NAME], deadline),
                     "hexa adr accept",
                 )
             },

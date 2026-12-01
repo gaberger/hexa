@@ -339,6 +339,8 @@ ADRs are history and are not checked.")]
     },
     /// Where am I: the loop, what is in flight in this repo (--all: every project), and the next step. JSON when piped
     Status(commands::status::StatusArgs),
+    /// What the verbs a runner drives the work with take, write and answer, as JSON (ADR-2612011643)
+    Describe,
     /// The open work and the command that closes each item: uncommitted files, commits not pushed, tasks not done, branches not on main, worktrees to remove, plans never planned, the ADR not closed (ADR-2611161800)
     Finish(commands::finish::FinishArgs),
     /// The task ledger: register a task and the paths it may edit, report it done, list and release (JSON when piped)
@@ -624,6 +626,7 @@ async fn run() -> anyhow::Result<()> {
         Commands::Skill { action } => commands::skill::run(action).await,
         Commands::Assets { action } => commands::assets_cmd::run(action).await,
         Commands::Status(args) => status::run(args).await,
+        Commands::Describe => commands::describe::run(),
         Commands::Finish(args) => commands::finish::run(args).await,
         Commands::Agent { action } => commands::agent::run(action).await,
         Commands::Docs { action } => commands::docs::run(action).await,
