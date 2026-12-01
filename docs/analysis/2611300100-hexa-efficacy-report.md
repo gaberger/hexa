@@ -16,13 +16,13 @@ The same model, prompt, starting repository, turn cap and budget, with hexa inst
 
 | Layer | Question | How | Status |
 |---|---|---|---|
-| Guards | Do the hooks, the grade and the commit gate catch what they claim? | Known-bad and known-good actions, no model (`scripts/benchmark-guards.py`) | **Measured here** |
+| Guards | Do the hooks, the grade and the commit gate catch what they claim? | Known-bad and known-good actions, no model (`hexa eval guards`) | **Measured here** |
 | Use | Does a model use hexa's verbs, and does it route around refusals? | `hexa eval run` over `evals/hexa-usage/` (ADR-2611160910) | Measured 2026-11-16, read here |
 | Outcome | Is the code more correct and better-architected, at what cost? | Same tasks, hexa arm vs bare arm, hidden tests, repeats, noise floor (ADR-2611300030) | **Designed, pilot ready, not run** |
 
 ## 1. The guards, measured
 
-Each case runs against a fresh copy of the `shelf` fixture (`evals/hexa-usage/feature-with-gate/fixture`) with `hexa init` run. The expected verdict for each case was written from CLAUDE.md, AGENTS.md and ADR-2611160730 before it ran. Every architecture mutation compiles, so each is a change an agent could really make. Full results: `evals/hexa-efficacy/guards-baseline-2611300100.json`.
+Each case runs against a fresh copy of the `shelf` fixture (`evals/hexa-usage/feature-with-gate/fixture`) with `hexa init` run. The expected verdict for each case was written from CLAUDE.md, AGENTS.md and ADR-2611160730 before it ran. Every architecture mutation compiles, so each is a change an agent could really make. Run it with `hexa eval guards`; it spends nothing, and `--exit-code` fails on any case that moves from the committed baseline, `evals/hexa-efficacy/guards-baseline-2611300100.json`. The first measurement was a Python script; `hexa eval guards` reproduces its 39 of 42 exactly.
 
 | Group | Cases | As documented | Missed |
 |---|---|---|---|
@@ -112,7 +112,7 @@ In the result files from that attempt, each run that never started has `outcome:
 
 ## Files
 
-- `docs/adrs/ADR-2611300030-an-efficacy-eval-compares-hexa-with-the-bare-agent.md` and `docs/specs/ADR-2611300030.json` (17 scenarios, not accepted)
+- `docs/adrs/ADR-2611300030-an-efficacy-eval-compares-hexa-with-the-bare-agent.md` and `docs/specs/ADR-2611300030.json` (21 scenarios, accepted, with 21 sealed tests in `hexa-cli/tests/adr_2611300030_spec.rs`)
 - `evals/hexa-efficacy/pilot/`: the two tasks, in both arms
-- `evals/hexa-efficacy/guards-baseline-2611300100.json`: every guard case and its result
-- `scripts/benchmark-guards.py`: the guard benchmark (to become `hexa eval guards`)
+- `evals/hexa-efficacy/guards-baseline-2611300100.json`: every guard case and its verdict, written by `hexa eval guards --write-baseline`
+- `hexa-cli/assets/eval/guards-corpus.json`: the guard corpus, built into `hexa eval guards`
