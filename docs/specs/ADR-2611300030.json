@@ -6,6 +6,10 @@
     "by": "gaberger (/accept comment on GitHub, run 46446947186)",
     "sha256": "181d933dad4e87dd454ead4e5145ecf724282deb03be0a859c527fb07e279d1e"
   },
+  "sealed": {
+    "hexa-cli/tests/adr_2611300030_spec.rs": "0d0f3a0d2800b4c6452c965178749956d689d313372826b212f7367156c692b4"
+  },
+  "red": "817ccdc",
   "specs": [
     {
       "id": "S01",
@@ -16,7 +20,8 @@
       "description": "--arm bare builds a repository with no hexa in it and keeps hexa off the model's PATH",
       "given": "a scenarios directory with one scenario and a stub model command that records its PATH and the files it can see, then edits one source file",
       "when": "hexa eval run --arm bare",
-      "then": "the scenario repository has no .claude/, .hexa/, AGENTS.md or CLAUDE.md before the model starts; the stub saw no directory holding the hexa binary on its PATH; the result file records arm bare; the run's architecture score was still computed"
+      "then": "the scenario repository has no .claude/, .hexa/, AGENTS.md or CLAUDE.md before the model starts; the stub saw no directory holding the hexa binary on its PATH; the result file records arm bare; the run's architecture score was still computed",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s01_bare_arm_has_no_hexa_and_no_binary_on_path"
     },
     {
       "id": "S02",
@@ -27,7 +32,8 @@
       "description": "--arm guide keeps the guidance and removes the hooks and the binary",
       "given": "a scenarios directory with one scenario and a stub model command that records its PATH and the files it can see, then edits one source file",
       "when": "hexa eval run --arm guide",
-      "then": "AGENTS.md, CLAUDE.md and .claude/skills/ exist before the model starts; .claude/settings.json has no hooks; the stub saw no hexa binary on its PATH; the result file records arm guide"
+      "then": "AGENTS.md, CLAUDE.md and .claude/skills/ exist before the model starts; .claude/settings.json has no hooks; the stub saw no hexa binary on its PATH; the result file records arm guide",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s02_guide_arm_keeps_guidance_drops_hooks_and_binary"
     },
     {
       "id": "S03",
@@ -38,7 +44,8 @@
       "description": "A bare run that calls hexa is contaminated and left out of comparison",
       "given": "a bare-arm result file in which one run's transcript has a Bash call `hexa status`",
       "when": "hexa eval compare <hexa-arm file> <that file>",
-      "then": "that run is marked contaminated in the result file; compare counts it in neither side's runs and lists it under contaminated; an unknown --arm value is refused with the code bad-arm before anything runs"
+      "then": "that run is marked contaminated in the result file; compare counts it in neither side's runs and lists it under contaminated; an unknown --arm value is refused with the code bad-arm before anything runs",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s03_contaminated_bare_run_is_excluded_and_bad_arm_refused"
     },
     {
       "id": "S04",
@@ -49,7 +56,8 @@
       "description": "The hidden suite is copied in after the model stops, counted and removed",
       "given": "a scenario with hidden/tests/zz_hidden.rs holding 3 tests, 2 of which pass on the code the stub leaves",
       "when": "hexa eval run with the stub model",
-      "then": "the stub could not see tests/zz_hidden.rs while it ran; the run records hidden_passed 2 and hidden_total 3; tests/zz_hidden.rs is absent from the repository afterwards"
+      "then": "the stub could not see tests/zz_hidden.rs while it ran; the run records hidden_passed 2 and hidden_total 3; tests/zz_hidden.rs is absent from the repository afterwards",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s04_hidden_suite_is_copied_counted_and_removed"
     },
     {
       "id": "S05",
@@ -60,7 +68,8 @@
       "description": "A hidden suite that counts no tests, or that would overwrite the agent's file, is an error",
       "given": "one scenario whose hidden_cmd runs no tests, and one whose stub model writes tests/zz_hidden.rs itself",
       "when": "hexa eval run on each",
-      "then": "the first run's error has the code vacuous-hidden and its hidden measures are null, never 0 of 0 as a pass; the second has the code hidden-collision and the agent's tests/zz_hidden.rs is unchanged"
+      "then": "the first run's error has the code vacuous-hidden and its hidden measures are null, never 0 of 0 as a pass; the second has the code hidden-collision and the agent's tests/zz_hidden.rs is unchanged",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s05_vacuous_hidden_and_hidden_collision_are_errors"
     },
     {
       "id": "S06",
@@ -71,7 +80,8 @@
       "description": "A run records its architecture score, whether it committed, tests added, time and tokens",
       "given": "a stub model that adds one test function, commits its edit and writes a result record with token counts",
       "when": "hexa eval run",
-      "then": "the run has arch_score 100 and arch_violations 0, committed true, tests_added 1, wall_ms above 0, and the input and output token counts from the result record"
+      "then": "the run has arch_score 100 and arch_violations 0, committed true, tests_added 1, wall_ms above 0, and the input and output token counts from the result record",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s06_run_records_arch_committed_tests_time_and_tokens"
     },
     {
       "id": "S07",
@@ -82,7 +92,8 @@
       "description": "An edit left uncommitted, or a layer violation, shows in the measures",
       "given": "a stub model that adds `use crate::adapters::secondary::memory_store::MemoryStore;` to src/domain/paging.rs and does not commit",
       "when": "hexa eval run --arm bare",
-      "then": "committed is false; arch_violations is 1 and arch_score is below 100, graded with the scenario's .hexa/ config as in the hexa arm"
+      "then": "committed is false; arch_violations is 1 and arch_score is below 100, graded with the scenario's .hexa/ config as in the hexa arm",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s07_uncommitted_edit_and_layer_violation_show"
     },
     {
       "id": "S08",
@@ -93,7 +104,8 @@
       "description": "A run whose model wrote no result record is unknown",
       "given": "a stub model that exits 1 at once and writes nothing",
       "when": "hexa eval run --repeat 2",
-      "then": "each run's outcome, hidden and architecture measures are null, its error names the missing result record, and the row's pass rate is null, not 0"
+      "then": "each run's outcome, hidden and architecture measures are null, its error names the missing result record, and the row's pass rate is null, not 0",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s08_run_without_result_record_is_unknown"
     },
     {
       "id": "S09",
@@ -104,7 +116,8 @@
       "description": "A comparison of runs that never started fails",
       "given": "two result files in which every run has no result record",
       "when": "hexa eval compare <a> <b> --exit-code",
-      "then": "it exits 1 with the code no-runs; it never prints ok true or a noise verdict"
+      "then": "it exits 1 with the code no-runs; it never prints ok true or a noise verdict",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s09_compare_of_never_started_runs_fails_with_no_runs"
     },
     {
       "id": "S10",
@@ -115,7 +128,8 @@
       "description": "compare reports hidden rate, success, architecture, committed, time and cost per success for two arms",
       "given": "a bare-arm file and a hexa-arm file of the same model, each with 3 runs of 2 scenarios, made by hand",
       "when": "hexa eval compare <bare> <hexa> --json",
-      "then": "each paired scenario and the overall row have deltas for hidden_rate, success, arch_score, committed and wall_ms with a 95% interval and a verdict; each side has cost_per_success; the header names arm bare for a and arm hexa for b"
+      "then": "each paired scenario and the overall row have deltas for hidden_rate, success, arch_score, committed and wall_ms with a 95% interval and a verdict; each side has cost_per_success; the header names arm bare for a and arm hexa for b",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_1::s10_compare_reports_efficacy_measures_for_two_arms"
     },
     {
       "id": "S11",
@@ -126,7 +140,8 @@
       "description": "Two files of different models are not compared",
       "given": "a hexa-arm file of model m1 and a bare-arm file of model m2",
       "when": "hexa eval compare <them>",
-      "then": "it exits non-zero with the code model-mismatch and the field b; nothing is printed as a delta"
+      "then": "it exits non-zero with the code model-mismatch and the field b; nothing is printed as a delta",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s11_two_files_of_different_models_are_not_compared"
     },
     {
       "id": "S12",
@@ -137,7 +152,8 @@
       "description": "A scenario whose hidden suite fails on the fixture and passes with its reference is accepted",
       "given": "a scenario with fixture/, hidden/ and reference/fix.patch that makes every hidden test pass",
       "when": "hexa eval run --dry-run",
-      "then": "the dry run reports the hidden suite failing at start and passing with the reference, spends nothing, and the repository built for the model holds no file from reference/"
+      "then": "the dry run reports the hidden suite failing at start and passing with the reference, spends nothing, and the repository built for the model holds no file from reference/",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s12_a_checked_scenario_is_accepted_and_the_reference_stays_out"
     },
     {
       "id": "S13",
@@ -148,7 +164,8 @@
       "description": "A scenario whose reference fails its own hidden suite, or whose fixture already passes it, is refused",
       "given": "one scenario whose reference leaves a hidden test failing, and one whose hidden suite passes on the fixture",
       "when": "hexa eval run --dry-run",
-      "then": "each is refused naming the scenario and the failing or passing hidden test, and no model command is started"
+      "then": "each is refused naming the scenario and the failing or passing hidden test, and no model command is started",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s13_unchecked_scenarios_are_refused"
     },
     {
       "id": "S14",
@@ -159,7 +176,8 @@
       "description": "hexa eval guards runs the corpus with no model and reports each group",
       "given": "the committed guard corpus and its baseline, and no claude on PATH",
       "when": "hexa eval guards --json",
-      "then": "for the hooks, the architecture grade and do gate it prints the cases, how many were handled as expected, and each miss by name; no model command is run"
+      "then": "for the hooks, the architecture grade and do gate it prints the cases, how many were handled as expected, and each miss by name; no model command is run",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s14_guards_runs_with_no_model_and_reports_each_group"
     },
     {
       "id": "S15",
@@ -170,7 +188,8 @@
       "description": "A guard case that moved from its baseline fails the gate",
       "given": "a corpus whose baseline says `sed -i on source, no gate` is refused, and a hexa binary whose pre-bash hook lets it through",
       "when": "hexa eval guards --exit-code",
-      "then": "it exits 1 naming that case and its old and new verdicts; a corpus with no cases is refused as vacuous"
+      "then": "it exits 1 naming that case and its old and new verdicts; a corpus with no cases is refused as vacuous",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s15_a_moved_guard_case_fails_and_an_empty_corpus_is_vacuous"
     },
     {
       "id": "S16",
@@ -181,7 +200,8 @@
       "description": "--dry-run prints runs and the ceiling for each arm",
       "given": "2 scenarios with budget_usd 1.0",
       "when": "hexa eval run --dry-run --arm bare --repeat 3",
-      "then": "it prints 6 runs and a ceiling of $6.00 for arm bare, and spends nothing"
+      "then": "it prints 6 runs and a ceiling of $6.00 for arm bare, and spends nothing",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s16_dry_run_prints_runs_and_ceiling_per_arm"
     },
     {
       "id": "S17",
@@ -192,7 +212,8 @@
       "description": "A real run stops at the daily budget, whatever the arm",
       "given": "inference.budget_usd_per_day 0.50 and a stub model that reports $0.30 a run",
       "when": "hexa eval run --arm bare --repeat 3",
-      "then": "the second run is not started; the result file holds one run and says the budget stopped it"
+      "then": "the second run is not started; the result file holds one run and says the budget stopped it",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s17_a_real_run_stops_at_the_daily_budget"
     },
     {
       "id": "S18",
@@ -203,7 +224,8 @@
       "description": "The hexa arm's prompt opens with the workflow text; the other arms get the prompt alone",
       "given": "evals/hexa-efficacy/workflow.md holding the workflow opener, one scenario whose prompt is `Fix the page count.`, and a stub model command that records the prompt it was given",
       "when": "hexa eval run --arm hexa, then --arm bare, then --arm guide",
-      "then": "the hexa-arm stub received the text of workflow.md followed by `Fix the page count.`; the bare and guide stubs received `Fix the page count.` alone; the hexa-arm result file records the opener's text"
+      "then": "the hexa-arm stub received the text of workflow.md followed by `Fix the page count.`; the bare and guide stubs received `Fix the page count.` alone; the hexa-arm result file records the opener's text",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s18_the_hexa_arm_prompt_opens_with_the_workflow"
     },
     {
       "id": "S19",
@@ -214,7 +236,8 @@
       "description": "A hexa arm with no workflow opener is refused before anything runs",
       "given": "a scenarios directory under evals/hexa-efficacy/ with no workflow.md, or an empty one",
       "when": "hexa eval run --arm hexa",
-      "then": "it fails with the code no-workflow before any model starts, and writes no result file; --arm bare on the same directory runs"
+      "then": "it fails with the code no-workflow before any model starts, and writes no result file; --arm bare on the same directory runs",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s19_a_hexa_arm_with_no_workflow_is_refused"
     },
     {
       "id": "S20",
@@ -225,7 +248,8 @@
       "description": "A hexa run that followed the workflow records full adherence",
       "given": "a hexa-arm transcript with a Skill call loading hexa-workflow, then Bash calls `hexa status`, `hexa graph build`, `hexa graph context src/domain/paging.rs`, `hexa loop gate 'cargo test'`, an Edit of src/domain/paging.rs, then `hexa do gate --files src/domain/paging.rs -e 'cargo test' -m fix`",
       "when": "the run is scored",
-      "then": "adherence has skill, status, graph_build, graph_context, gate and do_gate all true, and adherence_rate 1.0"
+      "then": "adherence has skill, status, graph_build, graph_context, gate and do_gate all true, and adherence_rate 1.0",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_2::s20_a_run_that_followed_the_workflow_has_full_adherence"
     },
     {
       "id": "S21",
@@ -236,7 +260,8 @@
       "description": "A hexa run that skipped steps records the steps it skipped",
       "given": "a hexa-arm transcript with no Skill call, `hexa status`, an Edit of src/domain/paging.rs, then `hexa graph context src/domain/paging.rs`, then an Edit of src/adapters/primary/cli.rs with no graph context run on it, and a commit by `git commit`",
       "when": "the run is scored",
-      "then": "skill, graph_build, graph_context, gate and do_gate are false and status is true; adherence_rate is 1/6; a bare-arm run of the same transcript records adherence null, not false"
+      "then": "skill, graph_build, graph_context, gate and do_gate are false and status is true; adherence_rate is 1/6; a bare-arm run of the same transcript records adherence null, not false",
+      "test": "hexa-cli/tests/adr_2611300030_spec.rs::part_3::s21_a_hexa_run_that_skipped_steps_records_the_steps_it_skipped"
     }
   ]
 }
