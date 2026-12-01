@@ -2507,6 +2507,9 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
                 none += 1;
                 println!("  {} {} — records no gate", "\u{25cb}".dimmed(), name);
             }
+            Verdict::Partial { reason } => {
+                println!("  {} {} — partial (declared): {}", "\u{25d0}".yellow(), name, reason);
+            }
         }
     }
     let declaration = declaration_errors(&unbuilt, &gated);
