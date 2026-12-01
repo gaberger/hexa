@@ -8,6 +8,7 @@ date: 2026-10-16
 **Status:** Accepted
 **Date:** 2026-10-16
 **Drivers:** weave and hexa were scored against Anthropic's *The AI-native SDLC playbook* (https://claude.com/resources/articles/the-ai-native-sdlc-playbook). One of the five largest gaps it found was that hexa's frontier delegate runs `claude -p --dangerously-skip-permissions` in the operator's repository on every call. Its "edit only this file" is prompt text, and the commit sweeps in files that were already dirty in the target's package. weave's decision 0253 (Accepted 2026-10-16) puts a managed-settings floor with bypass mode disabled on every fleet host, and that floor would stop every hexa run until hexa stops depending on bypass. The operator said "yes" to filing these gaps, then "do it": accepted 2026-10-16 with the recommended answers.
+**Built:** decisions 1 and 2 on 2026-12-01, red at `35e0a3a`, green at `dae6b04`: every `claude -p` call takes a `Scope` (`hexa-exec/src/ports.rs`) and runs under `--permission-mode dontAsk` with `--tools` and `--allowedTools` built from it; no call passes `--dangerously-skip-permissions`. Harden's reviewers, build's designs, critiques and synthesis run as `Review`; build's agent, harden's fixes and `do run` run as `Edit`, with harden's regression test named before the call; the claude-code inference adapter runs as a completion. An edit writes its ticket under `.git/hexa/runs/` and sets `HEXA_RUN_ID` and `HEXA_TARGET_FILE`, and the ticket is removed after a pass, a failure or a timeout. A CLI whose `--help` lists no `dontAsk` is refused before any call. Decisions 3 and 4 are held by ADR-2611160730 §1 and §2 (strays restored, dirty riders refused unless `--include-dirty`). Decision 5 stays for a later ADR, as it says. 9 gate tests.
 
 ## Context
 
@@ -182,3 +183,7 @@ Accepted 2026-10-16 by the operator ("do it": the recommended answers).
    repository's hooks. `dontAsk` with explicit `--tools` and `--allowedTools` keeps them.
 2. **Reverting §4's commit-gap fix: refuse with a message.** There is no `--include-dirty` flag. An uncommitted file
    the evidence depends on is named, and the operator commits it.
+
+## Gate
+
+`cargo test -p hexa-exec --test delegate_scope`: the flags of a completion, a review and an edit; no skipped permissions and the prompt ahead of the variadic flags; the edit's ticket and variables, and the ticket gone after a pass, a failure and a timeout; no ticket for a read; a CLI without `dontAsk` refused with the version it needs; and build reading while it designs and editing only its target (decisions 1 and 2).
