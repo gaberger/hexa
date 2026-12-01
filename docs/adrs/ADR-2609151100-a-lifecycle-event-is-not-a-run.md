@@ -13,6 +13,7 @@ modules: []
 
 **Status:** Accepted
 **Date:** 2026-09-15
+**Built:** decisions 1 to 3 on 2026-09-15, `293af9c`, through `hexa do run`: `runs_from_rows`, `summary_of` and `runs_feed_tests` in `hexa-exec/src/direct_exec.rs`. The gate below was recorded on 2026-12-01; at `ad6467a` it runs 4 tests, all passing.
 **Drivers:** `hexa do runs` reported 62 runs, 5 passed, 57 failed, 8% pass. Five runs had ever happened, and all five passed.
 
 ## Context
@@ -73,3 +74,7 @@ the hook rows already written do not go away.
 - ADR-2026-06-04-1740 — the direct executor and its runs feed.
 - ADR-2609132122 — a recorded gate is run or it is prose.
 - `CLAUDE.md` § Key lessons — "A gate that degrades silently is worse than no gate."
+
+## Gate
+
+`cargo test -p hexa-exec --lib runs_feed_tests`: a mixed log of run rows and subagent lifecycle rows, where the lifecycle rows add nothing to the list, the summary or the display ids (decisions 1 to 3).

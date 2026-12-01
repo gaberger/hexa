@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-12
+**Built:** decisions 1 to 4 on 2026-12-01, on `claude/project-thread-c0n7ic`. Red at `02a1433`: 7 tests in `hexa-exec/tests/build_must_prove_it_built.rs` each failing on its assertion. Green at `40d3dca`: the tree fingerprint around the build agent, `MIN_SPEC_CHARS`, `build_verdict` in the summary line, and the fatal empty commit; 7 passed, with the older build tests (19) still passing.
 **Drivers:** a `hexa build` run on an existing green repository reported `✓ 3 designs → 3 critiques → spec 53ch → build GREEN` having changed not one file. The gate passed because it was already passing. Observed on blacksheep (github.com/gaberger — the Diffy re-implementation), phase 2, 2026-09-12.
 
 ## Context
@@ -94,3 +95,6 @@ No test holds any of the four yet.
 
 **Remaining work**, to queue: everything under Implementation. That is the tree fingerprint around the build agent, `MIN_SPEC_CHARS`, the file count in the summary line, the fatal empty commit, and the three stub tests.
 
+## Gate
+
+`cargo test -p hexa-exec --test build_must_prove_it_built`: a build that changed no files, or edited and reverted, is not green (decision 1); a 53-character spec fails before the build agent runs (decision 2); the verdict counts the files changed (decision 3); and a green gate with nothing to commit fails the run (decision 4).
