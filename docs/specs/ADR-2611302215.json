@@ -15,7 +15,7 @@
     "sha256": "80460bdbd27d93bdb9a3d2185b32003d169cdc0bb9309452909c64e428855e88"
   },
   "sealed": {
-    "hexa-core/tests/adr_2611302215_spec.rs": "a7b08acff525bdbde4338d1877763068f332dd5a71c683f0dec30a83d3f89a41"
+    "hexa-core/tests/adr_2611302215_spec.rs": "2a0713f914d7b4be861124f5508f698b5d57001da61920f831c577b69c44c94b"
   },
   "red": "94263a7",
   "specs": [
@@ -421,6 +421,17 @@
       "then": "both calls return equal results",
       "test": "hexa-core/tests/adr_2611302215_spec.rs::part_4::s31_judgement_functions_are_deterministic",
       "red": "94263a7"
+    }
+  ],
+  "amendments": [
+    {
+      "at": "2026-12-01T12:51:30.414750335+00:00",
+      "base_commit": "94263a782431021a6c778b2035988c1e2d6e05dc",
+      "by": "gary (run by Claude on gary's instruction, PR #110 thread)",
+      "file": "hexa-core/tests/adr_2611302215_spec.rs",
+      "from": "a7b08acff525bdbde4338d1877763068f332dd5a71c683f0dec30a83d3f89a41",
+      "reason": "§6 amended 2026-12-01: S26 now requires ADR-2611291346 among eleven pinned ids",
+      "to": "2a0713f914d7b4be861124f5508f698b5d57001da61920f831c577b69c44c94b"
     }
   ]
 }
