@@ -29,6 +29,40 @@ pub struct DecisionRef {
     pub paths: Vec<String>,
 }
 
+impl DecisionRef {
+    /// The kind tag this decision's bold lead ends with, `process` or
+    /// `constraint`; `None` for a behaviour decision (ADR-2612011643 §1).
+    pub fn kind_tag(&self) -> Option<&'static str> {
+        kind_tag(&self.text)
+    }
+
+    /// A behaviour decision: one with no kind tag. Only these become scenarios.
+    pub fn is_behaviour(&self) -> bool {
+        self.kind_tag().is_none()
+    }
+}
+
+/// The kind tags a decision's bold lead may end with (ADR-2612011643 §1):
+/// `process` for a step people or runners take, `constraint` for a rule on
+/// later decisions. A decision with neither is behaviour.
+pub const KIND_TAGS: &[&str] = &["process", "constraint"];
+
+/// The kind tag a decision's bold lead ends with:
+/// `1. **Measure the results (process).** …` gives `process`. `None` when the
+/// lead has no tag, or the decision has no bold lead, which is behaviour.
+/// Takes the decision's text with or without its `n. ` number.
+pub fn kind_tag(decision_text: &str) -> Option<&'static str> {
+    let text = decision_text.trim_start();
+    let body = match text.split_once(". ") {
+        Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
+        _ => text,
+    };
+    let rest = body.trim_start().strip_prefix("**")?;
+    let (lead, _) = rest.split_once("**")?;
+    let lead = lead.trim().trim_end_matches(['.', ':', ';', '!', '?']).trim_end().to_ascii_lowercase();
+    KIND_TAGS.iter().copied().find(|t| lead.ends_with(&format!("({t})")))
+}
+
 /// Statuses that retire an ADR's decisions (§3).
 pub const RETIRED_STATUSES: &[&str] = &["superseded", "rejected", "deprecated", "abandoned"];
 
@@ -249,6 +283,21 @@ mod tests {
         assert_eq!(d[1].paths, ["b/c.rs", "d/e.rs"], "a span with no / is not a path");
         assert_eq!(d[1].status, "accepted");
         assert!(!d[1].retired);
+    }
+
+    #[test]
+    fn a_kind_tag_ends_the_bold_lead_and_anything_else_is_behaviour() {
+        let adr = "# ADR-8: X\n\n## Decision\n\n1. **Lists ready tasks.** `hexa plan ready`.\n\
+                   2. **Measure the results (process).** A person reruns it.\n\
+                   3. **Later ADRs compare grammars (Constraint)**. A rule.\n\
+                   4. Plain text (process). No bold lead.\n\
+                   5. **A (process) in the middle.** Still behaviour.\n";
+        let d = decisions_of("ADR-8", "Accepted", adr);
+        let kinds: Vec<Option<&str>> = d.iter().map(DecisionRef::kind_tag).collect();
+        assert_eq!(kinds, [None, Some("process"), Some("constraint"), None, None]);
+        assert!(d[0].is_behaviour() && !d[1].is_behaviour());
+        assert_eq!(kind_tag("**Rule (constraint).** Body."), Some("constraint"), "without its number");
+        assert_eq!(kind_tag("**Unclosed (process)."), None, "a lead with no closing ** has no tag");
     }
 
     #[test]
