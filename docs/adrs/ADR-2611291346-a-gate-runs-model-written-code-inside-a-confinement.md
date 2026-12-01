@@ -181,6 +181,8 @@ Running it unconfined exposed one more bug, fixed at `d488e21`: `hexa spec verif
 
 The CI runner then showed the real refusal: `cannot start a process in new namespaces: Permission denied`. `hexa spec verify` confines each test it runs, so the ledger gate running unconfined still left the tests one confinement deep, and this runner refuses a nested user namespace. So, at `91e6ee1`, `hexa adr gates` hands an unconfined gate's command `HEXA_UNCONFINED_BY` with the reason when that command is one hexa invocation and nothing else (any other command, such as ADR-2609132049's `cargo test --workspace`, must leave the tests it runs the usual environment), and a hexa started under it runs its own gates under `none` and prints `runs unconfined: <reason>`. The gates that hexa starts get the allowlisted environment, which leaves the variable out, so the tests themselves still start a confinement and still test it. Inside a confinement the variable lifts nothing, because the kernel's rules on the outer command still hold.
 
+CI's last step, `hexa spec verify --ci`, runs every ADR's sealed tests again, confined, and so failed on this ADR's S11 for the same reason: a test that starts the confinement, inside another. So `hexa spec verify` reads `adr.unconfined` too, and runs a listed ADR's tests without the confinement here, printing that it does and why. It is the owner's same exemption, for the same ADR's tests, not a new one. A remote runner (`test.remote`) is unaffected.
+
 The `.git/hooks` gap stays open.
 
 ## Gate

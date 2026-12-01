@@ -166,6 +166,18 @@ enum Judge {
 pub struct Planned {
     pub cmd: String,
     judge: Judge,
+    /// Why this test runs unconfined, when its project's owner chose that
+    /// for its ADR in `adr.unconfined` (ADR-2611291346): a test that starts
+    /// the confinement itself cannot start inside another.
+    unconfined: Option<String>,
+}
+
+impl Planned {
+    /// This plan, run here without the confinement, for the owner's reason `why`.
+    pub fn unconfined(mut self, why: &str) -> Self {
+        self.unconfined = Some(why.to_string());
+        self
+    }
 }
 
 /// The environment a test runs under. `path_env` and `target_dir` are for a
@@ -230,7 +242,7 @@ pub fn plan_test(root: &Path, r: &str, cfg: &TestConfig, prefix: &str) -> Result
                 return Err(TestRun::NotFound(format!("{} is in no crate's tests/ or src/", t.file)));
             };
             let quoted: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
-            Ok(Planned { cmd: format!("{prefix}cargo {}", quoted.join(" ")), judge: Judge::Cargo { module } })
+            Ok(Planned { cmd: format!("{prefix}cargo {}", quoted.join(" ")), judge: Judge::Cargo { module }, unconfined: None })
         }
         Runner::Vitest => {
             let Some(pkg) = nearest(root, &abs, "package.json") else {
@@ -246,15 +258,15 @@ pub fn plan_test(root: &Path, r: &str, cfg: &TestConfig, prefix: &str) -> Result
                 shell_quote(&in_pkg),
                 shell_quote(&vitest_pattern(&name))
             );
-            Ok(Planned { cmd, judge: Judge::Vitest(name) })
+            Ok(Planned { cmd, judge: Judge::Vitest(name), unconfined: None })
         }
         Runner::Bash => {
             let arg = t.name.as_deref().map(|a| format!(" {}", shell_quote(a))).unwrap_or_default();
-            Ok(Planned { cmd: format!("{prefix}bash {}{arg}", shell_quote(&t.file)), judge: Judge::Script })
+            Ok(Planned { cmd: format!("{prefix}bash {}{arg}", shell_quote(&t.file)), judge: Judge::Script, unconfined: None })
         }
         Runner::Configured(template) => {
             let cmd = fill(&template, &[("file", &t.file), ("name", &name)]);
-            Ok(Planned { cmd: format!("{prefix}{cmd}"), judge: Judge::Counted })
+            Ok(Planned { cmd: format!("{prefix}{cmd}"), judge: Judge::Counted, unconfined: None })
         }
     }
 }
@@ -346,6 +358,7 @@ pub async fn run_plans(dir: &Path, at: Where<'_>, plans: &[Planned]) -> Vec<Test
             let mut out = Vec::with_capacity(plans.len());
             for p in plans {
                 let (ok, text) = match at {
+                    _ if p.unconfined.is_some() => crate::direct_exec::run_evidence_unconfined(&p.cmd, dir, None).await,
                     Where::HereBuildingInto(target) => {
                         crate::direct_exec::run_evidence_writing(&p.cmd, dir, target).await
                     }
@@ -834,6 +847,25 @@ pub async fn gate_patch_remote(
 
 #[cfg(test)]
 mod tests {
+
+    /// A plan its owner marked unconfined runs outside the confinement: it
+    /// may write beyond its checkout, which a confined run may not
+    /// (ADR-2611291346, `adr.unconfined`).
+    #[tokio::test]
+    async fn a_plan_marked_unconfined_runs_outside_the_confinement() {
+        let checkout = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let mark = outside.path().join("reached");
+        let plan = super::Planned {
+            cmd: format!("touch {}", super::shell_quote(&mark.display().to_string())),
+            judge: super::Judge::Script,
+            unconfined: None,
+        }
+        .unconfined("its tests start the confinement");
+        let runs = super::run_plans(checkout.path(), super::Where::Here, &[plan]).await;
+        assert!(matches!(runs[..], [super::TestRun::Passed]), "{runs:?}");
+        assert!(mark.exists(), "the unconfined plan wrote outside its checkout");
+    }
 
     #[test]
     fn a_not_proven_reason_carries_the_lines_that_say_what_was_missing() {

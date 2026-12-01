@@ -2575,7 +2575,7 @@ fn read_unbuilt(root: &std::path::Path) -> hexa_core::ports::gate_ledger::Unbuil
 /// it inside another one, so the person may choose to run it unconfined
 /// (ADR-2611291346, addendum of 2026-11-30). None when the file or key is
 /// absent.
-fn read_unconfined(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+pub(crate) fn read_unconfined(root: &std::path::Path) -> std::collections::BTreeMap<String, String> {
     std::fs::read_to_string(root.join(".hexa/project.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
