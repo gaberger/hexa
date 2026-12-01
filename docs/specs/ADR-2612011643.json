@@ -17,7 +17,7 @@
     "sha256": "bf08682fa5018f49f34c48e5c457b3b31679123b7c19cc6a426542ad3dfe2baa"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2612011643_spec.rs": "8cb29b3aab52bcf4bcec19ebd71789b6d5ac96979cb7150a72378b2ed599e571"
+    "hexa-cli/tests/adr_2612011643_spec.rs": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da"
   },
   "red": "094595b",
   "specs": [
@@ -548,6 +548,17 @@
       "when": "it runs with `--dry-run`",
       "then": "nothing is written; and whenever it fails, the error carries `code`, `hint`, `field` and `retryable`",
       "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_5::s44_new_write_verbs_support_dry_run_and_structured_errors"
+    }
+  ],
+  "amendments": [
+    {
+      "at": "2026-12-01T17:21:35.025932724+00:00",
+      "base_commit": "094595bc295cada7c2bb270cc0b8ba43f4c324d6",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "8cb29b3aab52bcf4bcec19ebd71789b6d5ac96979cb7150a72378b2ed599e571",
+      "reason": "The generated fixtures wrote ADR files to docs/adr; hexa reads docs/adrs (init creates it, adr/mod.rs and loop_cmd.rs read it), so S11, S15, S16 and others failed in setup ('no ADR-... in docs/adrs/') instead of on behaviour. Path only; no assertion or scenario changes.",
+      "to": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da"
     }
   ]
 }

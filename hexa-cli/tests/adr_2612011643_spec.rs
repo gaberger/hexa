@@ -9,7 +9,7 @@ mod part_1 {
     //! the CLI. Where the ADR does not fix a layout or a flag, the guess is held in
     //! one constant or helper below so it can be adjusted in one place:
     //!
-    //! * ADR files live in `docs/adr/ADR-<id>-<slug>.md` (`ADR_DIR`).
+    //! * ADR files live in `docs/adrs/ADR-<id>-<slug>.md` (`ADR_DIR`).
     //! * Spec files live in `.hexa/specs/ADR-<id>.json` (`SPEC_DIR`).
     //! * Session memory is `.hexa/memory.jsonl` in a checkout (ADR §2).
     //! * Output is JSON when stdout is not a terminal (ADR §8).
@@ -23,7 +23,7 @@ mod part_1 {
     use std::process::{Command, Output};
 
     const ADR_ID: &str = "ADR-2612011700";
-    const ADR_DIR: &str = "docs/adr";
+    const ADR_DIR: &str = "docs/adrs";
     const SPEC_DIR: &str = ".hexa/specs";
     const MEMORY: &str = ".hexa/memory.jsonl";
 
@@ -773,7 +773,7 @@ mod part_2 {
             &main,
             &["config", "user.email", "lead@example.invalid"],
         );
-        let adr_dir = main.join("docs").join("adr");
+        let adr_dir = main.join("docs").join("adrs");
         fs::create_dir_all(&adr_dir).unwrap();
         for id in [ADR_A, ADR_B, ADR_C] {
             fs::write(
@@ -1428,7 +1428,7 @@ mod part_2 {
         let adr_file = repo
             .main
             .join("docs")
-            .join("adr")
+            .join("adrs")
             .join(format!("{ADR_A}-scratch.md"));
         fs::write(&adr_file, adr_text(ADR_A, "Proposed")).unwrap();
         git(&repo, &repo.main, &["config", "hexa.person", "Ben"]);
@@ -1647,7 +1647,7 @@ mod part_3 {
     fn seed_adr(r: &Repo, status: &str) -> PathBuf {
         let p = r
             .path()
-            .join("docs/adr")
+            .join("docs/adrs")
             .join(format!("{ADR_ID}-scratch.md"));
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, adr_text(status)).unwrap();
@@ -2328,22 +2328,22 @@ mod part_4 {
 
         write(
             &root,
-            &format!("docs/adr/{ADR_ACCEPTED}.md"),
+            &format!("docs/adrs/{ADR_ACCEPTED}.md"),
             &adr_text(ADR_ACCEPTED, "Accepted"),
         );
         write(
             &root,
-            &format!("docs/adr/{ADR_SEALED}.md"),
+            &format!("docs/adrs/{ADR_SEALED}.md"),
             &adr_text(ADR_SEALED, "Accepted"),
         );
         write(
             &root,
-            &format!("docs/adr/{ADR_PROPOSED}.md"),
+            &format!("docs/adrs/{ADR_PROPOSED}.md"),
             &adr_text(ADR_PROPOSED, "Proposed"),
         );
         write(
             &root,
-            &format!("docs/adr/{ADR_SPEC_PENDING}.md"),
+            &format!("docs/adrs/{ADR_SPEC_PENDING}.md"),
             &adr_text(ADR_SPEC_PENDING, "Accepted"),
         );
 
@@ -3149,7 +3149,7 @@ mod part_5 {
         }
         write(
         d,
-        &format!("docs/adr/{}-test-plan.md", ADR_ID),
+        &format!("docs/adrs/{}-test-plan.md", ADR_ID),
         &format!(
             "# {}: test plan ADR\n\n**Status:** Accepted\n> 2026-12-01 Accepted: test\n**Date:** 2026-12-01\n\n## Context\n\nTest.\n\n## Decision\n\n1. **`hexa plan ready` lists ready tasks.** Text.\n\n## Consequences\n\nNone.\n",
             ADR_ID
