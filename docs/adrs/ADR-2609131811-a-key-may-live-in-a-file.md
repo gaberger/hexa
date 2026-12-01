@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** The registered tt-gptoss endpoint names `TT_STUDIO_GATEWAY_KEY`. That key exists on this machine, in `~/.config/tt-model/gateway.env`, and has all day. hexa reads `std::env::var` and nothing else, so every request went out unauthenticated and came back 401, and the fallback reviewer built this afternoon could not run.
 

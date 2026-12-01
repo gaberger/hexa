@@ -137,6 +137,19 @@
       "ADR-2610161730": "the delegate_scope test its gate names was never written; the delegate allowlist is not built",
       "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet"
     },
+    "partial": {
+      "ADR-2609151930": "items 3 to 5 are not built",
+      "ADR-2609160300": "items 2 and 3 are not built",
+      "ADR-2610092245": "phases 2 and 3 are not built",
+      "ADR-2610221540": "phase 5 (the TypeScript and Go backfill) is not built",
+      "ADR-2611051850": "hexa spec retire and the live subagent run are not built",
+      "ADR-2611152035": "its gate covers section 4 only; the other phases are not proven",
+      "ADR-2611161600": "the re-sealed tests are not built",
+      "ADR-2611161800": "the SubagentStop slice is not built",
+      "ADR-2611161830": "slices 3 and 4 are not built",
+      "ADR-2611191120": "runner_ran is not built",
+      "ADR-2611291346": "decision 7 is not built"
+    },
     "unconfined": {
       "ADR-2611291346": "its tests start the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
       "ADR-2609132049": "cargo test --workspace runs the confinement's own tests, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",

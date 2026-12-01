@@ -45,7 +45,7 @@ fn ledger(body: &str) -> tempfile::TempDir {
         d.path().join("docs/adrs").join(format!("{f}-a-decision.md")),
         format!(
             "---\nid: {f}\nstatus: accepted\ndate: 2027-01-01\n---\n# {f}: A decision\n\n\
-             **Status:** Accepted\n\n## Decision\n\n1. **x**\n\n{body}\n\n## References\n\nnone\n"
+             **Status:** Accepted\n**Built:** in this fixture, so the board reads it as built and its gate is judged as before.\n\n## Decision\n\n1. **x**\n\n{body}\n\n## References\n\nnone\n"
         ),
     )
     .unwrap();

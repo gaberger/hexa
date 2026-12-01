@@ -7,6 +7,7 @@ date: 2026-09-24
 
 **Status:** Accepted
 **Date:** 2026-09-24
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** hexa graded itself **A+, 100/100** while 118 of its 144 Rust files had no layer and no import between its crates was an edge. Once every file was classified and every crate edge resolved, the same tree graded **C, 70** with three real violations. The A+ was a claim about roughly a fifth of the code, printed as a claim about all of it. Asked in review: *how do we ensure other projects are strictly managed this way, if hexa can't keep its own code straight?*
 
 ## Context

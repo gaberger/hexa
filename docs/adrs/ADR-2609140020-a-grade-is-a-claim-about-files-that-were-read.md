@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-14
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** Pointed at a twenty-seven file Python project, hexa 26.9.9 scanned it, parsed none of it, and awarded **A+ — 100/100**. Pointed eight times at one unchanged tangled tree, it reported 2, 3, 4 and 5 cycles.
 
 ## Context

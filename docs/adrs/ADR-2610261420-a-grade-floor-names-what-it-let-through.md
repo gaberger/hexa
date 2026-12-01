@@ -7,6 +7,7 @@ date: 2026-10-26
 
 **Status:** Accepted
 **Date:** 2026-10-26
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** Issue #20. `hexa analyze . --grade A` exited 0 on a tree with a boundary violation. One violation costs 10 points: 100 − 10 = 90, which is an A. The README and getting-started guide showed `--grade A` as the gate, and `hexa scaffold` enforced only the letter, while its own prompt tells the model that "a use case importing an adapter is a failed build here".
 
 ## Context

@@ -7,6 +7,7 @@ date: 2026-09-21
 
 **Status:** Accepted
 **Date:** 2026-09-21
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `hexa init --scaffold --lang ts` shipped a project whose own gate failed. `npm test` ran `tsc && node --test dist/`, and on Node 22 that exits 1 with `Cannot find module …/dist` — the runner tries to load the directory as a module instead of searching it. The scaffold's gate test existed and asserted the right thing; it was skipped unless `HEXA_TEST_NPM=1`, and nothing set it.
 
 ## Context

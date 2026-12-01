@@ -7,6 +7,7 @@ date: 2026-10-30
 
 **Status:** Accepted
 **Date:** 2026-10-30
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** On 2026-10-30, while building strata through hexa, the operator lost track of questions the agent asked at the end of long status replies. They asked for questions to stand out "in another color with background highlights", and for hexa to set that up itself. A Claude Code mod, `question-alert`, was written and validated in the strata session. It shows a yellow band above the prompt when the agent's reply ends with a question, and a "DECISION NEEDED" bar over the question dialog. It exists only in that session's mods folder. Every new hexa user and machine would have to rebuild it by hand.
 
 ## Context

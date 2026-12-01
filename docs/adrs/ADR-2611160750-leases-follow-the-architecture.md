@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-11-16
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** Agents developing in parallel keep overrunning each other. Asked: can hexa use the hexagonal layers to isolate agents, so that work in use cases is kept apart from work in the domain?
 **Supersedes:** none. Builds on the task ledger (`hexa agent register/report/release`, `hexa dev worktree merge-order`) and ADR-2611160730 (compliance by refusal).
 

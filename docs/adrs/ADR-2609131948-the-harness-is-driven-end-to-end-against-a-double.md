@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `adversarial.rs` is 1452 lines and 60 functions with 25 tests, every one of them on a pure function — parsing an envelope, ordering a verdict, rendering a line. Nothing drives `run_review`. Four defects in it shipped today and were caught by a person watching a terminal.
 
 ## Context

@@ -7,6 +7,7 @@ date: 2026-10-26
 
 **Status:** Accepted
 **Date:** 2026-10-26
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** Issue #19. A project's primary adapter imported `crate::usecases` and graded A+ with 0 boundary violations, while the `CLAUDE.md` that `hexa dev init` wrote into that project said "**adapters/primary/** imports from **ports/** only." A user who read the rule and trusted the grade got two answers.
 
 ## Context
