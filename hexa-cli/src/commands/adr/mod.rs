@@ -2306,7 +2306,13 @@ pub(crate) fn failure_tail(out: &str, n: usize) -> String {
     if lines.len() < n {
         return out.to_string();
     }
-    let mut tail = lines[lines.len() - n..].join("\n");
+    let cut = lines.len() - n;
+    // The lines above the tail that name a failure come first, so a long
+    // run's verdict says what failed and not only what passed after it.
+    let named = |l: &&&str| l.contains('\u{2717}') || l.contains(" FAILED") || l.contains("panicked at");
+    let mut kept: Vec<&str> = lines[..cut].iter().filter(named).take(20).copied().collect();
+    kept.extend_from_slice(&lines[cut..]);
+    let mut tail = kept.join("\n");
     tail.push('\n');
     tail
 }
