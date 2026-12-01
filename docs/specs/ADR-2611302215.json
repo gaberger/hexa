@@ -14,6 +14,10 @@
     "by": "gaberger (/accept comment on GitHub, run 46545471029)",
     "sha256": "ef7ffc1026262b4e8048acd52bb97a43acb634351f0edcbed4eb5e381226dfcb"
   },
+  "sealed": {
+    "hexa-core/tests/adr_2611302215_spec.rs": "a7b08acff525bdbde4338d1877763068f332dd5a71c683f0dec30a83d3f89a41"
+  },
+  "red": "94263a7",
   "specs": [
     {
       "id": "S01",
@@ -24,7 +28,8 @@
       "description": "An accepted, passing ADR the board reads as Accepted is turned into a failure naming the remedy",
       "given": "ADR-X has status `accepted`, its judged verdict is Verdict::Passed, adr_board::analyze gives State::Accepted, and adr.partial is empty",
       "when": "hold_to_board(\"ADR-X\", Verdict::Passed, \"accepted\", State::Accepted, &partial) is called",
-      "then": "it returns Verdict::Fails(\"ADR-X's gate passes but the ADR reads as not built: add a **Built:** line (hexa adr gates --record-built), or declare what is not built in adr.partial\")"
+      "then": "it returns Verdict::Fails(\"ADR-X's gate passes but the ADR reads as not built: add a **Built:** line (hexa adr gates --record-built), or declare what is not built in adr.partial\")",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s01_accepted_passing_not_built_fails_with_remedy"
     },
     {
       "id": "S02",
@@ -35,7 +40,8 @@
       "description": "State::Building is held the same as State::Accepted",
       "given": "ADR-X has status `accepted`, verdict Verdict::Passed, board state State::Building, and adr.partial does not name it",
       "when": "hold_to_board is called",
-      "then": "it returns the same Verdict::Fails message as for State::Accepted, and `hexa adr gates` exits non-zero"
+      "then": "it returns the same Verdict::Fails message as for State::Accepted, and `hexa adr gates` exits non-zero",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s02_building_is_held_like_accepted"
     },
     {
       "id": "S03",
@@ -46,7 +52,8 @@
       "description": "A Proposed ADR is not held even when its gate passes and the board reads it as not built",
       "given": "ADR-P has status `proposed`, verdict Verdict::Passed, board state State::Accepted or State::Building",
       "when": "hold_to_board(\"ADR-P\", Verdict::Passed, \"proposed\", state, &partial) is called",
-      "then": "it returns Verdict::Passed, not Fails"
+      "then": "it returns Verdict::Passed, not Fails",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s03_proposed_adr_is_not_held"
     },
     {
       "id": "S04",
@@ -57,7 +64,8 @@
       "description": "Non-Passed verdicts are never changed by holding",
       "given": "ADR-X has status `accepted` and board state State::Accepted, and its verdict is Verdict::Fails(\"gate failed\")",
       "when": "hold_to_board is called",
-      "then": "it returns Verdict::Fails(\"gate failed\") unchanged, not the not-built message"
+      "then": "it returns Verdict::Fails(\"gate failed\") unchanged, not the not-built message",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s04_non_passed_verdict_unchanged"
     },
     {
       "id": "S05",
@@ -68,7 +76,8 @@
       "description": "hold_to_board changes only a Passed verdict, and only for accepted, not-built ADRs",
       "given": "any adr id, any verdict, any status, any State, and any Partial",
       "when": "hold_to_board(adr, verdict, status, state, partial) is called",
-      "then": "if verdict is not Verdict::Passed the result equals verdict; if the result differs from verdict then verdict is Verdict::Passed, status is `accepted` and state is State::Accepted or State::Building"
+      "then": "if verdict is not Verdict::Passed the result equals verdict; if the result differs from verdict then verdict is Verdict::Passed, status is `accepted` and state is State::Accepted or State::Building",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s05_property_only_passed_accepted_not_built_changes"
     },
     {
       "id": "S06",
@@ -79,7 +88,8 @@
       "description": "A declared partial ADR whose gate passes gets a Partial verdict carrying its reason",
       "given": "adr.partial maps ADR-2609160300 to \"items 2 and 3 not built\", the ADR is `accepted`, its verdict is Verdict::Passed and the board reads State::Accepted",
       "when": "hold_to_board is called",
-      "then": "it returns Verdict::Partial { reason: \"items 2 and 3 not built\" }"
+      "then": "it returns Verdict::Partial { reason: \"items 2 and 3 not built\" }",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s06_declared_partial_gets_partial_verdict"
     },
     {
       "id": "S07",
@@ -90,7 +100,8 @@
       "description": "The gates run prints a partial ADR on its own line, counts it separately, and does not fail for it",
       "given": "a tree where the only non-passed ADR is declared in adr.partial with reason R and its gate passes",
       "when": "`hexa adr gates` runs",
-      "then": "it prints that ADR on its own line with R, the summary includes `1 partial (declared)`, the ADR is not counted among passed, and the run exits zero"
+      "then": "it prints that ADR on its own line with R, the summary includes `1 partial (declared)`, the ADR is not counted among passed, and the run exits zero",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s07_partial_is_counted_separately_and_not_failing"
     },
     {
       "id": "S08",
@@ -101,7 +112,8 @@
       "description": "A declared partial ADR whose gate fails is not reported as partial",
       "given": "adr.partial names ADR-X, ADR-X is `accepted` and its verdict is Verdict::Fails(\"gate failed\")",
       "when": "hold_to_board is called",
-      "then": "it returns Verdict::Fails(\"gate failed\"), not Verdict::Partial, and the run fails as before"
+      "then": "it returns Verdict::Fails(\"gate failed\"), not Verdict::Partial, and the run fails as before",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s08_declared_partial_with_failing_gate_still_fails"
     },
     {
       "id": "S09",
@@ -112,7 +124,8 @@
       "description": "A Partial verdict is never counted as passed and only arises from a passing gate on a declared id",
       "given": "any set of ADRs, verdicts, statuses, board states and any Partial",
       "when": "hold_to_board is applied to each and the summary is computed",
-      "then": "every result Verdict::Partial { reason } has input verdict Verdict::Passed and reason equal to partial[adr]; the passed count never includes an ADR whose result is Partial; Partial results never cause a non-zero exit"
+      "then": "every result Verdict::Partial { reason } has input verdict Verdict::Passed and reason equal to partial[adr]; the passed count never includes an ADR whose result is Partial; Partial results never cause a non-zero exit",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s09_property_partial_only_from_passing_declared"
     },
     {
       "id": "S10",
@@ -123,7 +136,8 @@
       "description": "An id that is in both adr.partial and adr.unbuilt is an error",
       "given": "adr.partial and adr.unbuilt both name ADR-X, gated[ADR-X] is true and built[ADR-X] is false",
       "when": "partial_errors(&partial, &unbuilt, &gated, &built) is called",
-      "then": "it returns exactly one error naming ADR-X, and the run fails"
+      "then": "it returns exactly one error naming ADR-X, and the run fails",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_1::s10_id_in_both_partial_and_unbuilt_is_error"
     },
     {
       "id": "S11",
@@ -134,7 +148,8 @@
       "description": "A stale declaration on an ADR the board reads as built is an error",
       "given": "adr.partial names ADR-X, gated[ADR-X] is true, built[ADR-X] is true, and adr.unbuilt does not name it",
       "when": "partial_errors is called",
-      "then": "it returns one error naming ADR-X saying the declaration is stale and should be taken off adr.partial"
+      "then": "it returns one error naming ADR-X saying the declaration is stale and should be taken off adr.partial",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s11_stale_partial_declaration_on_built_adr_is_an_error"
     },
     {
       "id": "S12",
@@ -145,7 +160,8 @@
       "description": "Ids naming no ADR or an ungated ADR are refused",
       "given": "adr.partial names ADR-GHOST (absent from gated) and ADR-NOGATE (gated is false)",
       "when": "partial_errors is called",
-      "then": "it returns two errors, one per id, ADR-GHOST's saying it names no ADR in docs/adrs/ and ADR-NOGATE's saying it records no gate"
+      "then": "it returns two errors, one per id, ADR-GHOST's saying it names no ADR in docs/adrs/ and ADR-NOGATE's saying it records no gate",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s12_ids_naming_no_adr_or_ungated_adr_are_refused"
     },
     {
       "id": "S13",
@@ -156,7 +172,8 @@
       "description": "A valid declaration yields no error",
       "given": "adr.partial names ADR-X, gated[ADR-X] is true, built[ADR-X] is false, and adr.unbuilt does not name it",
       "when": "partial_errors is called",
-      "then": "it returns an empty list"
+      "then": "it returns an empty list",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s13_valid_partial_declaration_yields_no_error"
     },
     {
       "id": "S14",
@@ -167,7 +184,8 @@
       "description": "partial_errors returns at most one error per declared id, in id order, exactly for the bad ids",
       "given": "any Partial, Unbuilt, gated and built maps",
       "when": "partial_errors is called",
-      "then": "the errors correspond one-to-one with the ids of partial that are absent from gated, map to false in gated, are keys of unbuilt, or map to true in built; they appear in ascending id order; no id outside partial is named"
+      "then": "the errors correspond one-to-one with the ids of partial that are absent from gated, map to false in gated, are keys of unbuilt, or map to true in built; they appear in ascending id order; no id outside partial is named",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s14_partial_errors_property"
     },
     {
       "id": "S15",
@@ -178,7 +196,8 @@
       "description": "--record-built writes the line below **Date:** for a held ADR without phases",
       "given": "a clean tree at HEAD abc1234 on 2026-11-30 UTC, and ADR-X is `accepted`, its gate passes, the board reads it as not built, it is not in adr.partial, and it has no ## Phases",
       "when": "`hexa adr gates --record-built` runs",
-      "then": "directly below ADR-X's **Date:** line it inserts `**Built:** proven by its recorded gate passing on 2026-11-30 at `abc1234` (`hexa adr gates --record-built`).`, prints the file's path, commits nothing, and exits as the run would after the write"
+      "then": "directly below ADR-X's **Date:** line it inserts `**Built:** proven by its recorded gate passing on 2026-11-30 at `abc1234` (`hexa adr gates --record-built`).`, prints the file's path, commits nothing, and exits as the run would after the write",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s15_record_built_writes_line_below_date"
     },
     {
       "id": "S16",
@@ -189,7 +208,8 @@
       "description": "built_line formats the date and the commit",
       "given": "date \"2026-11-30\" and commit \"06c92f5\"",
       "when": "built_line(\"2026-11-30\", \"06c92f5\") is called",
-      "then": "it returns `**Built:** proven by its recorded gate passing on 2026-11-30 at `06c92f5` (`hexa adr gates --record-built`).`"
+      "then": "it returns `**Built:** proven by its recorded gate passing on 2026-11-30 at `06c92f5` (`hexa adr gates --record-built`).`",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s16_built_line_formats_date_and_commit"
     },
     {
       "id": "S17",
@@ -200,7 +220,8 @@
       "description": "--record-built refuses on a dirty tree before running any gate",
       "given": "a tracked file differs from HEAD",
       "when": "`hexa adr gates --record-built` runs",
-      "then": "it refuses with `dirty-tree`, runs no gate, writes no file, and exits non-zero"
+      "then": "it refuses with `dirty-tree`, runs no gate, writes no file, and exits non-zero",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s17_record_built_refuses_on_dirty_tree"
     },
     {
       "id": "S18",
@@ -211,7 +232,8 @@
       "description": "--record-built refuses in CI",
       "given": "a clean tree",
       "when": "`hexa adr gates --record-built --ci` runs",
-      "then": "it refuses with `record-in-ci`, runs no gate, writes no file, and exits non-zero"
+      "then": "it refuses with `record-in-ci`, runs no gate, writes no file, and exits non-zero",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s18_record_built_refuses_in_ci"
     },
     {
       "id": "S19",
@@ -222,7 +244,8 @@
       "description": "with_built_line refuses ADRs with no **Date:** line, an existing header **Built:** line, or a ## Phases section",
       "given": "three ADR texts: one with no **Date:** line, one with a header **Built:** line outside any code fence, and one with a ## Phases section",
       "when": "with_built_line(content, line) is called on each",
-      "then": "each call returns None; `--record-built` names but does not write the phased ADR"
+      "then": "each call returns None; `--record-built` names but does not write the phased ADR",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s19_with_built_line_refuses_undated_built_or_phased_adrs"
     },
     {
       "id": "S20",
@@ -233,7 +256,8 @@
       "description": "A **Built:** line inside a code fence does not block insertion",
       "given": "an ADR with a **Date:** line, no ## Phases, and a `**Built:**` line appearing only inside a fenced code block",
       "when": "with_built_line(content, line) is called",
-      "then": "it returns Some(text) with line inserted directly below the **Date:** line"
+      "then": "it returns Some(text) with line inserted directly below the **Date:** line",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_2::s20_built_line_inside_code_fence_does_not_block_insertion"
     },
     {
       "id": "S21",
@@ -244,7 +268,8 @@
       "description": "with_built_line inserts exactly one line under **Date:** and changes nothing else",
       "given": "any ADR content and any line",
       "when": "with_built_line(content, line) returns Some(out)",
-      "then": "removing the single line equal to `line` immediately following the **Date:** line from out yields content exactly; applying with_built_line again to out returns None"
+      "then": "removing the single line equal to `line` immediately following the **Date:** line from out yields content exactly; applying with_built_line again to out returns None",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s21_with_built_line_inserts_exactly_one_line_under_date"
     },
     {
       "id": "S22",
@@ -255,7 +280,8 @@
       "description": "--record-built does not write for ADRs decision 1 did not fail",
       "given": "a clean tree with a Proposed passing ADR, an ADR declared in adr.partial with a passing gate, and an accepted ADR whose gate fails",
       "when": "`hexa adr gates --record-built` runs",
-      "then": "none of those three files is modified"
+      "then": "none of those three files is modified",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s22_record_built_only_for_adrs_decision_1_failed"
     },
     {
       "id": "S23",
@@ -266,7 +292,8 @@
       "description": "An ADR the board reads as built keeps its judged verdict",
       "given": "ADR-X is `accepted`, its verdict is Verdict::Passed and the board reads it as built",
       "when": "hold_to_board is called",
-      "then": "it returns Verdict::Passed"
+      "then": "it returns Verdict::Passed",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s23_board_built_keeps_passed"
     },
     {
       "id": "S24",
@@ -277,7 +304,8 @@
       "description": "An unbuilt declaration's verdict is not altered by holding",
       "given": "ADR-X is `accepted`, in adr.unbuilt, the board reads State::Accepted and judge gave Verdict::Unbuilt { reason: R }",
       "when": "hold_to_board is called",
-      "then": "it returns Verdict::Unbuilt { reason: R }, not Fails and not Partial"
+      "then": "it returns Verdict::Unbuilt { reason: R }, not Fails and not Partial",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s24_unbuilt_verdict_unchanged"
     },
     {
       "id": "S25",
@@ -288,7 +316,8 @@
       "description": "With no partial declaration and every accepted passing ADR carrying its line, output is unchanged",
       "given": "any tree where adr.partial is empty and every accepted ADR with a passing gate is read by the board as built",
       "when": "`hexa adr gates` runs",
-      "then": "for every ADR, hold_to_board returns the verdict judge gave, and the printed output and exit code equal those of the run without decision 1"
+      "then": "for every ADR, hold_to_board returns the verdict judge gave, and the printed output and exit code equal those of the run without decision 1",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s25_empty_partial_and_built_board_changes_nothing"
     },
     {
       "id": "S26",
@@ -299,7 +328,8 @@
       "description": "hexa's adr.partial holds the ten ADRs named in Context with reasons",
       "given": "hexa's own .hexa/project.json",
       "when": "the ledger test reads adr.partial",
-      "then": "every key is one of ADR-2609151930, ADR-2609160300, ADR-2610092245, ADR-2610221540, ADR-2611051850, ADR-2611152035, ADR-2611161600, ADR-2611161800, ADR-2611161830, ADR-2611191120, each with a one-line reason, and the test passes"
+      "then": "every key is one of ADR-2609151930, ADR-2609160300, ADR-2610092245, ADR-2610221540, ADR-2611051850, ADR-2611152035, ADR-2611161600, ADR-2611161800, ADR-2611161830, ADR-2611191120, each with a one-line reason, and the test passes",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s26_hexa_partial_is_within_the_ten"
     },
     {
       "id": "S27",
@@ -310,7 +340,8 @@
       "description": "A new entry in hexa's adr.partial fails the ledger test",
       "given": "hexa's adr.partial with an additional id outside the ten pinned ids",
       "when": "the ledger test runs",
-      "then": "it fails naming the new id"
+      "then": "it fails naming the new id",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s27_new_partial_entry_fails_naming_it"
     },
     {
       "id": "S28",
@@ -321,7 +352,8 @@
       "description": "Removing a built entry keeps the test passing",
       "given": "one of the ten ADRs gains a **Built:** line and is removed from hexa's adr.partial",
       "when": "the ledger test and partial_errors run",
-      "then": "the test passes with nine ids and partial_errors reports nothing for the removed id"
+      "then": "the test passes with nine ids and partial_errors reports nothing for the removed id",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s28_removing_built_entry_keeps_passing"
     },
     {
       "id": "S29",
@@ -332,7 +364,8 @@
       "description": "The judgement functions and the Partial variant are reached through the port",
       "given": "hexa-core/src/ports/gate_ledger.rs",
       "when": "a caller imports hold_to_board, partial_errors, built_line, with_built_line, Partial and Verdict from the port",
-      "then": "they resolve to the domain items in hexa-core/src/domain/gate_ledger.rs, and Verdict::Partial { reason: String } is constructible"
+      "then": "they resolve to the domain items in hexa-core/src/domain/gate_ledger.rs, and Verdict::Partial { reason: String } is constructible",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s29_port_reexports_domain_items"
     },
     {
       "id": "S30",
@@ -343,7 +376,8 @@
       "description": "The domain judgement performs no I/O",
       "given": "hold_to_board, partial_errors, built_line and with_built_line",
       "when": "they are called with any arguments in a process with no filesystem, git or clock access",
-      "then": "they return results without reading files, running commands, reading the clock or writing anything; the date and commit come only from their arguments"
+      "then": "they return results without reading files, running commands, reading the clock or writing anything; the date and commit come only from their arguments",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_3::s30_domain_judgement_is_pure"
     },
     {
       "id": "S31",
@@ -354,7 +388,8 @@
       "description": "The judgement functions are deterministic",
       "given": "any arguments",
       "when": "hold_to_board, partial_errors, built_line or with_built_line is called twice with equal arguments",
-      "then": "both calls return equal results"
+      "then": "both calls return equal results",
+      "test": "hexa-core/tests/adr_2611302215_spec.rs::part_4::s31_judgement_functions_are_deterministic"
     }
   ]
 }
