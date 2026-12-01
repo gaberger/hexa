@@ -83,3 +83,13 @@ hexa keeps what each run teaches, uses it on the next run, and sizes the work it
 - ADR-2611151645: harden checks its gate before it hunts
 - ADR-2610301500: a dead end gives a guide and records the gap
 - Gaps recorded in harness on 2026-11-15: `harden-does-not-generalize`, `harden-focus`, `harden-resets-others-commits`, `do-run-commits-whole-tree`, `doctor-skills`
+
+## Addendum, 2026-12-01: P5 is built
+
+`hexa harden --focus "<what to look for>" <target>` runs that one check in place of the four default lenses. `--focus lesson:<key>` takes the check from a lesson stored in project memory, and a key that is not stored is refused before anything is recorded or asked. Verify, the fix loop and the gates are unchanged. Harden takes one target, so "across all targets" is that one. Red at `8bbb8fd`, green at `5ef45f0`.
+
+Still open: P1 (ADR-2610221834), P2, P3 and P6.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus`
