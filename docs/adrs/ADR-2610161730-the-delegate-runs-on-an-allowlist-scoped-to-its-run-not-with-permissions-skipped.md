@@ -187,3 +187,7 @@ Accepted 2026-10-16 by the operator ("do it": the recommended answers).
 ## Gate
 
 `cargo test -p hexa-exec --test delegate_scope`: the flags of a completion, a review and an edit; no skipped permissions and the prompt ahead of the variadic flags; the edit's ticket and variables, and the ticket gone after a pass, a failure and a timeout; no ticket for a read; a CLI without `dontAsk` refused with the version it needs; and build reading while it designs and editing only its target (decisions 1 and 2).
+
+## Addendum, 2026-12-01: no `--help` probe before a call
+
+The green at `dae6b04` asked `claude --help` once per binary before the first call, to refuse a CLI without `dontAsk` before starting it. That probe was one more process per call path and it broke the sealed ADR-2611300700 tests, whose double answers every call alike and counts exactly one start. Now hexa asks nothing first: an older CLI refuses `--permission-mode dontAsk` itself, before it runs anything, and hexa reads that refusal from the failed call and says that it needs Claude Code 2.1.302 or later. Red at `b69ef3b`, green at `27178e0`; the gate is still `cargo test -p hexa-exec --test delegate_scope`.
