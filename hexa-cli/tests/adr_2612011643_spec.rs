@@ -589,7 +589,7 @@ mod part_1 {
 
         let main_before = fs::read(repo.main.join(MEMORY)).unwrap();
         let lesson = "lesson-s08: record loops in the work checkout";
-        let out = repo.hexa(&repo.main, &["memory", "store", lesson], &session);
+        let out = repo.hexa(&repo.main, &["memory", "store", "lesson:s08", lesson], &session);
         assert!(out.status.success(), "memory store:\n{}", text(&out));
 
         let w_mem = fs::read_to_string(w.join(MEMORY)).unwrap_or_default();
@@ -653,7 +653,7 @@ mod part_1 {
         let lesson = "lesson-s10: no loop here";
         let out = repo.hexa(
             &repo.main,
-            &["memory", "store", lesson],
+            &["memory", "store", "lesson:s10", lesson],
             &[("HEXA_SESSION_ID", "session-s10")],
         );
         assert!(out.status.success(), "memory store:\n{}", text(&out));
@@ -965,7 +965,7 @@ mod part_2 {
     }
 
     fn memory_store(repo: &Repo, dir: &Path, session: &str, lesson: &str) {
-        let out = hexa(repo, dir, Some(session), &["memory", "store", lesson]);
+        let out = hexa(repo, dir, Some(session), &["memory", "store", "lesson:s12", lesson]);
         assert!(
             out.status.success(),
             "hexa memory store failed: {}\n{}",
