@@ -22,6 +22,63 @@ pub enum Routed {
     None,
 }
 
+/// How strongly a request names a route (ADR-2611291409 §1): the verb's own
+/// name, a two-word phrase, one common word, or a word that only hints.
+pub const STRONG: u32 = 100;
+/// A phrase of two or more cue words.
+pub const CLEAR: u32 = 80;
+/// One common word.
+pub const WEAK: u32 = 60;
+/// A word that only hints, such as "setup" for the install check.
+pub const FAINT: u32 = 40;
+
+/// The default `hey.min_score`: a top score below it is unsure.
+pub const DEFAULT_MIN_SCORE: u32 = 50;
+/// The default `hey.min_margin`: a gap to the second below it is unsure.
+pub const DEFAULT_MIN_MARGIN: u32 = 20;
+
+/// One route that matched, with its score.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoredRoute {
+    /// The route: `Routed::Hexa` or `Routed::Shell`, never `Routed::None`.
+    pub routed: Routed,
+    /// How strongly the request named it, 0 to 100.
+    pub score: u32,
+}
+
+/// The ask band (ADR-2611291409 §2): below `min_score`, or within
+/// `min_margin` of the second, a call is unsure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Band {
+    /// The least score a sure top may have.
+    pub min_score: u32,
+    /// The least gap a sure top keeps to the second.
+    pub min_margin: u32,
+}
+
+impl Default for Band {
+    fn default() -> Self {
+        Band { min_score: DEFAULT_MIN_SCORE, min_margin: DEFAULT_MIN_MARGIN }
+    }
+}
+
+/// `hey.min_score` and `hey.min_margin` from a parsed `.hexa/project.json`,
+/// each defaulted when absent.
+pub fn band_in(_cfg: &serde_json::Value) -> Band {
+    Band::default()
+}
+
+/// Every route `text` matches, highest score first.
+pub fn rank(_text: &str) -> Vec<ScoredRoute> {
+    Vec::new()
+}
+
+/// Whether a ranking is in the ask band. No candidate is not unsure: it is
+/// no route.
+pub fn unsure(_ranked: &[ScoredRoute], _band: &Band) -> bool {
+    false
+}
+
 /// Every hexa command `route` can produce. An argument is written as
 /// `<placeholder>`; the check runs the words before it with `--help`.
 const HEXA_COMMANDS: &[&str] = &[

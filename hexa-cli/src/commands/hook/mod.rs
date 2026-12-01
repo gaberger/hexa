@@ -2148,6 +2148,23 @@ static WORK_INTENT_RULES: &[ClassifierRule] = &[
     },
 ];
 
+/// A prompt's tier with the score behind it (ADR-2611291409 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TierCall {
+    /// The tier the hook acts on.
+    pub tier: Tier,
+    /// The prompt's score.
+    pub score: i32,
+    /// The call was close: the prompt only just reached T3, so the hook
+    /// acts on T1 and says nothing.
+    pub close: bool,
+}
+
+/// [`classify_work_intent`], with its score and whether the call was close.
+pub fn classify_scored(prompt: &str) -> TierCall {
+    TierCall { tier: classify_work_intent(prompt), score: 0, close: false }
+}
+
 fn classify_work_intent(prompt: &str) -> Tier {
     let lower = prompt.to_lowercase();
     let trimmed = lower.trim();

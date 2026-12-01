@@ -19,6 +19,10 @@ pub struct HeyArgs {
     /// that matches no rule still runs nothing.
     #[arg(long, short)]
     pub yes: bool,
+    /// Print the routing as one JSON object and run nothing: the routes, their
+    /// scores, and whether the call is unsure (ADR-2611291409 §2)
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Clone)]
