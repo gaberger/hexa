@@ -127,7 +127,27 @@ Decisions 5, 6 and 7: the moving marker, batch pruning and one upstream per run.
 
 ### P4. The supervisor
 
-Decision 8's supervisor bullet, after PR #97 merges.
+Decision 8's supervisor bullet. It is built on the branch of PR #97 (the supervisor, ADR-2611290029) and lands with it or after it.
+
+New, in `hexa-core/src/domain/supervisor.rs`, and reached through `hexa-core/src/ports/supervisor.rs`. Pure, as the rest of that module is:
+
+```rust
+/// One run that `hexa spend --check` flagged today.
+pub struct FlaggedRun { pub run_id: String, pub source: String, pub flags: Vec<String> }
+
+// `Readings` gains:
+pub flagged_runs: Vec<FlaggedRun>,
+/// Today's spend has reached the budget-alert fraction, as `hexa spend --check` reports it.
+pub budget_alert: bool,
+
+/// Why a dispatched run failed when `hexa do run` reports a cap: Some for the codes
+/// `turn-cap` and `run-budget`, naming the cap; None for any other code.
+pub fn cap_failure(code: &str) -> Option<String>;
+```
+
+- **A capped run is one failed attempt.** When `hexa do run` reports `turn-cap` or `run-budget`, the dispatch fails with `cap_failure`'s text and counts one attempt against its item, under ADR-2611290029's backoff and parking (its decision 11). `retryable: false` means the run is not repeated inside that attempt; it does not park the item early.
+- **A flagged run and a budget alert are `person` items.** `classify` returns one `person` item per flagged run, keyed `run:<run_id>`, naming the run, its source and its flags, with the command `hexa spend --runs`; and one keyed `spend:budget-alert` while the alert holds. Every item of a pass goes into `wakes.jsonl`, so a flagged run is named there; `news` says each item once, so `notify` fires once for it, as it does for a reached budget. An alert reports and does not stop dispatch; only a reached budget does.
+- Each pass reads `hexa spend --check`; output it cannot read fails the pass's reading and is named in its errors, never taken as nothing flagged. The supervisor's spent-today figure counts each run once, as the budget does (decision 1).
 
 ## Features
 

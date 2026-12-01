@@ -603,6 +603,72 @@
       "then": "It is 2.50, with the eval counted once from the spend log and not added a second time by hand.",
       "test": "hexa-cli/tests/adr_2611300700_spec.rs::s45_the_daily_budget_counts_an_eval_run_once",
       "red": "b2a62a3"
+    },
+    {
+      "id": "S46",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "A capped run is one failed attempt, then backoff",
+      "given": "`hexa do run` reported the code turn-cap for the dispatch item of an ADR whose gate fails, at pass 4, with max_attempts 3",
+      "when": "cap_failure(\"turn-cap\") gives the error, History::failed records it for that item's key, and classify runs at pass 4 and again at pass 5",
+      "then": "cap_failure returns Some text that names the turn cap. The item's attempt count is 1. At pass 4 the item is class waiting; at pass 5 it is class agent again, a dispatch."
+    },
+    {
+      "id": "S47",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "A cap does not park at once, and other codes are not caps",
+      "given": "One run-budget failure recorded for a dispatch item with max_attempts 3; and the codes gate-failed, error and the empty string",
+      "when": "cap_failure reads each code and classify runs after one failure and after three",
+      "then": "cap_failure(\"run-budget\") is Some and names the dollar cap; cap_failure is None for gate-failed, error and \"\". After one failure the item is not parked. After three it is class parked, and its why names the last error."
+    },
+    {
+      "id": "S48",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "A flagged run is a person item",
+      "given": "Readings whose flagged_runs holds one run, run_id r-1, source supervise, flags [\"cache-broken\"]",
+      "when": "classify runs",
+      "then": "Exactly one item has the key run:r-1. Its class is person, its why names r-1, supervise and cache-broken, and its action is a report with the command `hexa spend --runs`."
+    },
+    {
+      "id": "S49",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "A flagged run is said once, and nothing flagged says nothing",
+      "given": "The item run:r-1 of S48, with run:r-1 already in History.reported; and Readings with no flagged runs and budget_alert false",
+      "when": "news runs on the first, and classify on the second",
+      "then": "news does not return run:r-1. classify returns no item whose key starts with run: or spend:."
+    },
+    {
+      "id": "S50",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "A budget alert is a person item for notify",
+      "given": "Readings with budget_alert true, spent_today_usd 85.0 and no flagged runs",
+      "when": "classify runs, then news with an empty History",
+      "then": "Exactly one item has the key spend:budget-alert, class person, and news returns it. Its why says today's spend has reached the budget alert and names 85.00."
+    },
+    {
+      "id": "S51",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "An alert does not stop dispatch; a reached budget does",
+      "given": "An ADR whose gate fails with a file to edit, a daily budget of 100.0, and budget_alert true; first with spent_today_usd 85.0, then 100.0",
+      "when": "classify runs for each",
+      "then": "At 85.0 the ADR still gets a dispatch item of class agent beside spend:budget-alert. At 100.0 it gets no dispatch, and its item says today's budget is spent."
     }
   ]
 }
