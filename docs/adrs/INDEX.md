@@ -6,7 +6,7 @@
 > [`ARCHITECTURE.md`](../../ARCHITECTURE.md); for *why* a decision was made,
 > read the ADR itself.
 
-**90 ADRs** across 1 epochs.
+**92 ADRs** across 1 epochs.
 
 ## Epoch: `single-agent` — **current**
 
@@ -16,6 +16,8 @@ _One gateway-mediated agent loop; code-graph context as the differentiator_
 |-----|--------|-------|---------------|
 | ADR-2611300700 | accepted | ADR-2611300700: An agent run is measured by its turns and its cache, capped, and kept cache-safe where hexa runs the loop |  |
 | ADR-2611302215 | accepted | ADR-2611302215: A passing gate holds the board to it, and `hexa adr gates --record-built` writes the line |  |
+| ADR-2611291345 | accepted | ADR-2611291345: Repeated evals measure a change against its noise floor |  |
+| ADR-2611291346 | accepted | ADR-2611291346: A gate runs model-written code inside a confinement |  |
 | ADR-2611250845 | accepted | ADR-2611250845: `hexa adr features` lists every feature the decisions name, with where each stands |  |
 | ADR-2611240900 | accepted | ADR-2611240900: The lifecycle runs its gates where the project says tests run |  |
 | ADR-2611231400 | accepted | ADR-2611231400: A remote gate commits red or green, tries itself first, and says what it did in one object |  |

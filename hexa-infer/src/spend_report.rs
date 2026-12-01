@@ -89,7 +89,7 @@ pub fn start_of_today() -> String {
 }
 
 /// Dollars spent today over the rows that reported a cost, each run once.
-fn today_cost_usd(rows: &[Value]) -> f64 {
+pub fn today_cost_usd(rows: &[Value]) -> f64 {
     spent_since(rows, &start_of_today())
 }
 

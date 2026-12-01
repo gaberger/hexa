@@ -26,6 +26,8 @@ tracing = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "json", "stream", "blocking"] }
 tokio = { version = "1", features = ["full"] }
 futures = "0.3"
+# The landlock adapter's raw syscalls (ADR-2611291346 §3); already in the workspace via hexa-cli.
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

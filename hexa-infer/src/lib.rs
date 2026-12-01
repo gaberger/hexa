@@ -91,6 +91,32 @@ pub fn spend_budget_check() -> Result<(), String> {
     spend_report::budget_verdict(&spend::entries(), spend::budget_in(&tiers::project_root()))
 }
 
+/// The host the delegated frontier process reaches for inference: the host of
+/// `ANTHROPIC_BASE_URL`, else the provider's default API host. A confined
+/// model process may reach it and nothing else the project did not allow
+/// (ADR-2611291346 §6). Named here because only this crate names a provider.
+pub fn delegate_endpoint_host() -> String {
+    let url = std::env::var("ANTHROPIC_BASE_URL").ok().filter(|u| !u.trim().is_empty());
+    let url = url.unwrap_or_else(|| "https://api.anthropic.com".to_string());
+    let rest = url.split_once("://").map_or(url.as_str(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or(v6)
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    };
+    host.to_ascii_lowercase()
+}
+
+/// The variables the delegated frontier process needs to reach its endpoint
+/// and its login, by prefix or name: the provider's own settings and where
+/// the CLI keeps its login (ADR-2611291346 §6). A confined gate never gets
+/// them; only the model process does.
+pub fn delegate_env(key: &str) -> bool {
+    key.starts_with("ANTHROPIC_") || key == "CLAUDE_CONFIG_DIR"
+}
+
 /// Discovery, wired: the environment, the registry and PATH.
 pub fn discovery() -> impl ports::Discovery {
     discover::EnvDiscovery { endpoints: registry::load() }

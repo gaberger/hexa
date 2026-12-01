@@ -27,4 +27,8 @@ pub mod workflow;
 pub mod validation;
 // How a model used hexa, scored from a transcript (ADR-2611160910).
 pub mod usage_eval;
+// Repeated evals compared against a measured noise floor (ADR-2611291345).
+pub mod eval_stats;
+// What a gate command may reach, and what it ran under (ADR-2611291346).
+pub mod confinement;
 pub mod run_cost;

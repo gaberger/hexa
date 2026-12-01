@@ -280,6 +280,17 @@ pub struct DirectRun {
     /// before it was recorded. `hexa do runs` lists the current one's.
     #[serde(default)]
     pub repo: String,
+    /// What the gate ran under (ADR-2611291346 §5): an adapter's name, `none`,
+    /// `remote` or `harness`. Absent on a record from before the decision,
+    /// which reads as unknown, never as confined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confined: Option<String>,
+    /// Auto's line when it found nothing that can confine (§4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confinement: Option<String>,
+    /// `inherited` when `sandbox.env_allow` is `["*"]` (§2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
 }
 
 /// The repository a run belongs to: the main working tree of the repository
@@ -301,9 +312,16 @@ pub fn repo_key(root: &std::path::Path) -> String {
     main.canonicalize().unwrap_or(main).to_string_lossy().into_owned()
 }
 
+/// What a run's evidence in `root` runs under, for its record
+/// (ADR-2611291346 §5); `None` when it could not be resolved.
+fn run_confined(root: &std::path::Path) -> Option<hexa_core::ports::confinement::ConfinedAs> {
+    crate::confine::confined_as(root).ok()
+}
+
 /// Record a `hexa do gate` run in the same feed as `do run`, so `do runs`
 /// shows it: the message as its instruction, its files, and the commit or
 /// why there is none.
+#[allow(clippy::too_many_arguments)]
 pub fn record_gate_run(
     runs: &dyn crate::ports::RunLog,
     repo_root: &std::path::Path,
@@ -312,6 +330,7 @@ pub fn record_gate_run(
     outcome: &Result<String, String>,
     started_at: String,
     duration_ms: u64,
+    confined: Option<&hexa_core::ports::confinement::ConfinedAs>,
 ) {
     let run = DirectRun {
         id: RUN_ID.fetch_add(1, Ordering::Relaxed),
@@ -328,6 +347,9 @@ pub fn record_gate_run(
         duration_ms,
         error: outcome.as_ref().err().cloned(),
         repo: repo_key(repo_root),
+        confined: confined.map(|c| c.confined.clone()),
+        confinement: confined.and_then(|c| c.note.clone()),
+        env: confined.filter(|c| c.env_inherited).map(|_| "inherited".to_string()),
     };
     store_run(runs, run);
 }
@@ -362,6 +384,9 @@ pub(crate) fn record_react_run(
         duration_ms,
         error,
         repo: repo_key(&repo_root()),
+        confined: run_confined(&repo_root()).map(|c| c.confined),
+        confinement: None,
+        env: None,
     };
     store_run(runs, run);
 }
@@ -537,6 +562,9 @@ pub(crate) fn record_run(
         duration_ms,
         error: r.error.clone(),
         repo: repo_key(&repo_root()),
+        confined: run_confined(&repo_root()).map(|c| c.confined),
+        confinement: None,
+        env: None,
     };
     store_run(runs, run);
 }
@@ -576,7 +604,7 @@ fn persist_run_async(runs: &dyn crate::ports::RunLog, run: DirectRun) {
     // `<started_at>#<seq>` stays unique across restarts even though RUN_ID resets to 1, because
     // started_at differs. Kept from the STDB key for exactly that reason.
     let id = format!("{}#{}", run.started_at, run.id);
-    runs.record(&json!({
+    let mut row = json!({
         "id": id,
         "agent": run.agent,
         "started_at": run.started_at,
@@ -591,7 +619,13 @@ fn persist_run_async(runs: &dyn crate::ports::RunLog, run: DirectRun) {
         "duration_ms": run.duration_ms,
         "error": run.error,
         "repo": run.repo,
-    }));
+    });
+    for (k, v) in [("confined", &run.confined), ("confinement", &run.confinement), ("env", &run.env)] {
+        if let Some(v) = v {
+            row[k] = json!(v);
+        }
+    }
+    runs.record(&row);
 }
 
 /// Newest-first snapshot of recorded runs.
@@ -658,6 +692,9 @@ pub(crate) fn runs_from_rows(rows: Vec<Value>) -> Vec<DirectRun> {
                 duration_ms: u("duration_ms"),
                 error: opt("error"),
                 repo: s("repo"),
+                confined: opt("confined"),
+                confinement: opt("confinement"),
+                env: opt("env"),
             }
         })
         .collect()
@@ -840,16 +877,10 @@ pub(crate) fn managed_stop(msg: &str) -> bool {
     hexa_infer::managed::active().is_some() && matches!(inference_code(msg), "auth" | "budget")
 }
 
-/// The variables no child process of a managed run may see (ADR-2610281500 §7): the managed
-/// settings and every `ANTHROPIC_*` variable. Empty outside managed mode.
+/// The variables no child process of a managed run may see (ADR-2610281500 §7);
+/// the confinement builder owns the list.
 pub(crate) fn managed_child_env_removals() -> Vec<String> {
-    if hexa_infer::managed::active().is_none() {
-        return Vec::new();
-    }
-    let mut v: Vec<String> =
-        ["HEXA_MANAGED_URL", "HEXA_MANAGED_TOKEN_FD", "HEXA_MANAGED_TIERS"].map(String::from).into();
-    v.extend(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).filter(|k| k.starts_with("ANTHROPIC_")));
-    v
+    crate::confine::managed_child_env_removals()
 }
 
 /// An async child process, with the managed settings removed from its environment (§7).
@@ -1518,31 +1549,113 @@ mod substitute_touched_tests {
     }
 }
 
+/// Run a gate or evidence command in `repo_root`, inside the confinement the
+/// project's `sandbox` section resolves to (ADR-2611291346): its exit and its
+/// output, with auto's note, when there is one, as the first line.
 pub async fn run_evidence(cmd: &str, repo_root: &std::path::Path) -> (bool, String) {
-    // CRITICAL: run under bash with `pipefail` so the exit code reflects the FIRST
-    // failing command in a pipe, not the last. Without this, an evidence command
+    let (ok, out, _) = run_evidence_confined(cmd, repo_root).await;
+    (ok, out)
+}
+
+/// [`run_evidence`], and what the run was confined by; `None` when it could
+/// not start, the reason then being the output.
+async fn run_evidence_confined(
+    cmd: &str,
+    repo_root: &std::path::Path,
+) -> (bool, String, Option<hexa_core::ports::confinement::ConfinedAs>) {
+    run_evidence_confined_with(cmd, repo_root, &crate::confine::Extra::default()).await
+}
+
+/// [`run_evidence`], where the command may also write `writable`: a test
+/// proved in a checkout under the shared build directory builds into it.
+pub async fn run_evidence_writing(
+    cmd: &str,
+    repo_root: &std::path::Path,
+    writable: &std::path::Path,
+) -> (bool, String) {
+    // Made first: a rule attaches to a directory that exists, and the build
+    // would make it inside the confinement, where its parent is not writable.
+    let _ = std::fs::create_dir_all(writable);
+    let extra = crate::confine::Extra {
+        writable: vec![writable.to_path_buf()],
+        ..Default::default()
+    };
+    let (ok, out, _) = run_evidence_confined_with(cmd, repo_root, &extra).await;
+    (ok, out)
+}
+
+/// [`run_evidence`] with no confinement, recorded as `none`: for a gate
+/// whose own tests start a confinement, which cannot start inside another
+/// one, and which the person has chosen to run unconfined (ADR-2611291346,
+/// addendum of 2026-11-30).
+///
+/// `hexa_why`: the reason, handed to the command as `UNCONFINED_BY` when the
+/// command is hexa itself, whose own gates are then unconfined too. `None`
+/// for any other command: a test it runs must see the usual environment, or
+/// a hexa that test starts would not confine what the test checks.
+pub async fn run_evidence_unconfined(
+    cmd: &str,
+    repo_root: &std::path::Path,
+    hexa_why: Option<&str>,
+) -> (bool, String) {
+    let extra = crate::confine::Extra {
+        adapter: Some("none".into()),
+        env: hexa_why
+            .map(|w| vec![(crate::confine::UNCONFINED_BY.into(), w.into())])
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    let (ok, out, _) = run_evidence_confined_with(cmd, repo_root, &extra).await;
+    (ok, out)
+}
+
+async fn run_evidence_confined_with(
+    cmd: &str,
+    repo_root: &std::path::Path,
+    extra: &crate::confine::Extra,
+) -> (bool, String, Option<hexa_core::ports::confinement::ConfinedAs>) {
+    // The builder runs it under bash with `pipefail`, so the exit code reflects the
+    // FIRST failing command in a pipe, not the last. Without this, an evidence command
     // like `cargo test … | tail` returns tail's 0 and a FAILING test reads as
-    // passed — defeating the entire evidence gate (measured 2026-06-04: a failing
-    // test got committed because of exactly this).
+    // passed (measured 2026-06-04: a failing test got committed exactly so).
+    let run = match crate::confine::gate_command_with(cmd, repo_root, extra) {
+        Ok(r) => r,
+        Err(e) => return (false, format!("{e}\n"), None),
+    };
+    let crate::confine::GateRun { mut cmd, confined, dirs } = run;
+    let out = cmd.stdin(std::process::Stdio::null()).output().await;
+    drop(dirs);
+    let mut s = confined.note.as_ref().map(|n| format!("{n}\n")).unwrap_or_default();
+    match out {
+        Ok(o) => {
+            s.push_str(&String::from_utf8_lossy(&o.stdout));
+            s.push_str(&String::from_utf8_lossy(&o.stderr));
+            (o.status.success(), s, Some(confined))
+        }
+        Err(e) => {
+            s.push_str(&format!("spawn evidence: {e}"));
+            (false, s, Some(confined))
+        }
+    }
+}
+
+/// The project's own remote runner command (`test.remote`), which hexa does
+/// not confine: the runner's confinement is the runner's, and the run records
+/// `confined: remote` (ADR-2611291346 §8).
+pub(crate) async fn run_runner_template(cmd: &str, dir: &std::path::Path) -> (bool, String) {
     let mut wrapped = format!("set -o pipefail; {}", cmd);
-    // A managed run's evidence starts with no descriptor beyond stdout and stderr: stdin is
-    // closed, so the lowest descriptor the evidence opens is never one hexa held (§7).
     if hexa_infer::managed::active().is_some() {
         wrapped = format!("exec 0<&-; {wrapped}");
     }
-    let out = child("bash")
-        .arg("-c")
-        .arg(&wrapped)
-        .current_dir(repo_root)
-        .output()
-        .await;
+    // confinement: not a gate (the project's own runner, ADR-2611291346 §8)
+    let out = child("bash").arg("-c").arg(&wrapped).current_dir(dir).output().await;
     match out {
         Ok(o) => {
             let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
             s.push_str(&String::from_utf8_lossy(&o.stderr));
             (o.status.success(), s)
         }
-        Err(e) => (false, format!("spawn evidence: {}", e)),
+        Err(e) => (false, format!("spawn runner: {}", e)),
     }
 }
 
@@ -1946,6 +2059,8 @@ pub fn judge_gate(evidence: &str, exit_ok: bool, output: &str, uncounted: bool, 
 pub struct LocalGated {
     pub commit: String,
     pub judged: Judged,
+    /// What the gate ran under (ADR-2611291346 §5).
+    pub confined: hexa_core::ports::confinement::ConfinedAs,
 }
 
 /// The `Gate:` trailer's parenthesis for a gate's kind (ADR-2611231400 §4).
@@ -1968,7 +2083,16 @@ pub async fn gate_patch_local(
     expect: Expect,
 ) -> Result<LocalGated, Box<GateFailure>> {
     let paths = gate_checks(repo_root, files).await.map_err(GateFailure::from_checks)?;
-    let (passed, output) = run_evidence(evidence, repo_root).await;
+    let (passed, output, confined) = run_evidence_confined(evidence, repo_root).await;
+    let Some(confined) = confined else {
+        return Err(GateFailure::new(
+            "confinement-unavailable",
+            format!("{}\nnothing committed; the change is left in the tree", output.trim_end()),
+            "name an adapter that can confine here in .hexa/project.json → sandbox.adapter, or install what it needs",
+            Some("sandbox.adapter"),
+            false,
+        ));
+    };
     // A gate that is one bash script counts as one test (ADR-2611191120 §7).
     let judged = judge_gate(evidence, passed, &output, uncounted, expect, false)?;
     let git_fail = |what: &str, e: String| GateFailure::new("refused", format!("{what}: {e}"), "read the git error, fix it, then run again", None, true);
@@ -1983,7 +2107,12 @@ pub async fn gate_patch_local(
         return Err(git_fail("git add", String::from_utf8_lossy(&add.stderr).to_string()));
     }
     let adr = if expect == Expect::Red { "ADR-2611231400 §4" } else { "ADR-2611160730 §3" };
-    let msg = format!("{}\n\nGate: {evidence} ({}; hexa do gate, {adr})", message.trim(), gate_how(uncounted, expect));
+    let msg = format!(
+        "{}\n\nGate: {evidence} ({}; {}; hexa do gate, {adr})",
+        message.trim(),
+        gate_how(uncounted, expect),
+        confined.trailer()
+    );
     let commit = tokio::process::Command::new("git")
         .args(["commit", "-q", "-m", &msg, "--"])
         .args(&paths)
@@ -2000,7 +2129,7 @@ pub async fn gate_patch_local(
         .output()
         .await
         .map_err(|e| git_fail("git rev-parse", e.to_string()))?;
-    Ok(LocalGated { commit: String::from_utf8_lossy(&head.stdout).trim().to_string(), judged })
+    Ok(LocalGated { commit: String::from_utf8_lossy(&head.stdout).trim().to_string(), judged, confined })
 }
 
 /// What `hexa do gate` checks before any gate runs, locally or remotely

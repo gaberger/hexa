@@ -313,3 +313,18 @@ pub trait TargetLock: Send + Sync {
 /// made as it (ADR-2611160730 §1): one value, shared through the port.
 pub const HEXA_GIT_NAME: &str = "hexa-factory";
 pub const HEXA_GIT_EMAIL: &str = "factory@hexa.local";
+
+pub use hexa_core::ports::confinement::{Availability, ConfinementError, ConfinementPolicy, GateCommand};
+
+/// The one way hexa starts a gate or evidence command (ADR-2611291346 §1).
+/// Each adapter confines the command its own way; which one runs is the
+/// resolved `sandbox.adapter` (`crate::confine`), and the wiring is
+/// `crate::confinements()`.
+pub trait Confinement: Send + Sync {
+    /// The adapter's name as runs record it: "none", "landlock", "container", "sandbox-exec".
+    fn name(&self) -> &'static str;
+    /// Whether this adapter can confine on this machine now, and why not.
+    fn probe(&self) -> Availability;
+    /// The command, wrapped so it runs under `policy`; an error when it cannot be.
+    fn wrap(&self, cmd: GateCommand, policy: &ConfinementPolicy) -> Result<tokio::process::Command, ConfinementError>;
+}
