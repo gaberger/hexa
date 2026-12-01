@@ -28,7 +28,6 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
-
 #[derive(Subcommand)]
 pub enum BenchAction {
     /// Run the agentic benchmark corpus through the direct executor and score a vector.
@@ -49,6 +48,12 @@ pub enum BenchAction {
         /// Include fixtures with status != "verified" (default: verified only).
         #[arg(long)]
         include_draft: bool,
+        /// Run each fixture and arm this many times (1 to 20) and keep every run (ADR-2611291345 §2).
+        #[arg(long, default_value_t = 1)]
+        repeat: u32,
+        /// Print the result as JSON on the last line of stdout: one row per fixture and arm, with every run.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -83,11 +88,15 @@ struct ArmResult {
 
 pub async fn run(action: BenchAction) -> anyhow::Result<()> {
     match action {
-        BenchAction::Agentic { model, corpus, arms, filter, include_draft } => {
+        BenchAction::Agentic { model, corpus, arms, filter, include_draft, repeat, json } => {
+            // Refused before anything runs or any branch is made (ADR-2611291345 §2).
+            if !(1..=20).contains(&repeat) {
+                anyhow::bail!("bad-repeat: --repeat {repeat} is outside 1 to 20 (field: repeat); nothing ran");
+            }
             // The run record (ADR-2611051850): a bench is a run, and it
             // checks out a staging branch, so "is one in progress" matters.
             let record = crate::commands::run_record::RunGuard::begin("bench", &corpus, None);
-            let r = agentic(model, corpus, arms, filter, include_draft).await;
+            let r = agentic(model, corpus, arms, filter, include_draft, repeat, json).await;
             record.finish_result(&r);
             r
         }
@@ -100,6 +109,8 @@ async fn agentic(
     arms: String,
     filter: Option<String>,
     include_draft: bool,
+    repeat: u32,
+    json: bool,
 ) -> anyhow::Result<()> {
     let arms: Vec<String> = arms.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let fixtures = load_fixtures(&corpus, filter.as_deref(), include_draft)?;
@@ -109,10 +120,11 @@ async fn agentic(
     }
 
     println!(
-        "{} {} fixture(s) × arms [{}] · model {} · isolation: worktree",
+        "{} {} fixture(s) × arms [{}] × {} run(s) · model {} · isolation: worktree",
         "⬡ agentic bench".cyan().bold(),
         fixtures.len(),
         arms.join(", "),
+        repeat,
         model.as_deref().unwrap_or("(default)").yellow()
     );
 
@@ -127,7 +139,9 @@ async fn agentic(
     let mut results: Vec<ArmResult> = Vec::new();
     for fx in &fixtures {
         for arm in &arms {
-            results.push(run_one(fx, arm, model.as_deref()).await);
+            for _ in 0..repeat {
+                results.push(run_one(fx, arm, model.as_deref()).await);
+            }
         }
     }
 
@@ -137,7 +151,46 @@ async fn agentic(
     let _ = git_run(&["worktree", "prune"]);
 
     print_vector(&results);
+    if json {
+        println!("{}", result_json(model.as_deref(), repeat, &results));
+    }
     Ok(())
+}
+
+/// The result as `hexa eval` shapes it (ADR-2611291345 §2): one row per
+/// fixture and arm, every run kept, and the row's rates computed from them.
+fn result_json(model: Option<&str>, repeat: u32, results: &[ArmResult]) -> serde_json::Value {
+    let mut keys: Vec<(&str, &str)> = vec![];
+    for r in results {
+        if !keys.contains(&(r.id.as_str(), r.arm.as_str())) {
+            keys.push((r.id.as_str(), r.arm.as_str()));
+        }
+    }
+    let rows: Vec<serde_json::Value> = keys
+        .iter()
+        .map(|(id, arm)| {
+            let runs: Vec<&ArmResult> = results.iter().filter(|r| r.id == *id && r.arm == *arm).collect();
+            let n = runs.len().max(1) as f64;
+            let rate = |f: &dyn Fn(&ArmResult) -> bool| runs.iter().filter(|r| f(r)).count() as f64 / n;
+            serde_json::json!({
+                "fixture": id,
+                "tier": runs.first().map(|r| r.tier.as_str()).unwrap_or(""),
+                "arm": arm,
+                "pass_rate": rate(&|r| r.evidence_pass),
+                "edit_rate": rate(&|r| r.did_edit),
+                "mean_attempts": runs.iter().map(|r| r.attempts as f64).sum::<f64>() / n,
+                "mean_wall_ms": runs.iter().map(|r| r.wall_ms as f64).sum::<f64>() / n,
+                "runs": runs.iter().map(|r| serde_json::json!({
+                    "evidence_pass": r.evidence_pass,
+                    "did_edit": r.did_edit,
+                    "attempts": r.attempts,
+                    "failure_reason": r.failure_reason,
+                    "wall_ms": r.wall_ms as u64,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    serde_json::json!({ "schema": 2, "model": model, "repeat": repeat, "rows": rows })
 }
 
 async fn run_one(fx: &Fixture, arm: &str, model: Option<&str>) -> ArmResult {
@@ -178,8 +231,20 @@ async fn run_one(fx: &Fixture, arm: &str, model: Option<&str>) -> ArmResult {
     let r = hexa_exec::execute_direct(task).await;
     let wall_ms = t0.elapsed().as_millis();
 
+    // The fixture's oracle, run by the bench itself on the tree the run left,
+    // confined like every gate (ADR-2611291346): the verdict is the oracle's,
+    // whether or not the loop reached its own evidence step. With no worktree
+    // left behind, the run changed nothing, and the oracle reads the checkout.
+    let outcome_tree = auto_branches()
+        .difference(&auto_before)
+        .find_map(|b| worktree_path_for(b))
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let (oracle_ok, _) = hexa_exec::direct_exec::run_evidence(&fx.oracle.command, &outcome_tree).await;
+
     let ok = r.ok;
-    let ev = r.evidence_passed;
+    let ev = oracle_ok;
     let attempts = r.attempts as u64;
     let err = r.error.as_deref().unwrap_or("");
     let (did_edit, reason) = classify(ok, ev, err);
@@ -289,7 +354,11 @@ fn print_vector(results: &[ArmResult]) {
         let mean_ms = rows.iter().map(|r| r.wall_ms).sum::<u128>() / n as u128;
         println!(
             "  arm {:<6}  edit_rate {:>3}%  evidence_pass {:>3}%  mean {}ms  (n={})",
-            arm, edits * 100 / n, passes * 100 / n, mean_ms, rows.len()
+            arm,
+            edits * 100 / n,
+            passes * 100 / n,
+            mean_ms,
+            rows.len()
         );
     }
     println!("\n  {}", "per fixture:".dimmed());
@@ -297,7 +366,14 @@ fn print_vector(results: &[ArmResult]) {
         let mark = if r.evidence_pass { "✓".green() } else { "✗".red() };
         println!(
             "    {} {:<22} {:<4} {:<6} edit={} reason={:<14} {}ms attempts={}",
-            mark, r.id, r.tier, r.arm, yn(r.did_edit), r.failure_reason, r.wall_ms, r.attempts
+            mark,
+            r.id,
+            r.tier,
+            r.arm,
+            yn(r.did_edit),
+            r.failure_reason,
+            r.wall_ms,
+            r.attempts
         );
     }
 }
@@ -362,12 +438,13 @@ fn git_capture(args: &[&str]) -> anyhow::Result<String> {
 }
 
 fn now_stamp() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 fn yn(b: bool) -> colored::ColoredString {
-    if b { "y".green() } else { "n".red() }
+    if b {
+        "y".green()
+    } else {
+        "n".red()
+    }
 }

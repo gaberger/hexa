@@ -74,6 +74,12 @@
       "hexa-core/src/validation.rs": "domain",
       "hexa-exec/src/adversarial.rs": "usecases",
       "hexa-exec/src/compress.rs": "usecases",
+      "hexa-exec/src/confine.rs": "usecases",
+      "hexa-exec/src/confine_container.rs": "adapters/secondary",
+      "hexa-exec/src/confine_landlock.rs": "adapters/secondary",
+      "hexa-exec/src/confine_none.rs": "adapters/secondary",
+      "hexa-exec/src/confine_record.rs": "adapters/secondary",
+      "hexa-exec/src/confine_sandbox_exec.rs": "adapters/secondary",
       "hexa-exec/src/direct_apply.rs": "usecases",
       "hexa-exec/src/direct_exec.rs": "usecases",
       "hexa-exec/src/direct_react.rs": "usecases",
@@ -126,6 +132,33 @@
     "unbuilt": {
       "ADR-2610161730": "the delegate_scope test its gate names was never written; the delegate allowlist is not built",
       "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet"
+    },
+    "unconfined": {
+      "ADR-2611291346": "its tests start the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
+      "ADR-2609132049": "cargo test --workspace runs the confinement's own tests, which cannot start inside another; the owner chose to run it unconfined on 2026-11-30",
+      "ADR-2611300700": "its tests run hexa do run, which starts the landlock confinement, which cannot start inside another; the owner chose to run it unconfined on 2026-12-01"
+    }
+  },
+  "sandbox": {
+    "allow_hosts": ["index.crates.io", "static.crates.io", "crates.io", "registry.npmjs.org"],
+    "write_allow": ["~/.npm"]
+  },
+  "supervise": {
+    "mode": "report",
+    "push": true,
+    "open_pr": true,
+    "max_dispatch_per_wake": 1,
+    "max_attempts": 3,
+    "budget_usd_per_day": 20.0,
+    "run_deadline_secs": 2400,
+    "merge_min_approvals": 1,
+    "delegate": {
+      "merge": false,
+      "delete_own_branch": false,
+      "complete_adr": true,
+      "accept_adr": true,
+      "accept_spec": true,
+      "amend_sealed_test": true
     }
   }
 }

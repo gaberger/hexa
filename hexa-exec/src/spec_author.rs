@@ -69,7 +69,10 @@ fn crate_of(root: &Path, file: &Path) -> Option<PathBuf> {
 async fn run_test_alone(root: &Path, path_env: &str, r: &str, target_dir: Option<&Path>) -> TestRun {
     use crate::test_exec::{env_prefix, plan_test, run_plans, TestConfig, Where};
     match plan_test(root, r, &TestConfig::default(), &env_prefix(Some(path_env), target_dir)) {
-        Ok(p) => run_plans(root, Where::Here, &[p]).await.pop().unwrap_or(TestRun::Vacuous),
+        Ok(p) => {
+            let at = target_dir.map_or(Where::Here, Where::HereBuildingInto);
+            run_plans(root, at, &[p]).await.pop().unwrap_or(TestRun::Vacuous)
+        }
         Err(run) => run,
     }
 }
@@ -580,7 +583,7 @@ async fn compile_errors(wt: &Path, path_env: &str, target: &Path, file: &str) ->
         "export PATH={path_env:?} HEXA_NO_SKIP=1 CARGO_TERM_COLOR=never CARGO_TARGET_DIR={:?}; cargo test --manifest-path {manifest:?} --test {stem:?} --no-run",
         target.display().to_string()
     );
-    let (ok, out) = crate::direct_exec::run_evidence(&shell, wt).await;
+    let (ok, out) = crate::direct_exec::run_evidence_writing(&shell, wt, target).await;
     (!ok && (out.contains("error[E") || out.contains("could not compile"))).then_some(out)
 }
 

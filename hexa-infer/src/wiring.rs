@@ -119,6 +119,14 @@ mod compressor_config_tests {
 #[async_trait]
 impl Backends for RegistryBackends {
     async fn complete(&self, request: InferenceRequest) -> Result<InferenceResponse, InferenceError> {
+        self.complete_pinned(request, None).await
+    }
+
+    async fn complete_pinned(
+        &self,
+        request: InferenceRequest,
+        upstream: Option<&str>,
+    ) -> Result<InferenceResponse, InferenceError> {
         // Managed mode (ADR-2610281500 §3): every completion goes to the harness's URL, and a bad
         // setting stops here rather than falling through to another backend.
         match crate::managed::active_or_error() {
@@ -148,7 +156,7 @@ impl Backends for RegistryBackends {
             .await;
         }
         let model = request.model.clone();
-        adapter_for(&model).complete(request).await
+        adapter_for(&model, upstream).complete(request).await
     }
 
     fn record_spend(&self, model: &str, input_tokens: u64, output_tokens: u64) {
@@ -179,6 +187,13 @@ impl Backends for RegistryBackends {
             return;
         }
         crate::spend::record_usage(model, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cost_usd);
+    }
+
+    fn record_call(&self, model: &str, usage: &Usage, run_id: Option<&str>, source: &str) {
+        if command::configured().is_some() {
+            return;
+        }
+        crate::spend::record_call(model, usage, run_id, source);
     }
 
     /// `~/.hexa/cache/completions/`. Not for an operator-named completion
@@ -262,14 +277,17 @@ pub fn frontier_model_arg(model: &str) -> Option<String> {
 /// The prefix fallback is kept for the no-registry case, and it is the same
 /// reasoning weave's tier router settled on: ollama tags have no common form,
 /// so a rule like "contains a colon" misroutes anything vendor-prefixed.
-fn adapter_for(model: &str) -> Box<dyn IInferencePort> {
+///
+/// `upstream` pins a routing endpoint to one upstream for a run (ADR-2611300700 §7);
+/// any other endpoint ignores it.
+fn adapter_for(model: &str, upstream: Option<&str>) -> Box<dyn IInferencePort> {
     // An operator-named completion command serves every tool-less request
     // (ADR-2610271736); a tool-using one never reaches here with it.
     if let Some(cmd) = command::configured() {
         return Box::new(CommandCompletionAdapter::new(cmd));
     }
     if let Some(endpoint) = registry::serving(&registry::load(), model) {
-        return adapter_for_endpoint(&endpoint);
+        return pinned_adapter_for_endpoint(&endpoint, upstream);
     }
     if let Some(text_model) = claude_text_model(model) {
         Box::new(ClaudeCodeInferenceAdapter::text(text_model))
@@ -287,6 +305,11 @@ fn adapter_for(model: &str) -> Box<dyn IInferencePort> {
 /// time under a 3-second timeout — a distributed system standing in for
 /// `std::env::var`, for a single-user tool on one machine.
 pub fn adapter_for_endpoint(endpoint: &Endpoint) -> Box<dyn IInferencePort> {
+    pinned_adapter_for_endpoint(endpoint, None)
+}
+
+/// [`adapter_for_endpoint`], asking a router for `upstream` alone.
+fn pinned_adapter_for_endpoint(endpoint: &Endpoint, upstream: Option<&str>) -> Box<dyn IInferencePort> {
     let key = resolve_key(endpoint);
     match endpoint.provider.to_ascii_lowercase().as_str() {
         // The local runtime streams NDJSON of its own; its adapter speaks that.
@@ -298,11 +321,10 @@ pub fn adapter_for_endpoint(endpoint: &Endpoint) -> Box<dyn IInferencePort> {
         }
         // openrouter, openai, openai_compat, vllm, llama-cpp and anything else
         // registered: all of them speak the OpenAI chat-completions shape.
-        _ => Box::new(OpenAiCompatAdapter::new(
-            key,
-            endpoint.url.clone(),
-            endpoint.model.clone(),
-        )),
+        _ => Box::new(
+            OpenAiCompatAdapter::new(key, endpoint.url.clone(), endpoint.model.clone())
+                .with_upstream(upstream.map(str::to_string)),
+        ),
     }
 }
 

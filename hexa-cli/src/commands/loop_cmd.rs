@@ -782,12 +782,8 @@ fn adr_exists(dir: &Path, id: &str) -> bool {
 /// other's block and the second write puts back a file without the first.
 fn record_evidence(dir: &Path, adr_id: &str, command: &str) -> Result<PathBuf, String> {
     let path = adr_path(dir, adr_id).ok_or_else(|| format!("no {adr_id} in docs/adrs/ to append evidence to"))?;
-    let out = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| format!("cannot run the evidence command: {e}"))?;
+    // Confined, like every gate (ADR-2611291346).
+    let (out, _) = hexa_exec::confine::output_blocking(command, dir).map_err(|e| format!("cannot run the evidence command: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let tail: Vec<&str> = stderr.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
