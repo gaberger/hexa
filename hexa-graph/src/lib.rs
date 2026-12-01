@@ -117,12 +117,23 @@ pub fn graph_store() -> std::sync::Arc<dyn ports::GraphStore> {
 struct FileGraphStore;
 
 impl ports::GraphStore for FileGraphStore {
-    fn load(&self, _root: &Path) -> Result<Option<KnowledgeGraph>, String> {
-        Ok(None)
+    fn load(&self, root: &Path) -> Result<Option<KnowledgeGraph>, String> {
+        let path = graph_file(root);
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        KnowledgeGraph::from_json(&raw).map(Some).map_err(|e| format!("corrupt {}: {e}", path.display()))
     }
 
-    fn newer_than_graph(&self, _root: &Path, _file: &str) -> bool {
-        false
+    /// The rule [`newer_sources`] applies to the whole tree, for one file.
+    fn newer_than_graph(&self, root: &Path, file: &str) -> bool {
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        match (modified(&graph_file(root)), modified(&root.join(file))) {
+            (Some(written), Some(changed)) => changed > written,
+            _ => false,
+        }
     }
 }
 
@@ -233,7 +244,7 @@ pub async fn build(
                         label: ent.name.clone(),
                         file: rel_lossy.clone(),
                         line: ent.line,
-                        end_line: 0,
+                        end_line: ent.end_line,
                         degree: 0,
                         community: 0,
                     },

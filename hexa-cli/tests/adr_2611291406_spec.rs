@@ -105,7 +105,7 @@ fn half_project(half_end: Option<usize>) -> (tempfile::TempDir, PathBuf) {
             node("file:src/a.rs", "file", "src/a.rs", "src/a.rs", 0, None),
             node("file:src/b.rs", "file", "src/b.rs", "src/b.rs", 0, None),
             node("function:src/util.rs:half", "function", "half", "src/util.rs", 10, half_end),
-            node("function:src/util.rs:div", "function", "div", "src/util.rs", 20, Some(22)),
+            node("function:src/util.rs:div", "function", "div", "src/util.rs", 20, half_end.map(|_| 22)),
         ],
         vec![
             edge("file:src/util.rs", "function:src/util.rs:half", "defines"),

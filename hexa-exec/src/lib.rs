@@ -79,6 +79,7 @@ pub fn default_tools() -> tool_registry::ToolRegistry {
     reg.register(Arc::new(dep_audit::DepAudit));
     reg.register(Arc::new(repo_grep::RepoGrep));
     reg.register(Arc::new(repo_read::RepoRead));
+    reg.register(Arc::new(repo_read_symbol::RepoReadSymbol::new(hexa_graph::graph_store())));
     reg.register(Arc::new(secret_scan::SecretScan));
     reg.register(Arc::new(web_search::WebSearch));
     reg.register(Arc::new(adr_draft::AdrDraft::new(ledger.clone())));

@@ -114,7 +114,7 @@ fn line_diff(path: &str, before: &str, after: &str) -> String {
 /// side-effecting tools (adr_draft/workplan_emit/delegate/escalate/web_search).
 /// The terminal edit is `propose_edit`, handled specially below.
 const ALLOWED_TOOLS: &[&str] =
-    &["repo_read", "repo_grep", "cargo_check", "typescript_check", "dep_audit", "secret_scan"];
+    &["repo_read", "repo_read_symbol", "repo_grep", "cargo_check", "typescript_check", "dep_audit", "secret_scan"];
 
 /// Resolve the model for the loop. The ReAct loop needs a strong tool-caller
 /// (local code models are unreliable at multi-step function-calling), so it has
@@ -347,7 +347,7 @@ async fn react_loop(
     let context_block = direct_exec::gather_context(&*deps.memory, task).await;
     let registry = deps.tools.clone();
     let tools_schema = curated_schema(&registry);
-    let system_prompt = build_system_prompt(&tools_schema);
+    let system_prompt = system_prompt_for(repo_root, &tools_schema);
     let seed = build_seed(task, &context_block, &abs_path);
     // Clamped on entry and collapsed only at batch points, so each step's
     // request starts with the last one's and the cache holds (ADR-2611300700 §6).
@@ -788,8 +788,29 @@ pub const SYMBOL_READ_BENCH: &str = "docs/benchmarks/ADR-2611291406.json";
 
 /// The do-loop's system prompt for the project at `repo_root`
 /// (ADR-2611291406 §5).
-pub fn system_prompt_for(_repo_root: &std::path::Path, tools_schema: &Value) -> String {
-    build_system_prompt(tools_schema)
+///
+/// It tells the model to use `repo_read_symbol` first only when a person has
+/// recorded, at [`SYMBOL_READ_BENCH`], a `hexa bench agentic --repeat`
+/// comparison whose verdict is `better`: fewer tokens per solved task, the
+/// pass rate not worse, outside the noise floor. Without one, both read
+/// tools are offered alike.
+pub fn system_prompt_for(repo_root: &std::path::Path, tools_schema: &Value) -> String {
+    let mut s = build_system_prompt(tools_schema);
+    if symbol_read_measured_better(repo_root) {
+        s.push_str(
+            "Reading code: use repo_read_symbol first to read a function or type by name; fall back \
+             to repo_read when it returns `fallback` or you need the whole file.\n\n",
+        );
+    }
+    s
+}
+
+/// Whether the recorded bench verdict for `repo_read_symbol` is `better`.
+fn symbol_read_measured_better(repo_root: &std::path::Path) -> bool {
+    std::fs::read_to_string(repo_root.join(SYMBOL_READ_BENCH))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|v| v.get("verdict").and_then(|x| x.as_str()) == Some("better"))
 }
 
 fn build_system_prompt(tools_schema: &Value) -> String {

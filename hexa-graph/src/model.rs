@@ -114,7 +114,7 @@ pub struct Node {
     pub line: usize,
     /// 1-based last line of the entity (ADR-2611291406 §2); 0 when unknown,
     /// as in a graph built before it was recorded.
-    #[serde(skip)]
+    #[serde(default)]
     pub end_line: usize,
     /// Number of incident edges (filled in by `community::compute_degrees`).
     #[serde(default)]

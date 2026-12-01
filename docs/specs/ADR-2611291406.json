@@ -7,7 +7,7 @@
     "sha256": "59f30a422061a084327e0ccb457cc790d8efb0d0543d379e1e5377b380804f4a"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2611291406_spec.rs": "98d7a7408e704bb7e5547149eda0846024da3c7e76901e6f357de4a6e8abbe56"
+    "hexa-cli/tests/adr_2611291406_spec.rs": "b26cbccd3f17d312516b5357fd679a2f07a0d2157397b6e55cc625dbf486f1e1"
   },
   "specs": [
     {
@@ -178,6 +178,17 @@
       "then": "it returns lines 10 to 14 and no fallback",
       "test": "hexa-cli/tests/adr_2611291406_spec.rs::s13_slice_symbol_cuts_the_span_from_a_fresh_node",
       "red": "84833fc"
+    }
+  ],
+  "amendments": [
+    {
+      "at": "2026-12-01T12:28:00.457675312+00:00",
+      "base_commit": "84833fca19242452db9863f446b8c25a4881e19c",
+      "by": "G",
+      "file": "hexa-cli/tests/adr_2611291406_spec.rs",
+      "from": "98d7a7408e704bb7e5547149eda0846024da3c7e76901e6f357de4a6e8abbe56",
+      "reason": "S04's old graph left end_line on div; an old graph has it on no node. G said yes, 2026-12-01",
+      "to": "b26cbccd3f17d312516b5357fd679a2f07a0d2157397b6e55cc625dbf486f1e1"
     }
   ]
 }
