@@ -17,7 +17,7 @@
     "sha256": "bf08682fa5018f49f34c48e5c457b3b31679123b7c19cc6a426542ad3dfe2baa"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2612011643_spec.rs": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da"
+    "hexa-cli/tests/adr_2612011643_spec.rs": "90f60c52f8f5c20b7381b6dfeb0ed5b2c9939c33c32b63f71d548d459c94c364"
   },
   "red": "094595b",
   "specs": [
@@ -559,6 +559,15 @@
       "from": "8cb29b3aab52bcf4bcec19ebd71789b6d5ac96979cb7150a72378b2ed599e571",
       "reason": "The generated fixtures wrote ADR files to docs/adr; hexa reads docs/adrs (init creates it, adr/mod.rs and loop_cmd.rs read it), so S11, S15, S16 and others failed in setup ('no ADR-... in docs/adrs/') instead of on behaviour. Path only; no assertion or scenario changes.",
       "to": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da"
+    },
+    {
+      "at": "2026-12-01T17:39:01.251062490+00:00",
+      "base_commit": "2644126eb48f513a52659deb771b04509e0871b2",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da",
+      "reason": "S27/S28's fixture wrote test.remote to .hexa/config.toml as a bare path, which hexa never reads, and S27's fake runner printed a test-result line with none of ADR-2611191120 §5's proof (the commit and the batch markers). No implementation that follows ADR-2612011643 §5 (which defers to ADR-2611191120 §3 and §5) could pass. The fixture now writes .hexa/project.json test.remote = '<runner>' {commit} {cmd}, and S27's runner runs the batch script it is sent with the gate swapped for a remote stand-in reporting 7 passed. No assertion changes. Found by builder B, checked by the lead.",
+      "to": "90f60c52f8f5c20b7381b6dfeb0ed5b2c9939c33c32b63f71d548d459c94c364"
     }
   ]
 }

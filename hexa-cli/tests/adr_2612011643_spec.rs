@@ -1851,12 +1851,28 @@ mod part_3 {
         p
     }
 
-    fn set_test_remote(r: &Repo, cmd: &str) {
-        let p = r.path().join(".hexa/config.toml");
+    /// `test.remote` lives in `.hexa/project.json` as a template with `{commit}` and `{cmd}`
+    /// (ADR-2611191120 §3): the runner script gets the commit and the batch script.
+    fn set_test_remote(r: &Repo, runner: &str) {
+        let p = r.path().join(".hexa/project.json");
         fs::create_dir_all(p.parent().unwrap()).unwrap();
-        let mut existing = fs::read_to_string(&p).unwrap_or_default();
-        existing.push_str(&format!("\n[test]\nremote = {:?}\n", cmd));
-        fs::write(&p, existing).unwrap();
+        let mut v: Value = fs::read_to_string(&p)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if !v.is_object() {
+            v = serde_json::json!({});
+        }
+        let template = format!("'{runner}' {{commit}} {{cmd}}");
+        let obj = v.as_object_mut().unwrap();
+        let test = obj.entry("test").or_insert_with(|| serde_json::json!({}));
+        if !test.is_object() {
+            *test = serde_json::json!({});
+        }
+        test.as_object_mut()
+            .unwrap()
+            .insert("remote".to_string(), Value::String(template));
+        fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).unwrap();
     }
 
     // ---------- tests ----------
@@ -2050,13 +2066,23 @@ mod part_3 {
                 local_marker.display()
             ),
         );
+        // The stand-in for the gate as the remote machine runs it: it reports its own counts and
+        // never touches the local marker.
+        write_script(
+            &r,
+            "scripts/gate-remote.sh",
+            "#!/bin/sh\necho 'test result: ok. 7 passed; 0 failed'\nexit 0\n",
+        );
+        // A remote runner: it records what it was sent, then runs the batch script it was given
+        // (which prints the checkout's HEAD and each command's markers, ADR-2611191120 §5), with
+        // the gate swapped for the remote stand-in.
         let remote = write_script(
             &r,
             "remote-runner.sh",
             &format!(
-            "#!/bin/sh\necho \"$@\" > '{}'\necho 'test result: ok. 7 passed; 0 failed'\nexit 0\n",
-            remote_marker.display()
-        ),
+                "#!/bin/sh\necho \"$@\" > '{}'\nscript=$(printf '%s' \"$2\" | sed 's#scripts/gate-local.sh#scripts/gate-remote.sh#g')\nexec sh -c \"$script\"\n",
+                remote_marker.display()
+            ),
         );
         set_test_remote(&r, remote.to_str().unwrap());
         let sha = commit_file(&r, "src/a.rs", "// a2\n");
