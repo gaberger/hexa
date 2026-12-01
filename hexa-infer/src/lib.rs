@@ -133,7 +133,7 @@ pub fn endpoints() -> impl ports::EndpointRegistry {
 /// `inference.canary.url_template` in `.hexa/project.json`, else in
 /// `~/.hexa/inference-servers.json`. `None` when neither names one.
 pub fn canary_template() -> Option<String> {
-    None
+    tiers::canary_template_in(&project_root()).or_else(registry::canary_template)
 }
 
 /// Why a canary cannot be planned: a refusal code and a sentence.
@@ -147,19 +147,45 @@ pub struct CanaryRefusal {
 
 /// The plan for a canary to the registered endpoint `endpoint_id`, with a
 /// fresh token. Sends nothing.
-pub fn canary_plan(_endpoint_id: &str) -> Result<canary::Plan, CanaryRefusal> {
-    Err(CanaryRefusal { code: "not-built", message: "canary: not built".into() })
+pub fn canary_plan(endpoint_id: &str) -> Result<canary::Plan, CanaryRefusal> {
+    let refuse = |code, message: String| CanaryRefusal { code, message };
+    let template = canary_template().ok_or_else(|| {
+        refuse(
+            hexa_core::ports::canary::NO_CANARY_SERVICE,
+            "no canary service is configured: set inference.canary.url_template (https://…/{token}) in \
+             .hexa/project.json or ~/.hexa/inference-servers.json to a URL your canary service watches. \
+             hexa names no service and ships none"
+                .into(),
+        )
+    })?;
+    let endpoint = registry::load().into_iter().find(|e| e.id == endpoint_id).ok_or_else(|| {
+        refuse(
+            "unknown-endpoint",
+            format!("no registered endpoint is called {endpoint_id}; `hexa config inference list` names them"),
+        )
+    })?;
+    let bytes = canary_log::fresh_bytes().map_err(|e| refuse("no-randomness", e))?;
+    let token = hexa_core::ports::canary::token_from(&bytes);
+    canary::plan(&endpoint, &template, &token).map_err(|e| refuse("bad-template", e.to_string()))
 }
 
 /// Send `plan` to its endpoint and record it. The canary verb is the only
 /// caller (§6).
-pub async fn canary_send(_plan: &canary::Plan) -> Result<hexa_core::ports::canary::CanaryRecord, String> {
-    Err("canary: not built".into())
+pub async fn canary_send(plan: &canary::Plan) -> Result<hexa_core::ports::canary::CanaryRecord, String> {
+    let endpoint = registry::load()
+        .into_iter()
+        .find(|e| e.id == plan.endpoint)
+        .ok_or_else(|| format!("the endpoint {} is no longer registered", plan.endpoint))?;
+    let port = wiring::adapter_for_endpoint(&endpoint);
+    let log = canary_log::FileCanaryLog::at(canary_log_path());
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    canary::send_canary(port.as_ref(), &log, plan, &at).await
 }
 
 /// The recorded send that carried `token` (§5). Reads the record only.
-pub fn canary_hit(_token: &str) -> Option<hexa_core::ports::canary::CanaryRecord> {
-    None
+pub fn canary_hit(token: &str) -> Option<hexa_core::ports::canary::CanaryRecord> {
+    use ports::CanaryLog;
+    canary_log::FileCanaryLog::at(canary_log_path()).find(token)
 }
 
 /// Where canary sends are recorded.

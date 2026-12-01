@@ -166,6 +166,42 @@ pub enum InferenceAction {
     },
 }
 
+/// `hexa config inference canary` (ADR-2611291408): show a canary, send it
+/// only with `--send`, or say which endpoint a token went to.
+async fn canary(endpoint: Option<&str>, send: bool, hit: Option<&str>) -> anyhow::Result<()> {
+    if let Some(token) = hit {
+        let Some(r) = hexa_infer::canary_hit(token) else {
+            anyhow::bail!(
+                "no send carried {token}: it is not in {}. hexa looked only at its own record and called no outside service",
+                hexa_infer::canary_log_path().display()
+            );
+        };
+        println!("Token {} was sent to endpoint {} (model {}) at {}.", r.token, r.endpoint, r.model, r.at);
+        println!("endpoint: {}\nmodel: {}\nsent: {}\ncanary host: {}", r.endpoint, r.model, r.at, r.host);
+        return Ok(());
+    }
+    let Some(endpoint) = endpoint else { anyhow::bail!("name an endpoint, or pass --hit <token>") };
+    let plan = hexa_infer::canary_plan(endpoint).map_err(|r| anyhow::anyhow!("{}: {}", r.code, r.message))?;
+    if !send {
+        println!("Canary for endpoint {} (model {}). Nothing was sent; pass --send to send this prompt.", plan.endpoint, plan.model);
+    }
+    println!("endpoint: {}\nmodel: {}\ntoken: {}\nurl: {}", plan.endpoint, plan.model, plan.token, plan.url);
+    if !send {
+        println!("system: {}\nprompt:\n{}", plan.system, plan.user);
+        println!("\nA --send carries a fresh token in place of this one, and records it so `--hit <token>` can name this endpoint.");
+        return Ok(());
+    }
+    let record = hexa_infer::canary_send(&plan).await.map_err(|e| anyhow::anyhow!(e))?;
+    println!(
+        "Sent the canary to {} and recorded it in {}.",
+        record.endpoint,
+        hexa_infer::canary_log_path().display()
+    );
+    println!("If your canary service ever sees this token, run: hexa config inference canary --hit {}", record.token);
+    println!("No hit is not proof of no leak.");
+    Ok(())
+}
+
 /// LoRA adapter registry subcommands (ADR-2606161300 Phase 1).
 #[derive(Subcommand)]
 enum AdapterAction {
@@ -255,7 +291,7 @@ pub async fn run(action: InferenceAction) -> anyhow::Result<()> {
             bench_provider(&target, model.as_deref(), quick, compare.as_deref(), save).await
         }
         InferenceAction::GpuCheck { model, prompt } => gpu_check(&model, &prompt).await,
-        InferenceAction::Canary { .. } => anyhow::bail!("canary: not built"),
+        InferenceAction::Canary { endpoint, send, hit } => canary(endpoint.as_deref(), send, hit.as_deref()).await,
     }
 }
 
