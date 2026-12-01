@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-29 Accepted: the owner asked for it (G, 2026-11-29: "write both ADR and accept" for the first two research techniques, then "Do all of them" for the other seven). Recorded by the agent that wrote it, on their behalf. Its spec is drafted by hand (no completion model was reachable), not accepted: `hexa spec accept` for it is the owner's.
 **Date:** 2026-11-29
+**Built:** D1 and D2 on 2026-12-01, `7e9e535`, on `claude/research-adrs-unbuilt`: `decisions_of` in `hexa-core/src/domain/adr_decisions.rs` and its port, read by the board, the spec author and the graph extractor (`hexa-graph/src/extract/adr.rs`); `Decision` nodes with `governs` and `cites` edges and `dangling-governs` build warnings; `hexa graph context` lists governing decisions; `hexa graph decisions` finds precedents by path or words; `hexa design brainstorm` puts them in its brief. `hexa spec verify ADR-2611291407`: 12 passed, each red at `3a9edaf`.
 **Drivers:** G, 2026-11-29. A review of the AI Research Index against hexa (`hexa-research-review/techniques-for-hexa.md`, in the project's shared files) ranked decisions as first-class graph nodes seventh. Asked about the seven techniques after the first two, the owner said: "Do all of them". The source is Semantica (decisions as graph nodes with provenance on every fact: record a decision, trace its causal chain, find precedents), as the AI Research Index summarises it, with its caution that Semantica's own matcher is "intentionally simple": take the idea, not the dependency.
 **Supersedes:** none. Extends the code graph (`hexa graph build`) and `hexa graph context`; leaves the ADR files and their format as they are.
 
@@ -83,3 +84,13 @@ D1 then D2.
 ## Gate
 
 `hexa spec verify ADR-2611291407`.
+
+## Notes from the build
+
+- A retired decision that names a file since removed gives no `dangling-governs` warning: it is history, not drift. Its node and its edges to files that still exist stay.
+- A backquoted span counts as a path only with a `/`, an extension and no whitespace; one holding a placeholder or pattern (`<`, `*`, `{`, `$` and the like), a `..` or `.` part, or a leading `/` is not one. A path that exists but is not otherwise indexed gets a file node so the edge has an end.
+- `hexa graph build --no-docs` skips ADR decisions with the rest of the documentation.
+- A build prints at most 20 warnings; the rest stay in the graph's `meta.warnings`.
+- Precedent search counts shared words of three letters or more and leaves out a short list of common words ("the", "and", "with" …), so an idea's filler words do not rank every decision.
+- `hexa graph decisions <path>` lists the decisions governing the file and the files it imports; a path is any argument that names a file node in the graph, and anything else is text.
+- The spec author's prompt now lists each decision with the files it names (`§2 (names `a/b.rs`)`).
