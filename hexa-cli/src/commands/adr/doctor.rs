@@ -675,6 +675,9 @@ pub(crate) fn scan_repo_citations(root: &Path) -> Vec<CitingSite> {
     // is (ADR-2609221830 §2): an id in a scenario is data, not a citation.
     let specs = Path::new("docs").join("specs");
     let index = Path::new("docs").join("adrs").join("INDEX.md");
+    // The code graph is generated from the tree: an id in it repeats a
+    // citation already counted where it was written.
+    let graph = Path::new(".hexa").join("graph");
 
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -692,7 +695,7 @@ pub(crate) fn scan_repo_citations(root: &Path) -> Vec<CitingSite> {
                 // So is a nested project with its own ledger: an example under
                 // `examples/` cites its own `docs/adrs/`, not this one's.
                 let own_ledger = path.join("docs").join("adrs").is_dir();
-                if SKIP_DIRS.contains(&name) || rel == historical || rel == specs || path.join(".git").exists() || own_ledger {
+                if SKIP_DIRS.contains(&name) || rel == historical || rel == specs || rel == graph || path.join(".git").exists() || own_ledger {
                     continue;
                 }
                 stack.push(path);
