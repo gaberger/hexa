@@ -769,6 +769,13 @@ impl DirectResult {
         if err.starts_with(TIMEOUT_PREFIX) {
             return Some("timeout");
         }
+        // A cap reached is its own outcome (ADR-2611300700 §4).
+        if err.starts_with(TURN_CAP_PREFIX) {
+            return Some("turn-cap");
+        }
+        if err.starts_with(RUN_BUDGET_PREFIX) {
+            return Some("run-budget");
+        }
         let last = err.split_once(". last: ").map_or(err, |(_, l)| l);
         if let Some(rest) = last.strip_prefix("inference: ") {
             return Some(inference_code(rest));
@@ -779,6 +786,21 @@ impl DirectResult {
         Some("internal")
     }
 }
+
+/// Whether another attempt at the same task could end differently. A run that
+/// reached its turn or dollar cap would loop the same way again, and a
+/// refusal of the configuration, the key or the budget stands
+/// (ADR-2611300700 §4).
+impl DirectResult {
+    pub fn retryable(&self) -> bool {
+        matches!(self.code(), Some("timeout" | "model_error" | "gate_failed" | "internal"))
+    }
+}
+
+/// The error prefix of a run that reached its turn cap.
+pub const TURN_CAP_PREFIX: &str = "turn-cap: ";
+/// The error prefix of a run that reached its dollar cap.
+const RUN_BUDGET_PREFIX: &str = "run-budget: ";
 
 /// The result code of an inference failure, from its message: `auth` (401), `budget` (402),
 /// else `model_error` (ADR-2610281500 §5).

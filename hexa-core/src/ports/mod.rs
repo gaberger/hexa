@@ -35,3 +35,4 @@ pub mod build_keys;
 // rest (ADR-2606071340 P1). Implemented by the STDB/SQLite adapters.
 // How a model used hexa, scored from a transcript (ADR-2611160910).
 pub mod usage_eval;
+pub mod run_cost;
