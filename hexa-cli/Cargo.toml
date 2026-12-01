@@ -29,7 +29,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 colored = "3"
 anyhow = "1"
 async-trait = "0.1"
-dirs = "5"
+dirs = "7"
 libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "json", "stream"] }
 uuid = { version = "1", features = ["v4"] }
