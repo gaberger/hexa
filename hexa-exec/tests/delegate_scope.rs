@@ -54,9 +54,18 @@ impl Script {
              echo '{ANSWER}'\n",
             log = log.display()
         );
-        std::fs::write(&bin, script).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a child, so no thread here holds the script open for
+        // writing when another forks: exec would then fail with "text file
+        // busy".
+        use std::io::Write;
+        let mut w = std::process::Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&bin)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        w.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        assert!(w.wait().unwrap().success(), "the fake claude is written");
         Script { _tmp: tmp, bin, log }
     }
 

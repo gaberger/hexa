@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use std::sync::Arc;
 
-use crate::ports::{Frontier, GitHistory};
+use crate::ports::{Frontier, GitHistory, Scope};
 
 /// One adversarial lens — a focused failure class a reviewer hunts.
 struct Lens {
@@ -580,12 +580,96 @@ fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{suffix}")
 }
 
-/// One frontier agent in `cwd`; its answer.
-async fn claude_run(frontier: &dyn Frontier, prompt: &str, cwd: &Path, timeout_secs: u64) -> Result<String, String> {
+/// One frontier agent in `cwd`, held to `scope` (ADR-2610161730 §1); its answer.
+async fn claude_run(
+    frontier: &dyn Frontier,
+    prompt: &str,
+    cwd: &Path,
+    timeout_secs: u64,
+    scope: &Scope,
+) -> Result<String, String> {
     frontier
-        .run(prompt, cwd, Duration::from_secs(timeout_secs), "harden")
+        .run_scoped(prompt, cwd, Duration::from_secs(timeout_secs), "harden", None, scope)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// The repo-relative form of `target` for an allowlist rule: an absolute
+/// path inside `repo_root` loses the root, and `./` and a trailing `/` go.
+fn rule_relative(target: &str, repo_root: &Path) -> String {
+    let t = Path::new(target);
+    let rel = if t.is_absolute() {
+        let root = std::fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+        let abs = std::fs::canonicalize(t).unwrap_or_else(|_| t.to_path_buf());
+        abs.strip_prefix(&root)
+            .or_else(|_| t.strip_prefix(repo_root))
+            .map(|r| r.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| target.to_string())
+    } else {
+        target.to_string()
+    };
+    let rel = rel.trim_start_matches("./").trim_end_matches('/');
+    if rel == "." { String::new() } else { rel.to_string() }
+}
+
+/// The edit rule for `target`: the file itself, or everything under a
+/// directory (one that does not exist yet counts as a directory to build).
+fn edit_target(target: &str, repo_root: &Path) -> String {
+    let rel = rule_relative(target, repo_root);
+    if rel.is_empty() {
+        "**".to_string()
+    } else if repo_root.join(&rel).is_file() {
+        rel
+    } else {
+        format!("{rel}/**")
+    }
+}
+
+/// Where harden's fix of `target` puts its regression test, decided before
+/// the call so the allowlist can name it (ADR-2610161730 §1). `None` when
+/// the target's own scope already holds its tests.
+fn harden_test_path(target: &str, repo_root: &Path) -> Option<String> {
+    let rel = rule_relative(target, repo_root);
+    if rel.is_empty() {
+        return None;
+    }
+    let path = Path::new(&rel);
+    let crate_of = |from: &Path| -> Option<std::path::PathBuf> {
+        let mut dir = Some(from);
+        while let Some(d) = dir {
+            if repo_root.join(d).join("Cargo.toml").is_file() {
+                return Some(d.to_path_buf());
+            }
+            dir = d.parent();
+        }
+        None
+    };
+    let join = |dir: &Path, name: String| -> String {
+        if dir.as_os_str().is_empty() { name } else { format!("{}/{name}", dir.display()) }
+    };
+    if repo_root.join(&rel).is_dir() {
+        // A directory holds its own tests, unless it is a Rust crate's
+        // source: those live in the crate's `tests/`.
+        let krate = crate_of(path)?;
+        if krate == path {
+            return None;
+        }
+        let name = path.file_name()?.to_string_lossy().replace(['-', '.'], "_");
+        return Some(join(&krate.join("tests"), format!("harden_{name}.rs")));
+    }
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = path.parent().unwrap_or(Path::new(""));
+    match ext.as_str() {
+        "rs" => {
+            let krate = crate_of(dir).unwrap_or_default();
+            Some(join(&krate.join("tests"), format!("harden_{}.rs", stem.replace(['-', '.'], "_"))))
+        }
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => Some(join(dir, format!("{stem}.test.{ext}"))),
+        "go" => Some(join(dir, format!("{stem}_test.go"))),
+        "py" => Some(join(dir, format!("test_{stem}.py"))),
+        _ => None,
+    }
 }
 
 /// Who produced a reply (ADR-2609131702 §2). A finding from an agent that
@@ -746,7 +830,7 @@ async fn ask<T: serde::de::DeserializeOwned>(
     timeout_secs: u64,
     attempts: u32,
 ) -> (Answer<T>, Reviewer) {
-    let frontier = read_answer::<T>(Ok(claude_run_retry(frontier, prompt, cwd, timeout_secs, attempts).await));
+    let frontier = read_answer::<T>(Ok(claude_run_retry(frontier, prompt, cwd, timeout_secs, attempts, &Scope::Review).await));
     if let Answer::Answered(v) = frontier {
         return (Answer::Answered(v), Reviewer::Frontier);
     }
@@ -873,12 +957,13 @@ async fn claude_run_retry(
     cwd: &Path,
     timeout_secs: u64,
     attempts: u32,
+    scope: &Scope,
 ) -> Result<String, String> {
     let attempts = attempts.clamp(1, 6);
     let mut last_err = String::new();
     for attempt in 1..=attempts {
         let this_prompt = retry_prompt(prompt, attempt, attempts, &last_err);
-        match claude_run(frontier, &this_prompt, cwd, timeout_secs).await {
+        match claude_run(frontier, &this_prompt, cwd, timeout_secs, scope).await {
             Ok(out) => return Ok(out),
             Err(e) => last_err = e,
         }
@@ -1858,9 +1943,21 @@ async fn review_at(
     let mut failed_in_a_row = 0u32;
     for f in &confirmed {
         fix.note(format!("fixing: {}", f.title));
+        // The fix edits the target and one regression test named before the
+        // call, and runs only the gate (ADR-2610161730 §1).
+        let test_path = harden_test_path(target, repo_root);
+        let scope = Scope::Edit {
+            target: edit_target(target, repo_root),
+            extra: test_path.iter().cloned().collect(),
+            evidence: gates.fast_gate.clone().unwrap_or_else(|| gates.gate.clone()),
+        };
+        let test_where = match &test_path {
+            Some(p) => format!(" Put the regression test in `{p}` (or beside the code, in the target itself)."),
+            None => String::new(),
+        };
         let prompt = format!(
             "Fix this CONFIRMED bug in the code under `{target}`, then add a regression test that \
-             fails without the fix. Make a minimal, correct change. Do not commit; hexa gates and \
+             fails without the fix.{test_where} Make a minimal, correct change. Do not commit; hexa gates and \
              commits each fix. Bug:\ntitle: {title}\nlocation: {loc}\ndescription: {desc}{lessons}{class}",
             target = target, title = f.title, loc = f.location, desc = f.description, lessons = lessons,
             class = if lessons.is_empty() { "" } else {
@@ -1873,7 +1970,7 @@ async fn review_at(
         // exits 0 when it declines, so the tree itself is the evidence.
         let before_head = head(repo_root).await;
         let before = changed_files(repo_root).await;
-        match claude_run_retry(&*frontier, &prompt, repo_root, 900, DEFAULT_RETRIES).await {
+        match claude_run_retry(&*frontier, &prompt, repo_root, 900, DEFAULT_RETRIES, &scope).await {
             Ok(reply) => {
                 // HEAD moved while the agent ran: fold it back only when every
                 // new commit is hexa's own; anyone else's stops the pass with
@@ -2720,7 +2817,7 @@ pub async fn run_build_with(
         );
         let root = repo_root.to_path_buf();
         let f = frontier.clone();
-        tasks.push(tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries).await }));
+        tasks.push(tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries, &Scope::Review).await }));
     }
     let mut designs = Vec::new();
     for (i, t) in tasks.into_iter().enumerate() {
@@ -2749,7 +2846,7 @@ pub async fn run_build_with(
         );
         let root = repo_root.to_path_buf();
         let f = frontier.clone();
-        ctasks.push(tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries).await }));
+        ctasks.push(tokio::spawn(async move { claude_run_retry(&*f, &prompt, &root, timeout_secs, retries, &Scope::Review).await }));
     }
     let mut critiques = Vec::new();
     for (i, t) in ctasks.into_iter().enumerate() {
@@ -2784,6 +2881,7 @@ pub async fn run_build_with(
         repo_root,
         timeout_secs,
         retries,
+        &Scope::Review,
     )
     .await
     {
@@ -2816,7 +2914,12 @@ pub async fn run_build_with(
          — fix compile errors and failing tests — until the gate exits 0. Do not stop until the gate passes.\n\n\
          CHALLENGE:\n{challenge}\n\nSPEC:\n{spec}{lessons}"
     );
-    if let Err(e) = claude_run_retry(&*frontier, &build_prompt, repo_root, timeout_secs.saturating_mul(4), retries).await {
+    // The build agent edits only under the target and runs only the gate
+    // (ADR-2610161730 §1).
+    let scope = Scope::Edit { target: edit_target(target, repo_root), extra: vec![], evidence: gate.to_string() };
+    if let Err(e) =
+        claude_run_retry(&*frontier, &build_prompt, repo_root, timeout_secs.saturating_mul(4), retries, &scope).await
+    {
         build.note(format!("build agent error: {e}"));
         report.notes.push(format!("build agent error: {e}"));
     }

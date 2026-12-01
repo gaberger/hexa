@@ -2,7 +2,7 @@
 //! implementation (wp-hexa-standalone-dispatch P4, ADR-2026-04-11-2000).
 //!
 //! This adapter is the **backend** form of Claude Code integration: it
-//! spawns `claude -p --dangerously-skip-permissions <prompt>` as a child
+//! spawns `claude -p --permission-mode dontAsk --tools "" <prompt>` as a child
 //! process and captures stdout as the inference response. It is NOT the
 //! "outer shell" form — it never reads `CLAUDE_SESSION_ID`, never touches
 //! `~/.hexa/sessions/`, and never decides whether hexa-nexus is itself
@@ -19,16 +19,13 @@
 //! records. Production wires [`TokioProcessSpawner`] via
 //! [`ClaudeCodeInferenceAdapter::new`].
 //!
-//! # The `--dangerously-skip-permissions` contract
+//! # No permissions are skipped
 //!
-//! Per `feedback_claude_bypass_permissions` memory, `claude -p` exits 1
-//! when spawned non-interactively without `--dangerously-skip-permissions`.
-//! This adapter passes the flag **unconditionally** on every `complete()`
-//! and `stream()` call. There is no constructor knob, no env-var
-//! override, no TTY sniffing — the flag is hardcoded in
-//! [`args_for_prompt`]. A regression test
-//! (`always_passes_dangerously_skip_permissions`) asserts the flag is
-//! present in the spawner's received arg list.
+//! A completion needs no tools, so this adapter runs `claude -p` with
+//! `--permission-mode dontAsk --tools ""`: nothing is allowed, nothing is
+//! prompted for, and `--dangerously-skip-permissions` is never passed
+//! (ADR-2610161730 §1). The flags are fixed in [`args_for_prompt`]; a
+//! regression test (`args_for_prompt_never_skips_permissions`) holds them.
 //!
 //! # What's missing compared to `OllamaInferenceAdapter`
 //!
@@ -454,19 +451,20 @@ impl Drop for EmptyDir {
     }
 }
 
-/// Build the arg list for a one-shot claude prompt invocation.
-///
-/// **`--dangerously-skip-permissions` is always present** — this fixes the
-/// `claude -p` exit-1 bug documented in `feedback_claude_bypass_permissions`.
-/// The flag is hardcoded here, NOT behind a constructor knob, specifically
-/// so it cannot be accidentally omitted.
+/// Build the arg list for a one-shot claude prompt invocation: a completion,
+/// with no tools, denied rather than prompted, and no permissions skipped
+/// (ADR-2610161730 §1). The prompt follows `-p` at once, ahead of `--tools`,
+/// which takes the words after it.
 fn args_for_prompt(prompt: &str) -> Vec<String> {
     vec![
         "-p".to_string(),
-        "--dangerously-skip-permissions".to_string(),
+        prompt.to_string(),
         "--output-format".to_string(),
         "text".to_string(),
-        prompt.to_string(),
+        "--permission-mode".to_string(),
+        "dontAsk".to_string(),
+        "--tools".to_string(),
+        String::new(),
     ]
 }
 
@@ -499,9 +497,7 @@ fn args_for_text(system: &str, model: Option<&str>) -> Vec<String> {
     args
 }
 
-/// Args for `claude --version` — intentionally does NOT include
-/// `--dangerously-skip-permissions` because `--version` exits before
-/// permission checks run and the flag is a no-op.
+/// Args for `claude --version`: it exits before any permission applies.
 fn args_for_version() -> Vec<String> {
     vec!["--version".to_string()]
 }
@@ -885,10 +881,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn args_for_prompt_always_contains_skip_permissions_flag() {
+    fn args_for_prompt_never_skips_permissions() {
         let args = args_for_prompt("hello");
-        assert!(args.iter().any(|a| a == "--dangerously-skip-permissions"));
-        assert!(args.iter().any(|a| a == "-p"));
+        assert!(!args.iter().any(|a| a == "--dangerously-skip-permissions"), "{args:?}");
+        assert_eq!(args[..2], ["-p".to_string(), "hello".to_string()]);
+        let mode = args.iter().position(|a| a == "--permission-mode").expect("a permission mode");
+        assert_eq!(args[mode + 1], "dontAsk");
+        let tools = args.iter().position(|a| a == "--tools").expect("a tool set");
+        assert_eq!(args[tools + 1], "", "no tools: {args:?}");
     }
 
     #[test]
