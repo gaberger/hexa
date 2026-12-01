@@ -12,6 +12,10 @@
     "§7",
     "§8"
   ],
+  "accepted": {
+    "by": "Gary Berger",
+    "sha256": "bf08682fa5018f49f34c48e5c457b3b31679123b7c19cc6a426542ad3dfe2baa"
+  },
   "specs": [
     {
       "id": "S01",
