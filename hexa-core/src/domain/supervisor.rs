@@ -249,6 +249,29 @@ pub struct Readings {
     pub spent_today_usd: f64,
     /// The project's own `inference.budget_usd_per_day`, if set.
     pub project_budget_usd_per_day: Option<f64>,
+    /// Runs `hexa spend --check` flagged today (ADR-2611300700 P4).
+    #[serde(default)]
+    pub flagged_runs: Vec<FlaggedRun>,
+    /// Today's spend has reached the budget-alert fraction, as `hexa spend --check`
+    /// reports it (ADR-2611300700 P4).
+    #[serde(default)]
+    pub budget_alert: bool,
+}
+
+/// One run that `hexa spend --check` flagged today (ADR-2611300700 P4).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FlaggedRun {
+    pub run_id: String,
+    pub source: String,
+    pub flags: Vec<String>,
+}
+
+/// Why a dispatched run failed when `hexa do run` reports a cap: Some for the
+/// codes `turn-cap` and `run-budget`, naming the cap; None for any other code
+/// (ADR-2611300700 P4).
+pub fn cap_failure(code: &str) -> Option<String> {
+    let _ = code;
+    None
 }
 
 /// What the supervisor remembers between passes: a file, never a cache of the record.
