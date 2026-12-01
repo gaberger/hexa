@@ -46,7 +46,7 @@ impl Script {
         let log = tmp.path().join("calls.log");
         let script = format!(
             "#!/bin/sh\n\
-             if [ \"$1\" = \"--help\" ]; then echo '{help}'; exit 0; fi\n\
+             if [ \"$1\" = \"--help\" ]; then echo HELP >> '{log}'; echo '{help}'; exit 0; fi\n\
              {{ echo CALL; for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done\n\
                echo \"RUN_ID=[$HEXA_RUN_ID]\"; echo \"TARGET_FILE=[$HEXA_TARGET_FILE]\"; echo \"INTERNAL=[$HEXA_INTERNAL]\"\n\
                d=\"$(git rev-parse --git-dir)/hexa/runs\"; echo TICKETS; ls \"$d\" 2>/dev/null; cat \"$d\"/*.json 2>/dev/null; echo; echo END; }} >> '{log}'\n\
@@ -238,15 +238,33 @@ async fn a_read_only_call_has_no_ticket_and_no_target() {
 
 // ── the CLI must offer dontAsk ──────────────────────────────────────────────
 
+/// An older CLI refuses the allowlist itself, before it runs anything, the
+/// way Claude Code's argument parser refuses an unknown choice. hexa reads
+/// that refusal from the call and says which version it needs. It asks no
+/// `--help` first: a probe would be one more process per call, and a double
+/// that answers every call alike would count it as a delegate started (the
+/// sealed ADR-2611300700 tests count exactly one).
 #[tokio::test]
 async fn a_cli_without_dont_ask_is_refused_with_the_version_it_needs() {
     let (_t, dir) = fake::repo();
-    let s = Script::new(HELP_OLD, "");
+    let s = Script::new(
+        HELP_OLD,
+        "echo \"error: option '--permission-mode <mode>' argument 'dontAsk' is invalid. Allowed choices are acceptEdits, bypassPermissions, default, plan.\" >&2; exit 1",
+    );
     let err = call(&s, &dir, &Scope::Review, Duration::from_secs(30)).await.expect_err("refused");
     let msg = err.to_string();
     assert!(msg.contains("dontAsk"), "{msg}");
     assert!(msg.contains("2.1.302"), "{msg}");
-    assert!(!s.log().contains("CALL"), "no delegate was started: {}", s.log());
+}
+
+/// No `--help` is asked before a call: the delegate is started once.
+#[tokio::test]
+async fn a_call_starts_the_cli_once_and_asks_no_help_first() {
+    let (_t, dir) = fake::repo();
+    let s = Script::new(HELP_NOW, "");
+    call(&s, &dir, &Scope::Review, Duration::from_secs(30)).await.expect("answers");
+    assert_eq!(s.log().matches("CALL").count(), 1, "{}", s.log());
+    assert!(!s.log().contains("HELP"), "{}", s.log());
 }
 
 // ── the callers name their scopes ───────────────────────────────────────────
