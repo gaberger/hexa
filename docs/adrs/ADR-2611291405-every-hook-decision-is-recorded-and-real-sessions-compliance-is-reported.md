@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-29 Accepted: the owner asked for it (G, 2026-11-29: "write both ADR and accept" for the first two research techniques, then "Do all of them" for the other seven). Recorded by the agent that wrote it, on their behalf. Its spec is drafted by hand (no completion model was reachable), not accepted: `hexa spec accept` for it is the owner's.
 **Date:** 2026-11-29
+**Built:** H1 and H2 on 2026-12-01, `e9dedd2`, on `claude/research-adrs-unbuilt` (PR #109). Red at `787ee40`, sealed at `f554724`; S02's test amended by G (its setup opened the session after recording the gate). The gated commit ran 810 tests confined, and `hexa spec verify` passes all 15 scenarios. Architecture grade A+ 100/100.
 **Drivers:** G, 2026-11-29. A review of the AI Research Index against hexa (`hexa-research-review/techniques-for-hexa.md`, in the project's shared files) ranked live compliance markers fourth, the cheapest of the list, to ship alongside repeated evals or sandboxed gates. Asked about the seven techniques after the first two, the owner said: "Do all of them". The sources are Trajectory (coding-agent sessions captured through hooks into local timelines, with YAML markers for retries and force-pushes) and Hub's event journal as the single source of truth, as the AI Research Index summarises them.
 **Supersedes:** none. Builds on ADR-2611160730 (compliance by refusal) and ADR-2611160910 (the eval's `forbid` patterns).
 
@@ -74,6 +75,15 @@ Build gates for every phase: `cargo check --workspace`, `cargo test --workspace`
 ## Implementation
 
 H1 then H2. Both are small; H1 can ship beside either ADR-2611291345 or ADR-2611291346, as the review suggests.
+
+### Notes from the build
+
+- The store is wired as `hexa_exec::hook_events()` at hexa-exec's root, beside `default_deps()`, not as a new `ExecDeps` field: the hooks need no other dependency, and three tests build `ExecDeps` by hand.
+- A refusal records its rule just before exit 2; a rule that only warns (advisory mode, a force-push to a feature branch) names itself on the allowed line, and an allowed call with no warning records rule `none`. The stop hook's block is recorded as `refused` by `stop-until-finished`.
+- Markers come from every `forbid` with a `pattern` under the project's `evals/hexa-usage/*/scenario.toml`, and from `.hexa/markers.toml` (`markers = [{ label, pattern }]` or `[[marker]]`). A project without the eval has only its own markers.
+- A claude hexa started (`HEXA_INTERNAL`) is not recorded: it is hexa's own work, not a session to report on.
+- The share of sessions that committed source by hand counts sessions with any `git-commit` line, refused or warned.
+- `hexa doctor --json` reports the project, orientation and the hook summary, and probes no inference path, so it answers offline.
 
 ## References
 
