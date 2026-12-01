@@ -14,6 +14,7 @@
 
 pub mod community;
 pub mod context;
+pub mod decisions;
 pub mod extract;
 pub mod model;
 pub mod ports;
@@ -25,6 +26,7 @@ use std::path::Path;
 
 use walkdir::WalkDir;
 
+use extract::adr;
 use extract::code::{self, Language};
 use extract::markdown;
 use ports::ImportKind;
@@ -177,6 +179,9 @@ pub async fn build(
     let mut pending_imports: Vec<(String, String, Vec<String>, ImportKind)> = Vec::new();
     // prose chunks for the deep semantic pass: (file_rel, prose).
     let mut prose_chunks: Vec<(String, String)> = Vec::new();
+    // ADR files, read for their decisions once every file is known (ADR-2611291407).
+    let mut adr_files: Vec<(String, String)> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
 
     // Returns true only the first time an id is seen, so callers can keep their
     // own per-node bookkeeping (label_index) free of duplicates.
@@ -228,6 +233,9 @@ pub async fn build(
                 end_line: 0,
                 degree: 0,
                 community: 0,
+                status: String::new(),
+                retired: false,
+                text: String::new(),
             },
         );
 
@@ -247,6 +255,9 @@ pub async fn build(
                         end_line: ent.end_line,
                         degree: 0,
                         community: 0,
+                        status: String::new(),
+                        retired: false,
+                        text: String::new(),
                     },
                 );
                 add_edge(
@@ -291,6 +302,9 @@ pub async fn build(
                         end_line: 0,
                         degree: 0,
                         community: 0,
+                        status: String::new(),
+                        retired: false,
+                        text: String::new(),
                     },
                 );
                 add_edge(
@@ -304,6 +318,9 @@ pub async fn build(
             }
             if opts.mode == Mode::Deep && !dx.prose.trim().is_empty() {
                 prose_chunks.push((rel_lossy.clone(), dx.prose));
+            }
+            if adr::is_adr_file(&rel_lossy) {
+                adr_files.push((rel_lossy.clone(), source.clone()));
             }
         }
     }
@@ -454,6 +471,71 @@ pub async fn build(
         }
     }
 
+    // ── ADR decisions (ADR-2611291407 §1–§3): a node per numbered decision,
+    // `governs` to each file it names that exists, `cites` between ADR files.
+    let adrs: Vec<(String, adr::AdrExtract)> = adr_files
+        .iter()
+        .filter_map(|(rel, src)| adr::extract_adr(rel, src).map(|a| (rel.clone(), a)))
+        .collect();
+    let adr_file_of: HashMap<String, String> = adrs.iter().map(|(rel, a)| (a.id.clone(), rel.clone())).collect();
+    for (rel, a) in &adrs {
+        let adr_file_id = id_for(NodeKind::File, rel, rel);
+        for d in &a.decisions {
+            push_node(
+                &mut graph,
+                &mut node_ids,
+                Node {
+                    id: d.id.clone(),
+                    kind: NodeKind::Decision,
+                    label: d.label.clone(),
+                    file: rel.clone(),
+                    line: d.line,
+                    end_line: 0,
+                    degree: 0,
+                    community: 0,
+                    status: d.status.clone(),
+                    retired: d.retired,
+                    text: d.text.clone(),
+                },
+            );
+            add_edge(&mut graph, &mut edge_ids, EdgeKind::Defines, &adr_file_id, &d.id, Confidence::Extracted);
+            for path in &d.paths {
+                if !root.join(path).is_file() {
+                    // A retired decision naming a file since removed is history.
+                    if !d.retired {
+                        warnings.push(format!("dangling-governs: {} names `{path}`, which does not exist", d.id));
+                    }
+                    continue;
+                }
+                let target = id_for(NodeKind::File, path, path);
+                push_node(
+                    &mut graph,
+                    &mut node_ids,
+                    Node {
+                        id: target.clone(),
+                        kind: NodeKind::File,
+                        label: path.clone(),
+                        file: path.clone(),
+                        line: 0,
+                        end_line: 0,
+                        degree: 0,
+                        community: 0,
+                        status: String::new(),
+                        retired: false,
+                        text: String::new(),
+                    },
+                );
+                add_edge(&mut graph, &mut edge_ids, EdgeKind::Governs, &d.id, &target, Confidence::Extracted);
+            }
+        }
+        for cited in &a.cites {
+            if let Some(to) = adr_file_of.get(cited).filter(|to| *to != rel) {
+                let to_id = id_for(NodeKind::File, to, to);
+                add_edge(&mut graph, &mut edge_ids, EdgeKind::Cites, &adr_file_id, &to_id, Confidence::Extracted);
+            }
+        }
+    }
+
     // ── Deep mode: LLM-inferred semantic edges from doc prose.
     if opts.mode == Mode::Deep {
         let known_labels: Vec<String> = graph
@@ -501,6 +583,7 @@ pub async fn build(
         edge_count: graph.edges.len(),
         community_count: graph.communities.len(),
         god_nodes: gods,
+        warnings,
     };
 
     Ok(graph)
@@ -684,6 +767,9 @@ fn ensure_concept(
             end_line: 0,
             degree: 0,
             community: 0,
+            status: String::new(),
+            retired: false,
+            text: String::new(),
         });
     }
     id

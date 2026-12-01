@@ -119,7 +119,8 @@ pub fn analyze(status: &str, content: &str) -> Analysis {
         drift.push(DRIFT_STATUS_BEHIND_EVIDENCE.to_string());
     }
 
-    Analysis { status: status.to_string(), state, units, drift, decisions: Vec::new() }
+    let decisions = super::adr_decisions::decisions_of(&super::adr_decisions::title_id(content), status, content);
+    Analysis { status: status.to_string(), state, units, drift, decisions }
 }
 
 /// The lines outside a fenced code block. A `###` or `**Built` inside a fence

@@ -590,17 +590,14 @@ async fn react_loop(
         }
     }
 
-    match stopped {
-        Some(signal @ (Signal::FailedCalls | Signal::SameFailure)) => {
-            // Stopped before its step limit: the next candidate starts (§1).
-            result.error = Some(format!(
-                "stopped early ({}) after {} step(s), before its limit of {}",
-                signal.as_str(),
-                steps,
-                max_steps
-            ));
-        }
-        _ => {}
+    if let Some(signal @ (Signal::FailedCalls | Signal::SameFailure)) = stopped {
+        // Stopped before its step limit: the next candidate starts (§1).
+        result.error = Some(format!(
+            "stopped early ({}) after {} step(s), before its limit of {}",
+            signal.as_str(),
+            steps,
+            max_steps
+        ));
     }
     if !result.ok && result.error.is_none() {
         // Out of steps is the loop's turn cap (ADR-2611300700 §4).

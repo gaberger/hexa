@@ -109,6 +109,7 @@
       "hexa-git/src/worktree.rs": "adapters/secondary",
       "hexa-graph/src/community.rs": "usecases",
       "hexa-graph/src/context.rs": "usecases",
+      "hexa-graph/src/decisions.rs": "usecases",
       "hexa-graph/src/extract": "adapters/secondary",
       "hexa-graph/src/model.rs": "domain",
       "hexa-graph/src/ports.rs": "ports",

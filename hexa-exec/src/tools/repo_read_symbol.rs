@@ -49,9 +49,9 @@ impl RepoReadSymbol {
     }
 }
 
-/// A code entity: anything but a file or a doc heading.
+/// A code entity: anything but a file, a doc heading or an ADR decision.
 fn is_code(n: &Node) -> bool {
-    !matches!(n.kind, NodeKind::File | NodeKind::DocConcept)
+    !matches!(n.kind, NodeKind::File | NodeKind::DocConcept | NodeKind::Decision)
 }
 
 fn symbol_node(n: &Node) -> SymbolNode {
