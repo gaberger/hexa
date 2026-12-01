@@ -218,25 +218,37 @@ What this pull request builds, against the decisions above:
 
 `hexa supervise run` in `report` mode: decisions 3, 4 (classification), 8 and 11's loud failure. `hexa supervise status`. No model is called and nothing is written but the state file. This alone would have named ADR-2610281500 and ADR-2610281700 a week before CI did.
 
+**Built:** red `d37894d`, green `ca74c0f` (PR #97); `hexa-cli/tests/adr_2611290029_spec.rs` passes 62 of 62 on 2026-12-01; S01 to S20 cover this phase.
+
 ### S2. The service
 
 `hexa supervise serve`, `wake`, `install` and `uninstall`: decisions 1, 2 and 7, sd_notify and the watchdog, the lock, the multi-project list.
+
+**Built:** red `d37894d`, green `ca74c0f` (PR #97); `hexa-cli/tests/adr_2611290029_spec.rs` passes 62 of 62 on 2026-12-01; S01 to S10 and S39 to S46 cover this phase. One service covers the project it starts in, not a list.
 
 ### S3. Fix the record
 
 The `record` class and its half of decision 5: the supervisor's worktree, its ledger task, and the record verbs. No model is called.
 
+**Built:** red `d37894d`, green `ca74c0f` (PR #97); `hexa-cli/tests/adr_2611290029_spec.rs` passes 62 of 62 on 2026-12-01; S15, S28, S29 and S32 to S35 cover this phase. The worktree lives in the supervisor's state directory and it registers no ledger task.
+
 ### S4. Do the work
 
 The `agent` class: `hexa do run`, `hexa build` and `hexa harden` from the supervisor's worktree, decisions 5, 9 and 11's backoff and parking, then pushing and the pull request.
+
+**Built:** red `d37894d`, green `ca74c0f` (PR #97); `hexa-cli/tests/adr_2611290029_spec.rs` passes 62 of 62 on 2026-12-01; S14, S20 to S24 and S47 to S60 cover this phase. Its step is `hexa do run`; `hexa build` and `hexa harden` are not steps yet.
 
 ### S5. Drive its pull requests
 
 Forge reads and wakes, red CI and change requests as `agent` items.
 
+Partly built: it reads its pull requests, merges its own green ones (S26, S27, S38) and reports red CI and change requests (S25). Fixing red CI and answering change requests are not built.
+
 ### S6. Managed mode and launchd
 
 Decision 10, once ADR-2610281500 is accepted, and the launchd agent of decision 7.
+
+Partly built: managed mode passes S53 to S55. The launchd agent is not built and is not in the spec.
 
 ## Features
 
@@ -278,6 +290,8 @@ Decision 10, once ADR-2610281500 is accepted, and the launchd agent of decision 
 ## Implementation
 
 Built on PR #97, branch `claude/project-thread-kt6g3f`, ahead of this ADR's spec: that order broke hexa's gate-first pipeline, and the "As built" section above says what exists. To put it right, the spec is drafted from this ADR and the port and domain files it names (`hexa-core/src/ports/supervisor.rs`, `hexa-core/src/domain/supervisor.rs`, and the `PrState`, `CheckRollup`, `rollup` and `review_outcome` additions to `hexa-core/src/domain/forge.rs`), never from the implementation. The owner accepts it with `hexa spec accept ADR-2611290029`. Its tests are generated or written from the scenarios, shown red at a commit without the implementation, and sealed; only then does the code count, and only then does this ADR get a `**Built:**` line. Until then its gate fails, and CI's `hexa adr gates --ci` and `hexa spec verify --ci` steps say so.
+
+That is now done: the owner accepted the spec, its 62 tests went red at `d37894d` and were sealed, and they pass since `ca74c0f`. S1 to S4 carry `**Built:**` lines; S5 and S6 are partly built, and their phases say what is left.
 
 ## References
 
