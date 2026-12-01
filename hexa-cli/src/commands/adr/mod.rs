@@ -158,6 +158,9 @@ pub enum AdrAction {
         /// Why: one line, recorded under the status with the person. Required — a placeholder would record a decision nobody explained.
         #[arg(long, short)]
         rationale: String,
+        /// Who accepts; defaults to HEXA_PERSON, then `git config hexa.person` (ADR-2612011643 §4)
+        #[arg(long)]
+        by: Option<String>,
     },
     /// Set an ADR to Completed — GATED on its workplan being reconciled done.
     ///
@@ -222,8 +225,8 @@ pub async fn run(action: AdrAction) -> anyhow::Result<()> {
         AdrAction::List => list().await,
         AdrAction::Gates { ci, dry_run, record_built } => run_gates(ci, dry_run, record_built).await,
         AdrAction::Board { json, text, html, also, product, strict } => board::run(json, text, html, also, product, strict).await,
-        AdrAction::Accept { adr_id, rationale } => {
-            accept_adr(&adr_id, &rationale).await?;
+        AdrAction::Accept { adr_id, rationale, by } => {
+            accept_adr(&adr_id, &rationale, by.as_deref()).await?;
             remember_accepted(&adr_id)
         }
         AdrAction::Complete { adr_id, rationale, force } => complete_adr(&adr_id, &rationale, force).await,
@@ -426,13 +429,13 @@ pub(crate) async fn set_adr_status(
 /// who recorded it and through what. Refused, before anything is written,
 /// for a blank reason, and with `person_unknown` when neither HEXA_PERSON nor
 /// `git config hexa.person` names a person.
-async fn accept_adr(adr_id: &str, rationale: &str) -> anyhow::Result<()> {
+async fn accept_adr(adr_id: &str, rationale: &str, by: Option<&str>) -> anyhow::Result<()> {
     let rationale = rationale.trim();
     if rationale.is_empty() {
         anyhow::bail!("give the reason: --rationale \"<why {adr_id} is Accepted>\" — it is recorded under the status");
     }
     let root = std::env::current_dir()?;
-    let Some(who) = crate::commands::spec_ledger::acceptance_by(&root, None)? else {
+    let Some(who) = crate::commands::spec_ledger::acceptance_by(&root, by)? else {
         crate::commands::spec_ledger::refuse_person_unknown(&format!("hexa adr accept {adr_id} --rationale \"<why>\""))
     };
     let note = format!("{rationale} ({})", who.words());

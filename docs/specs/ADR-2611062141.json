@@ -14,7 +14,7 @@
     "sha256": "741dd6f2916620e2dd281ad2db7570b9e79d1e31eaba1f6046c86742e2807f8a"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2611062141_spec.rs": "b68761fc3d4e15836acee96fc7b0720b9dadf20fd4c97ab4597d46499e70eba3"
+    "hexa-cli/tests/adr_2611062141_spec.rs": "bd63c99412dd1275a86a577ec298217cadde27a1ed6f16d8c8879684431794d0"
   },
   "red": "40df867",
   "specs": [
@@ -337,6 +337,15 @@
       "from": "0246e4ff0cee293e0f7571ffbe88e74c14317c291907fbf52773530321ad4544",
       "reason": "ADR-2612011643 decision 4 makes spec accept and adr accept record the person and refuse with person_unknown when none is set; this file's hexa helper set none, so its accepting tests failed on that refusal. The helper now sets HEXA_PERSON. No assertion changes.",
       "to": "b68761fc3d4e15836acee96fc7b0720b9dadf20fd4c97ab4597d46499e70eba3"
+    },
+    {
+      "at": "2026-12-01T18:14:43.658103256+00:00",
+      "base_commit": "55371fbc3261e9d6d0246a6f890b2b8845dca368",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2611062141_spec.rs",
+      "from": "b68761fc3d4e15836acee96fc7b0720b9dadf20fd4c97ab4597d46499e70eba3",
+      "reason": "ADR-2612011643 decision 4: spec accept records the person and refuses with person_unknown when none is set. part_2's and part_3's hexa helpers set none (part_1's was amended before), so their accepting tests failed on that refusal. Both helpers now set HEXA_PERSON. No assertion changes.",
+      "to": "bd63c99412dd1275a86a577ec298217cadde27a1ed6f16d8c8879684431794d0"
     }
   ]
 }
