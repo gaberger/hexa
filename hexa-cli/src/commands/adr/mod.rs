@@ -218,7 +218,10 @@ pub async fn run(action: AdrAction) -> anyhow::Result<()> {
         AdrAction::List => list().await,
         AdrAction::Gates { ci, dry_run, record_built } => run_gates(ci, dry_run, record_built).await,
         AdrAction::Board { json, text, html, also, product, strict } => board::run(json, text, html, also, product, strict).await,
-        AdrAction::Accept { adr_id, rationale } => set_adr_status(&adr_id, "Accepted", None, &rationale).await,
+        AdrAction::Accept { adr_id, rationale } => {
+            set_adr_status(&adr_id, "Accepted", None, &rationale).await?;
+            remember_accepted(&adr_id)
+        }
         AdrAction::Complete { adr_id, rationale, force } => complete_adr(&adr_id, &rationale, force).await,
         AdrAction::Supersede { adr_id, by, rationale } => supersede_adr(&adr_id, &by, &rationale).await,
         AdrAction::Status { json } => status(json).await,
@@ -292,6 +295,60 @@ fn find_adr_file(adr_id: &str) -> anyhow::Result<PathBuf> {
         1 => Ok(matches.remove(0)),
         n => anyhow::bail!("{} files under docs/adrs/ carry the id {} — the ledger is inconsistent (`hexa adr doctor`)", n, wanted),
     }
+}
+
+/// The canonical id of the ADR `adr_id` names, when exactly one file under
+/// `docs/adrs/` carries it; the reason otherwise. What a citation outside the
+/// ADR verbs (a lesson's `--adr`) checks before it is recorded.
+pub(crate) fn resolve_adr_id(adr_id: &str) -> anyhow::Result<String> {
+    let path = find_adr_file(adr_id)?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    Ok(adr_id_of_file(name).unwrap_or_else(|| canonical_adr_id(adr_id)))
+}
+
+/// The memory line an accepted ADR leaves (ADR-2609151930 §3): its title,
+/// its `## Decision` section, its gate and the commit it was accepted at, as
+/// one JSON object. Pure: `head` is the commit, read by the caller.
+fn accepted_memory_value(path: &Path, content: &str, head: &str) -> String {
+    let title = extract_title(path, content);
+    let title = match title.split_once(": ") {
+        Some((id, rest)) if id.to_ascii_uppercase().starts_with("ADR-") => rest.to_string(),
+        _ => title,
+    };
+    let decision = content
+        .split_once("\n## Decision")
+        .map(|(_, after)| after.split_once('\n').map(|(_, body)| body).unwrap_or(""))
+        .map(|body| body.split("\n## ").next().unwrap_or(body).trim().to_string())
+        .unwrap_or_default();
+    serde_json::json!({
+        "title": title,
+        "decision": decision,
+        "gate": gate_command(content).unwrap_or_default(),
+        "commit": head,
+    })
+    .to_string()
+}
+
+/// Store `adr:<id>` in project memory for an ADR just accepted. A later
+/// accept of the same id replaces the line; memory reads newest-wins.
+fn remember_accepted(adr_id: &str) -> anyhow::Result<()> {
+    let path = find_adr_file(adr_id)?;
+    let content = std::fs::read_to_string(&path)?;
+    let id = resolve_adr_id(adr_id)?;
+    let head = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let key = format!("adr:{id}");
+    use hexa_exec::ports::MemoryStore as _;
+    hexa_exec::memory()
+        .put(hexa_exec::ports::MemoryScope::Project, &key, &accepted_memory_value(&path, &content, &head))
+        .map_err(|e| anyhow::anyhow!(e))?;
+    println!("  {} {} (project memory)", "\u{2192}".dimmed(), key);
+    Ok(())
 }
 
 /// Write `text` to `path` through a temporary file in the same directory and
