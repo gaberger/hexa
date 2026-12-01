@@ -59,7 +59,9 @@ fn sized_session() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf
 
     let prompt = serde_json::json!({
         "session_id": SESSION,
-        "prompt": "Implement a full audit of the HTTP adapter with retries and tests.",
+        // Plainly feature-sized: a prompt that only just reaches T3 is a
+        // close call, which the hook treats as T1 (ADR-2611291409 §3).
+        "prompt": "Implement a full audit of the HTTP adapter and its API, with retries and tests.",
     });
     hook(&home, &project, "route", &prompt.to_string());
 

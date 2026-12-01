@@ -96,6 +96,24 @@ pub async fn check_local_model(model: &str) -> AdmissionDecision {
     admit(ram_footprint, job_headroom_mb(), avail_ram, safety_mb())
 }
 
+/// How many of `n` samples of `model` may run at once (ADR-2611291404 §5).
+/// `HEXA_GOVERNOR_PARALLEL` sets it outright. Otherwise each sample needs the
+/// compile job's headroom, and a local model's resident footprint is paid once
+/// (one served model answers every sample). Fails open to `n`.
+pub async fn sample_capacity(model: &str, n: u32) -> u32 {
+    if let Some(p) = std::env::var("HEXA_GOVERNOR_PARALLEL").ok().and_then(|v| v.parse::<u32>().ok()) {
+        return p.clamp(1, n.max(1));
+    }
+    let Some(avail) = available_ram_mb() else { return n };
+    let footprint = match model_size_mb(model).await {
+        Some(size) => ram_footprint_after_offload_mb(size, available_vram_mb().await),
+        None => 0,
+    };
+    let room = avail.saturating_sub(safety_mb()).saturating_sub(footprint);
+    let fits = room / job_headroom_mb().max(1);
+    u32::try_from(fits.min(u64::from(n))).unwrap_or(n).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

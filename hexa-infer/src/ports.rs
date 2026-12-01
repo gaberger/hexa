@@ -314,3 +314,12 @@ pub fn completion_key(model: &str, system: &str, user: &str) -> String {
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
+
+/// Where canary sends are recorded (ADR-2611291408 §4), so a later hit names
+/// the endpoint.
+pub trait CanaryLog: Send + Sync {
+    /// Append one send.
+    fn append(&self, record: &hexa_core::ports::canary::CanaryRecord) -> Result<(), String>;
+    /// The newest send that carried `token`.
+    fn find(&self, token: &str) -> Option<hexa_core::ports::canary::CanaryRecord>;
+}

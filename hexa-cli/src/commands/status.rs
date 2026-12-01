@@ -505,6 +505,12 @@ fn run_entry(rec: &RunRecord, state: &str) -> Value {
         "gate": rec.gate,
         "worktree": rec.worktree,
         "log": rec.log,
+        // What a `hexa do run`'s candidates did (ADR-2611291404 §7).
+        "escalated": rec.escalated,
+        "handoff_bytes": rec.handoff_bytes,
+        "samples": rec.samples,
+        "passing_samples": rec.passing_samples,
+        "picked": rec.picked,
     })
 }
 
@@ -840,6 +846,11 @@ mod tests {
             log: None,
             task: None,
             gate_result: None,
+            escalated: None,
+            handoff_bytes: None,
+            samples: 1,
+            passing_samples: None,
+            picked: None,
         };
         run_record::write(dir, &rec).unwrap();
     }
@@ -1119,6 +1130,11 @@ mod tests {
             log: None,
             task: Some("a".into()),
             gate_result: None,
+            escalated: None,
+            handoff_bytes: None,
+            samples: 1,
+            passing_samples: None,
+            picked: None,
         };
         run_record::write(d.path(), &rec).unwrap();
         let alive = |_: u64, _: Option<u64>| false;

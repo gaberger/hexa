@@ -92,6 +92,7 @@
       "hexa-exec/src/frontier.rs": "adapters/secondary",
       "hexa-exec/src/git_history.rs": "adapters/secondary",
       "hexa-exec/src/git_worktrees.rs": "adapters/secondary",
+      "hexa-exec/src/hook_event_store.rs": "adapters/secondary",
       "hexa-exec/src/local_store.rs": "adapters/secondary",
       "hexa-exec/src/ports.rs": "ports",
       "hexa-exec/src/provenance.rs": "adapters/secondary",
@@ -108,6 +109,7 @@
       "hexa-git/src/worktree.rs": "adapters/secondary",
       "hexa-graph/src/community.rs": "usecases",
       "hexa-graph/src/context.rs": "usecases",
+      "hexa-graph/src/decisions.rs": "usecases",
       "hexa-graph/src/extract": "adapters/secondary",
       "hexa-graph/src/model.rs": "domain",
       "hexa-graph/src/ports.rs": "ports",
@@ -125,6 +127,8 @@
       "hexa-infer/src/tiers.rs": "adapters/secondary",
       "hexa-infer/src/managed.rs": "composition-root",
       "hexa-infer/src/wiring.rs": "composition-root",
+      "hexa-infer/src/canary.rs": "usecases",
+      "hexa-infer/src/canary_log.rs": "adapters/secondary",
       "scripts/hooks": "adapters/primary"
     }
   },

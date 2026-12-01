@@ -80,6 +80,11 @@ fn line_of(node: Node) -> usize {
     node.start_position().row + 1
 }
 
+/// The 1-based line a syntax node ends on (ADR-2611291406 §2).
+fn end_of(node: Node) -> usize {
+    node.end_position().row + 1
+}
+
 // ── Rust ─────────────────────────────────────────────────
 
 fn extract_rust(root: &Node, source: &str) -> FileExtract {
@@ -275,6 +280,7 @@ fn collect_ts_variables(node: Node, source: &str, entities: &mut Vec<Entity>) {
                         name: n,
                         kind: NodeKind::Const,
                         line: line_of(child),
+                        end_line: end_of(child),
                     });
                 }
             }
@@ -370,6 +376,7 @@ fn collect_go_types(node: Node, source: &str, entities: &mut Vec<Entity>) {
                 name,
                 kind,
                 line: line_of(child),
+                end_line: end_of(child),
             });
         }
     }
@@ -384,6 +391,7 @@ fn collect_go_consts(node: Node, source: &str, entities: &mut Vec<Entity>) {
                     name,
                     kind: NodeKind::Const,
                     line: line_of(spec),
+                    end_line: end_of(spec),
                 });
             }
         }
@@ -418,6 +426,7 @@ fn push_named(entities: &mut Vec<Entity>, node: Node, source: &str, kind: NodeKi
             name,
             kind,
             line: line_of(node),
+            end_line: end_of(node),
         });
     }
 }

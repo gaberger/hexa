@@ -152,6 +152,56 @@ pub async fn run_doctor(_verbose: bool, _fix: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `hexa doctor --json`: one JSON object with the project's checks, agent
+/// orientation and the last 7 days of hook decisions (ADR-2611291405 §7). It
+/// probes no inference path, so it answers offline. The hook summary is only
+/// read; a log that cannot be read is reported in it, not as a failure.
+pub fn run_doctor_json() -> anyhow::Result<()> {
+    use hexa_core::ports::orientation::CheckState;
+    let cwd = std::env::current_dir()?;
+    let mut failures: Vec<String> = Vec::new();
+    let config = cwd.join(".hexa").join("project.json").is_file();
+    let rules = cwd.join(".hexa").join("ADR-rules.toml").is_file();
+    let git = cwd.join(".git").exists();
+    if !config || !rules {
+        failures.push("project is not initialised; run `hexa init .`".to_string());
+    }
+    if !git {
+        failures.push("no git repository; `hexa do` commits its evidence and needs one".to_string());
+    }
+    let orientation: Vec<serde_json::Value> = crate::commands::orientation::checks(&cwd)
+        .iter()
+        .map(|c| {
+            let state = match c.state {
+                CheckState::Ok => "ok",
+                CheckState::Unknown => "unknown",
+                CheckState::Failing => {
+                    failures.push(format!("{} — fix: {}", c.what, c.fix));
+                    "failing"
+                }
+            };
+            serde_json::json!({ "name": c.name, "state": state, "what": c.what, "fix": c.fix })
+        })
+        .collect();
+    let hook_events = match crate::commands::insight::hook_summary(chrono::Utc::now() - chrono::Duration::days(7), None) {
+        Ok(s) => serde_json::to_value(s)?,
+        Err(e) => serde_json::json!({ "error": e.to_string() }),
+    };
+    let out = serde_json::json!({
+        "version": env!("HEXA_VERSION_LINE"),
+        "directory": cwd.display().to_string(),
+        "project": { "config": config, "rules": rules, "git": git },
+        "orientation": orientation,
+        "hook_events": hook_events,
+        "failures": failures,
+    });
+    println!("{}", serde_json::to_string_pretty(&out)?);
+    if !failures.is_empty() {
+        anyhow::bail!("{} check(s) failed", failures.len());
+    }
+    Ok(())
+}
+
 fn print_check(label: &str, ok: bool) {
     if ok {
         println!("    {}: {}", label, "✓".green());

@@ -34,6 +34,8 @@ pub mod forge_filing;
 pub mod frontier;
 pub mod git_history;
 pub mod git_worktrees;
+// The hook event log on disk (ADR-2611291405).
+pub mod hook_event_store;
 pub mod ports;
 pub mod direct_workspace;
 pub mod resource_governor;
@@ -77,6 +79,7 @@ pub fn default_tools() -> tool_registry::ToolRegistry {
     reg.register(Arc::new(dep_audit::DepAudit));
     reg.register(Arc::new(repo_grep::RepoGrep));
     reg.register(Arc::new(repo_read::RepoRead));
+    reg.register(Arc::new(repo_read_symbol::RepoReadSymbol::new(hexa_graph::graph_store())));
     reg.register(Arc::new(secret_scan::SecretScan));
     reg.register(Arc::new(web_search::WebSearch));
     reg.register(Arc::new(adr_draft::AdrDraft::new(ledger.clone())));
@@ -103,6 +106,12 @@ pub fn default_deps() -> direct_exec::ExecDeps {
     }
 }
 
+/// The hook event log, in hexa's state directory (ADR-2611291405 §4): the
+/// store the hooks append to and `hexa insight hooks` and `hexa doctor` read.
+pub fn hook_events() -> std::sync::Arc<dyn hexa_core::ports::hook_events::HookEventStore> {
+    std::sync::Arc::new(hook_event_store::FileHookEvents::at(local_store::state_dir()))
+}
+
 /// The branch history harden's batch bisection moves, on git (ADR-2610160756 §4).
 pub fn default_git_history() -> std::sync::Arc<dyn ports::GitHistory> {
     std::sync::Arc::new(git_history::GitHistoryCli)
@@ -112,6 +121,12 @@ pub fn default_git_history() -> std::sync::Arc<dyn ports::GitHistory> {
 /// See [`do_task::execute_direct_with`].
 pub async fn execute_direct(task: direct_exec::DirectTask) -> direct_exec::DirectResult {
     do_task::execute_direct_with(&default_deps(), task).await
+}
+
+/// [`execute_direct`], with what the run's candidates did (ADR-2611291404 §7).
+/// See [`do_task::execute_direct_traced_with`].
+pub async fn execute_direct_traced(task: direct_exec::DirectTask) -> (direct_exec::DirectResult, direct_react::Cascade) {
+    do_task::execute_direct_traced_with(&default_deps(), task).await
 }
 
 /// Draft a spec from an ADR and its ports, on the registry-backed backends.

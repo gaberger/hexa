@@ -810,6 +810,7 @@ version = "26.11.19"
 dependencies = [
  "anyhow",
  "async-trait",
+ "hexa-core",
  "serde",
  "serde_json",
  "sha2",

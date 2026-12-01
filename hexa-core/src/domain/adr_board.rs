@@ -66,6 +66,10 @@ pub struct Analysis {
     pub units: Units,
     /// Findings where the record disagrees with the evidence.
     pub drift: Vec<String>,
+    /// The ADR's numbered decisions, as every reader of decisions sees them
+    /// (ADR-2611291407 §4). Not part of the board's report.
+    #[serde(skip)]
+    pub decisions: Vec<super::adr_decisions::DecisionRef>,
 }
 
 const DRIFT_STATUS_BEHIND_EVIDENCE: &str = "status-behind-evidence";
@@ -115,7 +119,8 @@ pub fn analyze(status: &str, content: &str) -> Analysis {
         drift.push(DRIFT_STATUS_BEHIND_EVIDENCE.to_string());
     }
 
-    Analysis { status: status.to_string(), state, units, drift }
+    let decisions = super::adr_decisions::decisions_of(&super::adr_decisions::title_id(content), status, content);
+    Analysis { status: status.to_string(), state, units, drift, decisions }
 }
 
 /// The lines outside a fenced code block. A `###` or `**Built` inside a fence
