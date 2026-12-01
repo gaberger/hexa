@@ -29,7 +29,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 colored = "3"
 anyhow = "1"
 async-trait = "0.1"
-dirs = "5"
+dirs = "7"
 libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "json", "stream"] }
 uuid = { version = "1", features = ["v4"] }
@@ -39,7 +39,7 @@ humantime = "2"
 dialoguer = "0.11"
 gethostname = "0.4"
 # ADR compliance rule loading (ADR-045)
-toml = "0.8"
+toml = "1.2"
 # Agent/swarm YAML definitions (ADR-2026-03-24-0130)
 serde_yaml = "0.9"
 # Embedded asset bundle (ADR-2026-03-22-1522)
