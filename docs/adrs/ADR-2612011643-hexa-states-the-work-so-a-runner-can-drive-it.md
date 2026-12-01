@@ -3,7 +3,7 @@
 **Status:** Accepted
 > 2026-12-01 Accepted: Accepted by the operator in session on 2026-12-01 ("ok", after reading the eight decisions and the spec summary); recorded by the agent on their instruction
 **Date:** 2026-12-01
-**Built:** all eight decisions on 2026-12-01, branch `t3/hexa-drives-work` at de59514 (rebased on main ca74c0f): `hexa-cli/tests/adr_2612011643_spec.rs` 44 passed, 0 failed; `cargo test --workspace --no-fail-fast` 3035 passed, 8 failed, the 8 being the load-sensitive spec-generation and managed-run tests that also fail on main ca74c0f (8 failed there; the two names that differ pass 3/3 run alone on both), on tt.
+**Built:** all eight decisions on 2026-12-01, merged as 380b386 (PR #117; CI lint, gates and CodeQL green on head ed0fd27); measured on branch `t3/hexa-drives-work` at de59514 (rebased on main ca74c0f): `hexa-cli/tests/adr_2612011643_spec.rs` 44 passed, 0 failed; `cargo test --workspace --no-fail-fast` 3035 passed, 8 failed, the 8 being the load-sensitive spec-generation and managed-run tests that also fail on main ca74c0f (8 failed there; the two names that differ pass 3/3 run alone on both), on tt.
 **Drivers:** The operator, 2026-12-01, in a datum session that took one change (datum's ADR 2612011422 (gap `adr-doctor-foreign-adr-citation`: no syntax yet for a foreign ADR)) from a question to
 an accepted spec and a builder queue: "always develop with hexa", "is this a poor hexa design issue?", and "Can you fix
 hexa so that we have the right semantics for hexa to drive the work?". In that session hexa's own path failed six times
@@ -174,7 +174,10 @@ the decisions left open, as built:
   longer fallbacks. `recorded_by`, `via` and `at` live in the spec JSON's `accepted` object, not on the domain
   `Acceptance` (other sealed tests build it as a struct literal). `adr accept --rationale` stays required; the note reads
   `<reason> (by X via Y, recorded by Z)`. An acceptance without `by` fails `spec verify` as `acceptance-unattributed`.
-- **Decision 5.** A passed task records its count in the outcome (`passed (7 passed)`), in the ledger and the run record.
+- **Decision 5.** A passed task's outcome is exactly `passed` (ADR-2611051850's run-record vocabulary, which
+  `ci/gate-run-ledger.sh` check 9 enforces); its count is a separate `tests_passed` field on the ledger task and in
+  `hexa status`, present only when a gate counted tests. (The first build wrote `passed (7 passed)`; CI's gates job
+  refused it, and the count moved to its own field before merge.)
   `released` comes from the run record. Added at the lead's request, because they are the forms an agent writes:
   `register --files` (an alias of `--lease`, comma-separated), `report`/`release --task <name>`, and
   `register --plan <plan> --task <id>`, which names the ledger task by the plan task id and leases its files.
@@ -203,3 +206,23 @@ Closed: `spec-process-decisions`, `agent-report-bash-gate-unrecognised`, `agent-
 `agent-report-gate-runs-only-locally`. Found while building and not decided here: `loop-land-check-repo-wide` ("Land on
 main" checks every worktree of the repository, not this session's branch) and `loop-task-no-handoff` (a loop task
 cannot be marked blocked or handed off).
+
+## Addendum, 2026-12-01: the replay on datum
+
+After the merge, the installed binary (`hexa 26.11.19 (380b386)`) was run against the datum route that motivated this
+ADR (datum's ADR 2612011422 and `docs/workplans/wp-adr-completion.json`):
+
+- `hexa plan ready docs/workplans/wp-adr-completion.json` answered JSON with 98 ready and 14 held, each held task with
+  its reasons (`deps` with `unmet_deps`, or `leased-by <task>`). The find work's first tasks, W3.62 and W3.63, are in
+  the pool; the later ones wait on them. Decision 7 holds.
+- `hexa status --json` lists the loops under `loop.loops`, with session, worktree, age, `alive` and `this_session`.
+  Decision 3 holds.
+- `hexa describe` lists the eleven verbs. Decision 8 holds, with one defect: it gives `spec check` as
+  `[--json]` with JSON on a non-terminal stdout, but the CLI refuses `--json` and a pipe gets the human summary
+  followed by one JSON line. Recorded as gap `describe-spec-check-shape`.
+- `hexa spec check` on datum's ADR 2612011422: covered, 40 scenarios, ten behaviour decisions, no prose decisions (datum's
+  process rules M1–M4 sit outside the decision list, so the kinds of decision 1 were not needed there).
+- Decision 2 was shown by the failure it fixes: during the PR's rebase, `git stash` carried this ADR's own loop away in
+  the worktree's `.hexa/loop.json`, so the new binary found no loop for it. The entry was restored from the stash into
+  `<git-common-dir>/hexa/loops.json`, where a stash cannot reach it.
+
