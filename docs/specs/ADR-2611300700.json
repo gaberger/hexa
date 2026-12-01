@@ -12,8 +12,8 @@
     "§7"
   ],
   "accepted": {
-    "by": "gaberger (/accept comment on GitHub, run 46375006672)",
-    "sha256": "fe3bfd86e3466d0743d055c1c8ed359d1f481de4f842fd60339b53bfe00cd90e"
+    "by": "gaberger (/accept comment on GitHub, run 46665827046)",
+    "sha256": "0d5db5721aed401beebe10fe634d92a4c2f9887a955ef0697e84fc0ba9aed216"
   },
   "sealed": {
     "hexa-cli/tests/adr_2611300700_spec.rs": "e56f78592c8a4c11ed965e33ef32d1e772da24dcdf99db87caec90b27419ce3e"
