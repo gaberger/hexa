@@ -8,6 +8,8 @@ license.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+# The ADR decision reading, shared with the board and the spec author (ADR-2611291407 §4).
+hexa-core = { path = "../hexa-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

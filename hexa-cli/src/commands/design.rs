@@ -108,6 +108,27 @@ pub struct DriftArgs {
     pub fresh: bool,
 }
 
+/// At most this many precedents go in a brainstorm's brief.
+const PRECEDENTS: usize = 5;
+
+/// The decisions whose words an idea shares, from the code graph, as the
+/// brief's precedents (ADR-2611291407 §6): what `hexa graph decisions <idea>`
+/// lists. Empty with no graph or no match.
+fn precedents_for(root: &std::path::Path, idea: &str) -> String {
+    let Ok(Some(graph)) = hexa_graph::graph_store().load(root) else { return String::new() };
+    let (_, list) = hexa_graph::decisions::find(&graph, idea, PRECEDENTS);
+    if list.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("## Precedents: earlier decisions that share words with the idea\n\n");
+    for d in &list {
+        let retired = if d.retired { ", retired" } else { "" };
+        out.push_str(&format!("- {} ({}{retired}) {} ({}:{})\n", d.id, d.status, d.label, d.file, d.line));
+    }
+    out.push('\n');
+    out
+}
+
 pub async fn run(action: DesignAction) -> anyhow::Result<()> {
     let egm = vendored()?;
     let ws = Workspace::at(hexa_infer::project_root()).map_err(anyhow::Error::msg)?;
@@ -118,7 +139,11 @@ pub async fn run(action: DesignAction) -> anyhow::Result<()> {
             let elephant = egm::elephant_model(model.as_deref()).map_err(anyhow::Error::msg)?;
             let critic = egm::goldfish_model(goldfish_model.as_deref()).map_err(anyhow::Error::msg)?;
             title("brainstorm");
-            egm::brainstorm(&egm, &ws, &idea, &elephant, &critic, &say).await.map(|()| {
+            let precedents = precedents_for(&ws.root, &idea);
+            if !precedents.is_empty() {
+                say("earlier decisions from the code graph go in the brief as precedents");
+            }
+            egm::brainstorm(&egm, &ws, &idea, &precedents, &elephant, &critic, &say).await.map(|()| {
                 println!("\n  Read the brief and its critique, edit the brief, then `hexa design draft`.");
             })
         }

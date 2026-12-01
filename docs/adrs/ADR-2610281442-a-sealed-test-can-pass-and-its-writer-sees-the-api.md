@@ -8,6 +8,7 @@ date: 2026-10-28
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-10-28
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** Running the whole loop on an example app (`~/projects/hexa-egm-example`, 2026-10-28) sealed tests that no implementation can pass. The test writer is shown only the port and domain files an ADR names, so for a decision about a use-case constructor it sealed a helper that is an unconditional `todo!`/`panic!` — 11 tests of 41, in 4 of 7 generations. A test that panics fails before the code and after it alike, so the red check accepted it: a vacuous gate, which ADR-2610221540 forbids. Once the code existed, the broken tests could not be replaced either: `hexa spec tests` requires every new test to fail at HEAD, and HEAD held the code. The same wall holds ADR-2610271736's S24.
 
 ## Context

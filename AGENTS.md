@@ -170,7 +170,8 @@ step.
 
 List the steps with `hexa loop task add "<step>"` and check each off with
 `hexa loop task done N`; `hexa loop` shows where the work stands. The hooks
-stop a feature-sized edit that has no gate recorded.
+stop every edit to project source, of any size and whether an edit tool or a
+shell command makes it, while no gate is recorded for the current task.
 
 A project declares its full gate, the command that proves the whole project,
 as `gate.full` in `.hexa/project.json`: `"gate": {"full": "cargo test"}`. With

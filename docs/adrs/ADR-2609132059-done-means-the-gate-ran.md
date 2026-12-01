@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `hexa loop stage done` runs the evidence command and records the stage. It has never run the gate. Nine loops were closed today and every green came from me running the gate by hand; the mechanism the whole pipeline is built around was never consulted at the one moment it exists for.
 
 ## Context

@@ -357,6 +357,9 @@ ADRs are history and are not checked.")]
         /// Run a specific check only (e.g. "composition")
         #[arg(value_name = "CHECK")]
         check: Option<String>,
+        /// Print one JSON object: the project's checks, agent orientation and the hook summary (no inference probe)
+        #[arg(long)]
+        json: bool,
     },
     /// Install the newest published release (a binary built from a checkout is current only with it)
     #[command(name = "self-update")]
@@ -618,8 +621,9 @@ async fn run() -> anyhow::Result<()> {
         Commands::Finish(args) => commands::finish::run(args).await,
         Commands::Agent { action } => commands::agent::run(action).await,
         Commands::Docs { action } => commands::docs::run(action).await,
-        Commands::Doctor { verbose, fix, check } => {
+        Commands::Doctor { verbose, fix, check, json } => {
             match check.as_deref() {
+                _ if json => doctor::run_doctor_json(),
                 Some("composition") | Some("inference") => {
                     doctor::composition::run_composition_check().await;
                     Ok(())

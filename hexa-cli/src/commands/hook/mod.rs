@@ -15,6 +15,7 @@
 
 pub mod git_commit;
 pub mod punch_list;
+pub mod record;
 pub mod source_gate;
 pub mod write_shape;
 
@@ -43,6 +44,10 @@ struct SessionState {
     /// The tier the last prompt was classified as: T1, T2 or T3.
     #[serde(default)]
     last_tier: Option<String>,
+    /// Whether that call was close: the prompt only just reached T3, so the
+    /// hook acted on T1 (ADR-2611291409 §3).
+    #[serde(default)]
+    last_tier_close: bool,
     #[serde(default)]
     edits: u64,
     #[serde(default)]
@@ -277,7 +282,26 @@ pub async fn run(event: HookEvent) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
 
-    match event {
+    // ADR-2611291405 §1: the hooks that decide record what they decided. A
+    // claude hexa started is hexa's own, not a session to report on.
+    let internal = std::env::var("HEXA_INTERNAL").map(|v| !v.is_empty()).unwrap_or(false);
+    let recorded = match event {
+        HookEvent::PreEdit => Some(("pre-tool", "Edit")),
+        HookEvent::PreBash => Some(("pre-tool", "Bash")),
+        HookEvent::PreAgent => Some(("pre-agent", "Agent")),
+        HookEvent::Route => Some(("prompt", "")),
+        HookEvent::Stop => Some(("stop", "")),
+        _ => None,
+    };
+    if let Some((hook, default_tool)) = recorded.filter(|_| !internal) {
+        let payload = hook_payload();
+        let tool = payload["tool_name"].as_str().filter(|t| !t.is_empty() && hook == "pre-tool").unwrap_or(default_tool);
+        let input: serde_json::Value = serde_json::from_str(&tool_input_json()).unwrap_or_default();
+        let command = if matches!(event, HookEvent::PreBash) { input["command"].as_str() } else { None };
+        record::begin(hook, tool, &session_key(), &project_dir, command);
+    }
+
+    let result = match event {
         HookEvent::SessionStart => session_start(&project_dir).await,
         HookEvent::SessionEnd => session_end(&project_dir).await,
         HookEvent::PreEdit => pre_edit(&project_dir).await,
@@ -291,7 +315,24 @@ pub async fn run(event: HookEvent) -> Result<()> {
         HookEvent::ObservePost => observe("PostToolUse").await,
         HookEvent::ObserveStop => observe("Stop").await,
         HookEvent::Stop => stop_until_finished(&project_dir),
+    };
+    if result.is_ok() {
+        record_decision("allowed", None);
     }
+    result
+}
+
+/// Close this call's recorded decision (ADR-2611291405 §1), through the store
+/// wired at hexa-exec's root. Nothing when no decision is open.
+fn record_decision(decision: &str, rule: Option<&str>) {
+    record::decide(&*hexa_exec::hook_events(), decision, rule);
+}
+
+/// Refuse the call: record the refusal by `rule`, then exit 2. The record
+/// never changes the decision (ADR-2611291405 §2).
+fn refuse(rule: &str) -> ! {
+    record_decision("refused", Some(rule));
+    crate::commands::events::exit(2)
 }
 
 // ── Event handlers ───────────────────────────────────────────────────
@@ -634,7 +675,7 @@ fn lease_gate(project_dir: &Path, file_path: &str) {
     }
     let refuse = |why: String| -> ! {
         eprintln!("\u{26d4} lease: {why}");
-        crate::commands::events::exit(2);
+        refuse("lease");
     };
     let ledger = match task_ledger::read(project_dir) {
         Ok(l) => l,
@@ -834,6 +875,7 @@ fn stop_until_finished(project_dir: &Path) -> Result<()> {
             reason.push_str(&format!("\nAlso, said and not forced (a push or a pull request can need someone's approval):\n{}", list(&open.reported)));
         }
         println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
+        record_decision("refused", Some("stop-until-finished"));
         return Ok(());
     }
     m.remove(&session);
@@ -928,8 +970,9 @@ async fn pre_edit(project_dir: &Path) -> Result<()> {
                     );
                     if boundary_mode == "mandatory" {
                         eprintln!("{}", msg);
-                        crate::commands::events::exit(2);
+                        refuse("adapter-boundary");
                     } else {
+                        record::warned("adapter-boundary");
                         println!("WARNING: {}", msg);
                     }
                 }
@@ -994,8 +1037,9 @@ async fn pre_agent() -> Result<()> {
         eprintln!(
             "\u{26d4} {who} blocked: it would edit on this branch. Give it its own worktree: isolation: \"worktree\" on the Agent call."
         );
-        crate::commands::events::exit(2);
+        refuse("worktree-isolation");
     }
+    record::warned("worktree-isolation");
     println!(
         "\u{26a0}\u{fe0f} {who} has no worktree of its own; its edits and commits land on this branch. Add isolation: \"worktree\" to the Agent call."
     );
@@ -1025,9 +1069,10 @@ async fn pre_bash() -> Result<()> {
                             "\u{26d4} {} refused: it rewrites the shared history of {}. `{shown}`. Push a branch and open a pull request instead.",
                             op.what, op.branch
                         );
-                        crate::commands::events::exit(2);
+                        refuse("destructive-op");
                     }
                 }
+                record::warned("destructive-op");
                 let what: Vec<&str> = found.iter().map(|o| o.what).collect();
                 eprintln!("\u{26a0}\u{fe0f} destructive command ({}): `{shown}`", what.join(", "));
             }
@@ -1088,8 +1133,9 @@ fn source_gate_check(project_dir: &Path, targets: &[PathBuf], mode: &str, what: 
             // stderr: on exit 2 it is the only stream Claude Code shows,
             // and a block with no reason reads as a crash.
             eprintln!("\u{26d4} {msg}");
-            crate::commands::events::exit(2);
+            refuse("source-gate");
         }
+        record::warned("source-gate");
         println!("\u{26a0}\u{fe0f} {msg}");
     }
     if record {
@@ -1194,8 +1240,9 @@ fn commit_gate_check(project_dir: &Path, command: &str, cwd: &Path, mode: &str) 
         );
         if mode == "mandatory" {
             eprintln!("\u{26d4} {msg}");
-            crate::commands::events::exit(2);
+            refuse("git-commit");
         }
+        record::warned("git-commit");
         println!("\u{26a0}\u{fe0f} {msg}");
         return;
     }
@@ -1279,8 +1326,10 @@ async fn route(project_dir: &Path) -> Result<()> {
     // ADR-2026-04-11-0227: every prompt is sized. pre-edit reads the size
     // of the *last* prompt; a stale T3 would block the typo fix that
     // follows a feature.
-    let tier = classify_work_intent(&lower);
+    let call = classify_scored(&lower);
+    let tier = call.tier;
     state.last_tier = Some(tier.as_str().to_string());
+    state.last_tier_close = call.close;
 
     if matches!(tier, Tier::T2MiniPlan | Tier::T3Workplan) {
         archive_stale_task_json(project_dir);
@@ -1570,8 +1619,9 @@ async fn validate_boundary_edit(project_dir: &Path, file_path: &str, input: &ser
     );
     if enforcement_mode(project_dir) == "mandatory" {
         eprintln!("\u{26d4} {msg}");
-        crate::commands::events::exit(2);
+        refuse("layer-boundary");
     }
+    record::warned("layer-boundary");
     eprintln!("\u{26a0}\u{fe0f} {msg}");
     Ok(())
 }
@@ -1643,8 +1693,9 @@ fn validate_workplan_boundary(project_dir: &Path, file_path: &str, workplan_id: 
                 rel,
                 &declared_files[..declared_files.len().min(5)]
             );
-            crate::commands::events::exit(2);
+            refuse("workplan-boundary");
         } else {
+            record::warned("workplan-boundary");
             println!(
                 "WARNING: File '{}' is outside the active workplan's declared boundary.",
                 rel
@@ -2173,6 +2224,37 @@ static WORK_INTENT_RULES: &[ClassifierRule] = &[
     },
 ];
 
+/// A prompt's tier with the score behind it (ADR-2611291409 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TierCall {
+    /// The tier the hook acts on.
+    pub tier: Tier,
+    /// The prompt's score.
+    pub score: i32,
+    /// The call was close: the prompt only just reached T3, so the hook
+    /// acts on T1 and says nothing.
+    pub close: bool,
+}
+
+/// The least score a T3 call is sure of. A prompt that reaches T3 (score 4)
+/// but stays below this is a close call: one feature verb and one subsystem
+/// noun, or that and one work verb. Every case in the T3 suite scores more.
+const T3_SURE: i32 = 6;
+
+/// [`classify_work_intent`], with its score and whether the call was close.
+/// A close call acts on T1, because a false T3 costs more than a missed one
+/// (ADR-2611291409 §3).
+pub fn classify_scored(prompt: &str) -> TierCall {
+    let lower = prompt.to_lowercase();
+    let trimmed = lower.trim();
+    let score = score_prompt(trimmed);
+    let tier = classify_work_intent(prompt);
+    if tier == Tier::T3Workplan && score < T3_SURE {
+        return TierCall { tier: Tier::T1Todo, score, close: true };
+    }
+    TierCall { tier, score, close: false }
+}
+
 fn classify_work_intent(prompt: &str) -> Tier {
     let lower = prompt.to_lowercase();
     let trimmed = lower.trim();
@@ -2428,6 +2510,37 @@ mod tests {
             ),
             Tier::T3Workplan
         );
+    }
+
+    // ─ ADR-2611291409 §3, §5: the ask band ─
+    #[test]
+    fn ask_band_a_prompt_that_only_just_reaches_t3_is_quiet() {
+        for p in [
+            "implement the retry helper in the adapter",
+            "implement the retry helper in the adapter and add logging",
+        ] {
+            let call = classify_scored(p);
+            assert_eq!(classify_work_intent(p), Tier::T3Workplan, "{p:?} reaches T3");
+            assert!(call.close, "{p:?}: {call:?}");
+            assert_eq!(call.tier, Tier::T1Todo, "{p:?}: {call:?}");
+        }
+    }
+
+    #[test]
+    fn ask_band_a_clear_t3_or_a_lower_tier_is_not_close() {
+        for p in [
+            "implement OAuth login with refresh tokens",
+            "build an end-to-end audit pipeline across all adapters",
+            "design a new authentication subsystem with JWT",
+            "implement the auth subsystem with jwt",
+        ] {
+            let call = classify_scored(p);
+            assert_eq!(call.tier, Tier::T3Workplan, "{p:?}: {call:?}");
+            assert!(!call.close && call.score >= T3_SURE, "{p:?}: {call:?}");
+        }
+        for p in ["refactor the retry loop in fs_adapter", "how does the planner work?", "yes", ""] {
+            assert!(!classify_scored(p).close, "{p:?}");
+        }
     }
 
     #[test]

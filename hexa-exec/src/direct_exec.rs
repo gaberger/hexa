@@ -66,6 +66,27 @@ pub struct DirectTask {
     /// run before any inference (ADR-2611160730 §2).
     #[serde(default)]
     pub include_dirty: bool,
+    /// Run this many candidates of the first model in parallel, each in its
+    /// own worktree, and pick among those that pass (ADR-2611291404 §4).
+    /// `None` is one.
+    #[serde(default)]
+    pub samples: Option<u32>,
+    /// The previous candidate's record, rendered: the next candidate's first
+    /// message carries it (ADR-2611291404 §2). Set by the do-loop, never read
+    /// from a request.
+    #[serde(skip)]
+    pub handoff: Option<String>,
+    /// This candidate is sample `k` of `n` (ADR-2611291404 §4): its first
+    /// message says so, and a passing edit is kept for the pick rather than
+    /// committed. Set by the do-loop, never read from a request.
+    #[serde(skip)]
+    pub sample: Option<(u32, u32)>,
+    /// Another candidate follows this one, so failed calls in a row may end
+    /// it early and hand on (ADR-2611291404 §1). A lone or last candidate
+    /// keeps its step budget and is turn-capped (ADR-2611300700 §4). Set by
+    /// the do-loop, never read from a request.
+    #[serde(skip)]
+    pub has_next: bool,
 }
 
 /// Refuse any `--also` path that could leave the repository or reach into

@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** `local_provider::tests::the_host_override_is_normalised_either_way` failed once in a workspace run on 2026-09-13 and passed on every run since — in isolation, three times consecutively, and twice more across the whole workspace. Nothing in the code under test changed between the failure and the passes.
 

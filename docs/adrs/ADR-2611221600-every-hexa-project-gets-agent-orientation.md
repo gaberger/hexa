@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-22 Accepted: the owner asked for it in so many words (gary, 2026-11-22: "how do we make sure that the agents know how to use hexa effectively for every project? … get on the hexa [work] and update that too"), under the standing instruction recorded in ADR-2611191120 (always accept the ADRs and specs, and land the work); recorded by the implementing agent on his behalf
 **Date:** 2026-11-22
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** The owner (above). The workplan draft `draft-2611221546-every-hexa-project-gets-agent-0669d0` (recorded in the main checkout), written from what datum's agents got wrong on 2026-11-22.
 **Supersedes:** none. Amends ADR-2611160730 §4 (what `hexa init` installs) and ADR-2611161800 §1 (what `hexa finish` lists).
 

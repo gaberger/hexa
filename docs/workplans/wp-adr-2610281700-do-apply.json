@@ -13,7 +13,7 @@
       "description": "The implementation merged in 47b9c33 and its named gate tests pass on main.",
       "gate": {
         "type": "test",
-        "command": "cargo test -p hexa-cli --test adr_2610281700_spec",
+        "command": "cargo test -p hexa-cli --test adr_2610281700_do_apply",
         "blocking": true
       },
       "tasks": [
@@ -25,7 +25,7 @@
             "hexa-cli/src/commands/direct.rs"
           ],
           "status": "done",
-          "description": "Gate: hexa-cli/tests/adr_2610281700_spec.rs (8 pass)."
+          "description": "Gate: hexa-cli/tests/adr_2610281700_do_apply.rs (8 pass)."
         }
       ]
     },
@@ -38,11 +38,11 @@
           "id": "P2.1",
           "name": "Maintainer runs hexa spec accept ADR-2610281700",
           "layer": "ports",
-          "description": "docs/specs/ADR-2610281700.json was drafted by hexa spec draft --model claude-text from the ADR alone (23 scenarios). It needs a person's acceptance.",
+          "description": "docs/specs/ADR-2610281700.json was drafted by hexa spec draft --model claude-text from the ADR alone (23 scenarios). It needs a person's acceptance. Accepted by the maintainer (5b13c8c).",
           "files": [
             "docs/specs/ADR-2610281700.json"
           ],
-          "status": "todo",
+          "status": "done",
           "agent": "human"
         }
       ]
@@ -61,14 +61,15 @@
           "id": "P3.1",
           "name": "Bind the 23 scenarios to tests",
           "layer": "primary",
-          "description": "Bind each scenario the existing tests cover with hexa spec red; generate sealed tests for the rest with hexa spec tests. A scenario no test covers stays open here.",
+          "description": "18 of 23 scenarios sealed in hexa-cli/tests/adr_2610281700_spec_2.rs, red before the code. S18 found do runs did not show the model; fixed. S03 found an already-applied diff accepted with exit 0, against section 3; the maintainer chose section 3, and it is now refused with exit 2 (4b40cf4). 18 of 18 sealed scenarios pass. S05, S11, S12, S13, S20 are guards that pass before the code, so hexa spec tests cannot prove them red (hexa gap guard-test-is-a-mirror); pending.",
           "deps": [
             "P2.1"
           ],
           "files": [
-            "hexa-cli/tests/adr_2610281700_spec.rs"
+            "hexa-cli/tests/adr_2610281700_spec_2.rs",
+            "hexa-exec/src/direct_apply.rs"
           ],
-          "status": "todo"
+          "status": "partial"
         },
         {
           "id": "P3.2",

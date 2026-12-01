@@ -172,17 +172,10 @@ pub fn judge_seal(
     }
 }
 
-/// The `§n` of each numbered item at the left margin of `## Decision`.
+/// The `§n` of each numbered item at the left margin of `## Decision`, as
+/// every reader of decisions sees them (ADR-2611291407 §4).
 pub fn numbered_decisions(adr_markdown: &str) -> Vec<String> {
-    let Some(after) = adr_markdown.split("\n## Decision").nth(1) else { return Vec::new() };
-    let section = after.split("\n## ").next().unwrap_or(after);
-    section
-        .lines()
-        .filter_map(|l| {
-            let (n, rest) = l.split_once(". ")?;
-            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !rest.is_empty()).then(|| format!("§{n}"))
-        })
-        .collect()
+    super::adr_decisions::decisions_of("", "", adr_markdown).into_iter().map(|d| d.section).collect()
 }
 
 /// What `hexa spec check` refuses (§3).

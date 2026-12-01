@@ -7,6 +7,7 @@ date: 2026-09-22
 
 **Status:** Accepted
 **Date:** 2026-09-22
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** A code review of `main` at `08e7cda` found three ways ordinary code walks past the domain import policy that ADR-2609211600 was meant to close, plus smaller gaps. The README said the check misses exactly three things (macro-generated code, reflection, FFI). That was not true. Every case below was reproduced on `08e7cda` with the shipped `ADR-rules.toml` before any fix was written.
 
 ## Context
