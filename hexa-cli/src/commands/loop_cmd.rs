@@ -469,7 +469,7 @@ fn loops_list(
 ) -> Vec<serde_json::Value> {
     let mut ids: Vec<(&String, &serde_json::Value)> = all.iter().collect();
     let updated = |e: &serde_json::Value| e.get("updated").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    ids.sort_by_key(|(id, e)| (id.as_str() != me, std::cmp::Reverse(updated(*e))));
+    ids.sort_by_key(|(id, e)| (id.as_str() != me, std::cmp::Reverse(updated(e))));
     ids.into_iter().map(|(id, e)| loop_listing(id, e, me, now, alive)).collect()
 }
 
