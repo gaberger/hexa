@@ -1,0 +1,457 @@
+{
+  "adr": "ADR-2611300750",
+  "feature": "Hook enforcement in Codex and Gemini CLI",
+  "description": "hexa's hooks read a harness-neutral call, render output per harness, refuse payloads they cannot read, install per harness, and report per harness whether they are actually running.",
+  "universal": [
+    "§1",
+    "§2",
+    "§3",
+    "§4"
+  ],
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46446614147)",
+    "sha256": "85b05f7c58b592bca187788e4a4077bd82b0ee0244162ec117be53f0e67fb519"
+  },
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A Codex apply_patch becomes an Edit carrying every path its patch names",
+      "given": "A Codex PreToolUse payload with tool_name \"apply_patch\" and tool_input.command holding a patch with \"*** Update File: src/a.rs\", \"*** Add File: src/b.rs\", \"*** Delete File: src/c.rs\" and \"*** Move to: src/d.rs\" lines",
+      "when": "normalize(Harness::Codex, payload) is called",
+      "then": "It returns a HookCall with harness Codex, event PreTool, tool Some(Edit), and paths containing src/a.rs, src/b.rs, src/c.rs and src/d.rs as written in the patch"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "Gemini event and tool names map to the neutral vocabulary",
+      "given": "A Gemini payload with hook_event_name \"BeforeTool\", tool_name \"replace\" and tool_input.file_path \"src/lib.rs\", and a second payload with hook_event_name \"BeforeTool\", tool_name \"run_shell_command\" and tool_input.command \"git status\"",
+      "when": "normalize(Harness::Gemini, …) is called on each",
+      "then": "The first is event PreTool, tool Edit, paths [\"src/lib.rs\"]; the second is event PreTool, tool Shell, command \"git status\""
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "Gemini lifecycle events map to PostTool, PromptSubmit and Stop",
+      "given": "Gemini payloads with hook_event_name AfterTool, BeforeAgent and AfterAgent",
+      "when": "normalize(Harness::Gemini, …) is called on each",
+      "then": "The events are PostTool, PromptSubmit and Stop respectively"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A Claude Code Edit payload normalizes to the same call the handlers read today",
+      "given": "A Claude Code PreToolUse payload with tool_name \"Edit\" and tool_input.file_path \"src/main.rs\"",
+      "when": "normalize(Harness::Claude, payload) is called",
+      "then": "It returns event PreTool, tool Edit, paths [\"src/main.rs\"], and the session_id and cwd from the payload"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "patch_paths does not invent paths from patch body lines",
+      "given": "A patch whose hunk lines contain the text \"File: src/fake.rs\" but not as a \"*** Add File:\", \"*** Update File:\", \"*** Delete File:\" or \"*** Move to:\" header",
+      "when": "patch_paths(patch) is called",
+      "then": "src/fake.rs is not in the returned list"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "A Gemini tool name is not read as a Claude Code tool name",
+      "given": "A payload with tool_name \"run_shell_command\" passed with Harness::Claude",
+      "when": "normalize(Harness::Claude, payload) is called",
+      "then": "The tool is not mapped to Shell; it is Other(\"run_shell_command\")"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "patch_paths returns exactly the file header paths of any patch",
+      "given": "Any patch text built from arbitrary body lines and any set of \"*** Add File:\", \"*** Update File:\", \"*** Delete File:\" and \"*** Move to:\" header lines",
+      "when": "patch_paths(patch) is called",
+      "then": "The result contains every path named on those header lines and no path that appears only elsewhere in the text"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "normalize records the harness it was given and is pure",
+      "given": "Any harness h and any JSON payload for which normalize returns Ok",
+      "when": "normalize(h, payload) is called twice",
+      "then": "Both results are equal and both have harness == h"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "A Codex apply_patch naming no file is refused with a named reason",
+      "given": "A Codex PreToolUse payload with tool_name \"apply_patch\" whose tool_input.command contains no file header line",
+      "when": "hexa hook pre-edit --harness codex receives it",
+      "then": "It exits 2 and stderr carries the code hook-payload-unreadable naming harness codex, tool apply_patch and the missing field (the patch's file paths)"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "A shell call with no command is refused",
+      "given": "A Claude Code PreToolUse payload with tool_name \"Bash\" and no tool_input.command",
+      "when": "hexa hook pre-bash --harness claude receives it",
+      "then": "It exits 2 with hook-payload-unreadable naming harness claude, tool Bash and the field tool_input.command"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "A Gemini edit missing file_path is refused",
+      "given": "A Gemini BeforeTool payload with tool_name \"write_file\" and no tool_input.file_path",
+      "when": "hexa hook pre-edit --harness gemini receives it",
+      "then": "It exits 2 with hook-payload-unreadable naming harness gemini, tool write_file and the field tool_input.file_path, and writes nothing to stdout"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "An unreadable edit payload is never allowed silently",
+      "given": "A Codex PreToolUse payload with tool_name \"apply_patch\" and tool_input carrying an unknown shape (no command field)",
+      "when": "hexa hook pre-edit --harness codex receives it",
+      "then": "It does not exit 0 and does not print nothing; it refuses with hook-payload-unreadable"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "Calls to other tools are not refused for lacking a command or path",
+      "given": "A PreToolUse payload for a tool that is neither Shell nor Edit (for example Claude Code's \"Read\") with no command and no file_path",
+      "when": "The hook receives it",
+      "then": "It is not refused with hook-payload-unreadable; it passes through as today"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§2"
+      ],
+      "kind": "property",
+      "description": "Every PreTool Shell or Edit call without a readable command or path is refused",
+      "given": "Any harness and any PreTool payload whose tool maps to Shell with no command, or to Edit with no readable path",
+      "when": "The corresponding hexa hook handles it",
+      "then": "The output has exit 2 and stderr containing hook-payload-unreadable, the harness, the tool and the missing field"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "Edit context is wrapped as additionalContext for Codex",
+      "given": "A pre-edit verdict that advises with edit context text T, for a Codex PreTool call",
+      "when": "render(Codex, PreTool, verdict) is called",
+      "then": "stdout is {\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": T}} and exit is 0"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "Holding a stop renders a block decision for every harness",
+      "given": "A stop verdict holding the session with reason R",
+      "when": "render(h, Stop, verdict) is called for each of Claude, Codex and Gemini",
+      "then": "stdout is {\"decision\": \"block\", \"reason\": R} for all three"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "Gemini context uses Gemini's own event name",
+      "given": "A route hint verdict with text T for a Gemini PromptSubmit call",
+      "when": "render(Gemini, PromptSubmit, verdict) is called",
+      "then": "stdout is {\"hookSpecificOutput\": {\"hookEventName\": \"BeforeAgent\", \"additionalContext\": T}}"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "Plain text is never written to stdout under Gemini",
+      "given": "Any advisory verdict with plain-text content, rendered for Gemini",
+      "when": "render(Gemini, event, verdict) is called",
+      "then": "stdout does not contain the bare text outside a JSON object"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "Claude Code output is not changed into the Codex/Gemini wrapper",
+      "given": "An advisory verdict for a Claude Code PreTool call",
+      "when": "render(Claude, PreTool, verdict) is called",
+      "then": "The output is identical to what the Claude Code hook printed before this ADR"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "Every refusal is exit 2 with the reason on stderr",
+      "given": "Any harness, any event and any refusal verdict with reason R",
+      "when": "render is called",
+      "then": "exit is 2 and stderr contains R"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "Gemini stdout is empty or exactly one JSON object",
+      "given": "Any event and any verdict",
+      "when": "render(Gemini, event, verdict) is called",
+      "then": "stdout is either empty or parses as a single JSON object with no surrounding text"
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "The harness flag selects the payload reading",
+      "given": "A Codex apply_patch payload naming src/a.rs",
+      "when": "hexa hook pre-edit --harness codex receives it",
+      "then": "The handler sees an Edit with paths [\"src/a.rs\"] and applies its checks to that path"
+    },
+    {
+      "id": "S23",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "The harness defaults to claude",
+      "given": "A Claude Code Edit payload",
+      "when": "hexa hook pre-edit is run with no --harness flag",
+      "then": "It behaves as with --harness claude, as before this ADR"
+    },
+    {
+      "id": "S24",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "A handler that reads the raw payload fails the guard test",
+      "given": "A hook handler that reads tool_input or tool_name from the raw stdin payload",
+      "when": "The guard test runs",
+      "then": "The guard test fails, naming that handler"
+    },
+    {
+      "id": "S25",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "An unknown harness value is rejected",
+      "given": "The flag --harness cursor",
+      "when": "Any hexa hook subcommand is run",
+      "then": "It is rejected as an invalid harness value and does not guess one"
+    },
+    {
+      "id": "S26",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "Every hook subcommand accepts the harness flag and reads only the HookCall",
+      "given": "Every hexa hook subcommand",
+      "when": "Its signature and source are checked",
+      "then": "Each accepts --harness claude|codex|gemini defaulting to claude, and none reads tool_input or tool_name from the raw payload"
+    },
+    {
+      "id": "S27",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "Codex install writes .codex/hooks.json with the same events",
+      "given": "A repository with no .codex directory",
+      "when": "hexa hook install --harness codex runs",
+      "then": "A .codex/hooks.json exists with PreToolUse, PostToolUse, UserPromptSubmit, Stop and the session and subagent hooks, each command naming --harness codex, and timeouts in seconds"
+    },
+    {
+      "id": "S28",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "Gemini install maps events, matchers and timeouts",
+      "given": "A repository with a .gemini/settings.json",
+      "when": "hexa hook install --harness gemini runs",
+      "then": "Its hooks section has BeforeTool with matchers run_shell_command and write_file|replace, AfterTool, AfterAgent and BeforeAgent, timeouts in milliseconds, commands naming --harness gemini, and no subagent hooks, and hexa doctor reports that the subagent hooks are not installed for Gemini"
+    },
+    {
+      "id": "S29",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "Install never replaces another tool's hooks",
+      "given": "A .codex/hooks.json or .gemini/settings.json that already holds hooks from another tool and unrelated settings",
+      "when": "hexa hook install for that harness runs",
+      "then": "The other tool's hooks and settings remain unchanged, and hexa's hooks are added beside them"
+    },
+    {
+      "id": "S30",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "No user-level configuration is written",
+      "given": "Any harness install",
+      "when": "hexa init or hexa hook install runs",
+      "then": "Neither ~/.codex/hooks.json nor ~/.gemini/settings.json is created or modified"
+    },
+    {
+      "id": "S31",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "Installed but never seen running is reported with the trust step",
+      "given": "Codex hooks installed in the repository and no Codex session-start record",
+      "when": "hexa doctor runs",
+      "then": "Codex is reported as \"installed, never seen running\" with the step to trust the hooks in /hooks"
+    },
+    {
+      "id": "S32",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "A recorded session start makes a harness enforcing",
+      "given": "Codex hooks installed and a Codex session-start hook that has recorded a run in this repository",
+      "when": "hexa status runs",
+      "then": "Codex is reported as enforcing"
+    },
+    {
+      "id": "S33",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "Install prints the trust step",
+      "given": "A repository",
+      "when": "hexa hook install --harness codex runs",
+      "then": "Its output tells the operator to trust the hooks in /hooks"
+    },
+    {
+      "id": "S34",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "AGENTS.md advice is never reported as enforcement",
+      "given": "A repository whose AGENTS.md mentions Gemini and with no Gemini hooks installed",
+      "when": "hexa doctor runs",
+      "then": "Gemini is reported as \"not installed\", never as enforcing"
+    },
+    {
+      "id": "S35",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "A run seen for one harness does not count for another",
+      "given": "A Claude Code session-start record and installed but never-run Codex hooks",
+      "when": "hexa doctor runs",
+      "then": "Codex is not reported as enforcing"
+    },
+    {
+      "id": "S36",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "A sealed test edited through a Codex patch is refused",
+      "given": "A sealed test file tests/sealed.rs and a recorded Codex apply_patch payload naming it only in a \"*** Update File:\" line",
+      "when": "It is fed through hexa hook pre-edit --harness codex",
+      "then": "The edit is refused with exit 2"
+    },
+    {
+      "id": "S37",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "A git commit of project source is refused in each harness",
+      "given": "Recorded shell payloads running git commit of project source for Claude Code, Codex and Gemini",
+      "when": "Each is fed through hexa hook pre-bash with its harness",
+      "then": "Each is refused with exit 2"
+    },
+    {
+      "id": "S38",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "A feature-sized edit with no gate is refused",
+      "given": "Recorded feature-sized edit payloads with no gate for each harness",
+      "when": "Each is fed through hexa hook pre-edit with its harness",
+      "then": "Each is refused"
+    },
+    {
+      "id": "S39",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "A Gemini fixture with stray stdout fails the guard",
+      "given": "A hexa hook run on a recorded Gemini payload that writes non-JSON text to stdout",
+      "when": "The guard test checks its output",
+      "then": "The guard test fails"
+    },
+    {
+      "id": "S40",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "An unreadable recorded payload is not allowed",
+      "given": "A recorded edit payload for each harness with the path field removed",
+      "when": "It is fed through hexa hook pre-edit with its harness",
+      "then": "It is refused with hook-payload-unreadable, not allowed"
+    }
+  ]
+}

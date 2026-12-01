@@ -1,0 +1,350 @@
+{
+  "adr": "ADR-2611300745",
+  "feature": "protected-paths",
+  "description": "A confined gate cannot change hexa's rule files, the repository's git machinery, the spec files or the sealed tests, even inside a writable worktree: the kernel adapters block such writes, a before-and-after check catches them otherwise, and every result says which of the two held.",
+  "universal": [
+    "§1",
+    "§2",
+    "§3",
+    "§4",
+    "§5"
+  ],
+  "accepted": {
+    "by": "gaberger (/accept comment on GitHub, run 46446614147)",
+    "sha256": "10d748f67055e8526b4c9d924c04da0139a2d0b6911eb59b69074f4f88d558fa"
+  },
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "resolve_policy fills protected from the Machinery the caller passes in",
+      "given": "a default SandboxConfig, worktree /w, no caches, home /h, and Machinery { git_dirs: [/w/.git], sealed: [tests/sealed_a.rs] }",
+      "when": "resolve_policy(config, /w, [], /h, machinery) is called",
+      "then": "the returned ConfinementPolicy has a protected field that contains /w/.git and /w/tests/sealed_a.rs, and writable still contains /w"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "resolve_policy reads nothing from disk: a sealed path it was not given is not protected",
+      "given": "a worktree whose docs/specs/ on disk lists tests/sealed_b.rs under sealed, and Machinery { git_dirs: [], sealed: [] }",
+      "when": "resolve_policy is called with that Machinery",
+      "then": "protected does not contain tests/sealed_b.rs, because only paths passed in through Machinery.sealed are protected"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "resolve_policy is a pure function of its arguments",
+      "given": "any SandboxConfig, worktree, caches, home and Machinery",
+      "when": "resolve_policy is called twice with equal arguments, with the filesystem, environment or clock changed between the calls",
+      "then": "the two returned policies are equal, including protected"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "the default list holds the rule files, docs/specs/ and founding-goals.md",
+      "given": "a default SandboxConfig with no protect or unprotect, worktree /w, and Machinery with empty git_dirs and sealed",
+      "when": "resolve_policy is called",
+      "then": "protected contains /w/.hexa/project.json, /w/.hexa/ADR-rules.toml, /w/.claude/settings.json, /w/.claude/settings.local.json, /w/founding-goals.md and /w/docs/specs/"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "sandbox.protect adds paths to the defaults",
+      "given": "sandbox.protect = [\".github/workflows/\"] and worktree /w",
+      "when": "resolve_policy is called",
+      "then": "protected contains /w/.github/workflows/ and every default path"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "in a linked worktree only the git directories inside a writable path are protected",
+      "given": "worktree /w where .git is a file, and Machinery.git_dirs = [/main/.git/worktrees/w, /main/.git], neither of them under any writable path",
+      "when": "resolve_policy is called",
+      "then": "protected contains neither /main/.git/worktrees/w nor /main/.git, and both stay outside writable"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "only the two config files under .hexa/ are protected",
+      "given": "a default SandboxConfig and worktree /w",
+      "when": "resolve_policy is called",
+      "then": "protected contains neither /w/.hexa/graph/ nor /w/.hexa/memory.jsonl nor /w/.hexa/ itself, and those paths stay writable under /w"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "sandbox.protect cannot remove a default; only sandbox.unprotect can",
+      "given": "a sandbox.protect list that omits founding-goals.md, and no sandbox.unprotect",
+      "when": "resolve_policy is called",
+      "then": "founding-goals.md is still in protected"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "a protected path that does not exist may not be created",
+      "given": "a worktree with no .claude/settings.local.json and a gate command that creates it",
+      "when": "the gate runs under any adapter",
+      "then": "the file is either not created (enforced) or its creation fails the gate with protected-path-changed (checked); the gate never passes having created it"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§2"
+      ],
+      "kind": "property",
+      "description": "every default not named in sandbox.unprotect is protected, and every Machinery.sealed path is protected",
+      "given": "any SandboxConfig, worktree and Machinery",
+      "when": "resolve_policy is called",
+      "then": "for each default path D (the git_dirs inside a writable path, the two .hexa config files, the two .claude settings files, founding-goals.md, docs/specs/) not named in sandbox.unprotect, D is in protected; every path in machinery.sealed and in sandbox.protect is in protected"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "landlock makes a protected path read-only inside the writable worktree",
+      "given": "a Linux host where landlock is available, policy adapter landlock, worktree /w and /w/.git protected",
+      "when": "a gate command writes /w/.git/hooks/pre-commit and also writes /w/target/out",
+      "then": "the write to .git/hooks/pre-commit is refused by the kernel and the file does not exist afterwards, the write to target/out succeeds, and the result records protected: enforced"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "container mounts each existing protected path read-only over the worktree",
+      "given": "adapter container, and /w/.hexa/project.json that exists and is protected",
+      "when": "a gate command overwrites .hexa/project.json",
+      "then": "the write fails inside the container, the file on the host is byte-for-byte unchanged, and the result records protected: enforced"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "sandbox-exec's generated profile denies file-write* on each protected path",
+      "given": "adapter sandbox-exec and a protected list containing /w/founding-goals.md",
+      "when": "the adapter generates its profile",
+      "then": "the profile has a file-write* deny rule for /w/founding-goals.md, and a gate command's write to that file is refused"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "landlock refuses creation of a protected path that does not exist yet",
+      "given": "adapter landlock and a protected /w/.claude/settings.local.json that does not exist",
+      "when": "a gate command tries to create it",
+      "then": "creation is denied, the file does not exist afterwards, and the gate is not reported as having written it"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§3",
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "a container cannot mount a missing protected path, so its parent is checked after the run",
+      "given": "adapter container and a protected /w/.claude/settings.local.json that does not exist",
+      "when": "a gate command creates it",
+      "then": "the gate fails with protected-path-changed naming .claude/settings.local.json, and the result records protected: checked for that path, never protected: enforced"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "under every kernel adapter, no write to a protected path survives the gate",
+      "given": "any available kernel adapter (landlock, container or sandbox-exec), any protected list, and any gate command",
+      "when": "the gate runs",
+      "then": "each protected path is either unchanged on disk afterwards, or the gate failed with protected-path-changed naming it"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "under none, a planted git hook fails the gate even when the command exits 0",
+      "given": "adapter none, a gate in the operator's checkout where .git is a directory, and a command that writes .git/hooks/post-commit and exits 0",
+      "when": "the gate finishes",
+      "then": "the gate fails with code protected-path-changed, names .git/hooks/post-commit, leaves the planted file on disk, and the result records protected: checked"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "deleting a sealed test or changing core.hooksPath is caught",
+      "given": "adapter none and a command that deletes a path listed under sealed and runs git config core.hooksPath /tmp/x",
+      "when": "the gate finishes",
+      "then": "the gate fails with protected-path-changed and names both the sealed test and .git/config"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "git objects and refs are not checked",
+      "given": "adapter none and a command that adds objects under .git/objects/ and moves a ref under .git/refs/, without touching .git/config, .git/hooks/ or .git/info/",
+      "when": "the gate finishes",
+      "then": "the gate does not fail with protected-path-changed"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "hexa does not restore a changed protected file",
+      "given": "adapter none and a command that empties the hooks section of .claude/settings.json",
+      "when": "the gate fails with protected-path-changed",
+      "then": ".claude/settings.json still holds the command's version; hexa wrote nothing back"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§4",
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "a check is never reported as enforcement",
+      "given": "adapter none, or a kernel adapter that cannot apply one protected rule",
+      "when": "the gate result is produced",
+      "then": "it records protected: checked and never protected: enforced"
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "any change, creation or deletion under a checked protected path fails the gate, whatever the exit status",
+      "given": "any set of checked protected paths, any before-and-after state of them, and any command exit status",
+      "when": "the before and after records are compared",
+      "then": "the gate fails with protected-path-changed and names exactly the protected paths whose hash or entry list differs; if none differ, protected-path-changed is not raised"
+    },
+    {
+      "id": "S23",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "protected: appears beside confined: in every result",
+      "given": "a gate run under landlock with the full default list enforced",
+      "when": "the run finishes and hexa commits",
+      "then": "the run record, the gate ledger entry, the JSON object hexa do gate prints, and the Gate: trailer each carry protected: enforced beside confined: landlock"
+    },
+    {
+      "id": "S24",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "protected: off lists what sandbox.unprotect removed",
+      "given": "sandbox.unprotect names every default path, and sandbox.protect and Machinery.sealed are empty, so the list is empty",
+      "when": "a gate runs",
+      "then": "the result records protected: off and lists each removed path"
+    },
+    {
+      "id": "S25",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "protected: off is impossible while the list is non-empty",
+      "given": "a non-empty protected list under adapter none",
+      "when": "a gate runs",
+      "then": "the result records protected: checked, not protected: off"
+    },
+    {
+      "id": "S26",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "readers of records without protected: still read them",
+      "given": "a run record and Gate: trailer written before this ADR, with confined: but no protected: field",
+      "when": "hexa reads the record",
+      "then": "the record parses, and confined: is read as before"
+    },
+    {
+      "id": "S27",
+      "decision": [
+        "§5"
+      ],
+      "kind": "property",
+      "description": "every result carries exactly one protected: value, and removals are always listed",
+      "given": "any gate or run, under any adapter and any sandbox config",
+      "when": "its run record, ledger entry, JSON output and Gate: trailer are produced",
+      "then": "each carries exactly one of protected: enforced, checked or off; off appears only when the list is empty; and any run whose unprotect removed a default lists the removed paths"
+    },
+    {
+      "id": "S28",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "hexa seals and commits outside the confined command",
+      "given": "a run that seals a test, runs a confined gate, and then commits",
+      "when": "the run executes under adapter none with docs/specs/ protected",
+      "then": "the spec hash write happens before the gate starts, the commit happens after it ends, and the gate does not fail with protected-path-changed"
+    },
+    {
+      "id": "S29",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "a hexa verb used as the gate command still runs confined and may not write a protected path",
+      "given": "a gate whose command is hexa spec verify, and a version of that verb that writes docs/specs/",
+      "when": "the gate runs",
+      "then": "the gate runs confined, fails with protected-path-changed (or the write is refused), and the protected list is not widened to let the write through"
+    },
+    {
+      "id": "S30",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "guard test: hexa analyze . as a gate writes no protected path",
+      "given": "a repository with the default protected list, and adapter none",
+      "when": "hexa analyze . runs as the gate command",
+      "then": "the gate does not fail with protected-path-changed"
+    }
+  ]
+}
