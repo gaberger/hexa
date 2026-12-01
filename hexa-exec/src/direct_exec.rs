@@ -806,6 +806,13 @@ impl DirectResult {
         if err.starts_with(TIMEOUT_PREFIX) {
             return Some("timeout");
         }
+        // A cap reached is its own outcome (ADR-2611300700 §4).
+        if err.starts_with(TURN_CAP_PREFIX) {
+            return Some("turn-cap");
+        }
+        if err.starts_with(RUN_BUDGET_PREFIX) {
+            return Some("run-budget");
+        }
         let last = err.split_once(". last: ").map_or(err, |(_, l)| l);
         if let Some(rest) = last.strip_prefix("inference: ") {
             return Some(inference_code(rest));
@@ -816,6 +823,21 @@ impl DirectResult {
         Some("internal")
     }
 }
+
+/// Whether another attempt at the same task could end differently. A run that
+/// reached its turn or dollar cap would loop the same way again, and a
+/// refusal of the configuration, the key or the budget stands
+/// (ADR-2611300700 §4).
+impl DirectResult {
+    pub fn retryable(&self) -> bool {
+        matches!(self.code(), Some("timeout" | "model_error" | "gate_failed" | "internal"))
+    }
+}
+
+/// The error prefix of a run that reached its turn cap.
+pub const TURN_CAP_PREFIX: &str = "turn-cap: ";
+/// The error prefix of a run that reached its dollar cap.
+const RUN_BUDGET_PREFIX: &str = "run-budget: ";
 
 /// The result code of an inference failure, from its message: `auth` (401), `budget` (402),
 /// else `model_error` (ADR-2610281500 §5).
@@ -1566,11 +1588,21 @@ pub async fn run_evidence_writing(
 /// whose own tests start a confinement, which cannot start inside another
 /// one, and which the person has chosen to run unconfined (ADR-2611291346,
 /// addendum of 2026-11-30).
-pub async fn run_evidence_unconfined(cmd: &str, repo_root: &std::path::Path, why: &str) -> (bool, String) {
-    // The command's own hexa runs its gates unconfined too (`UNCONFINED_BY`).
+///
+/// `hexa_why`: the reason, handed to the command as `UNCONFINED_BY` when the
+/// command is hexa itself, whose own gates are then unconfined too. `None`
+/// for any other command: a test it runs must see the usual environment, or
+/// a hexa that test starts would not confine what the test checks.
+pub async fn run_evidence_unconfined(
+    cmd: &str,
+    repo_root: &std::path::Path,
+    hexa_why: Option<&str>,
+) -> (bool, String) {
     let extra = crate::confine::Extra {
         adapter: Some("none".into()),
-        env: vec![(crate::confine::UNCONFINED_BY.into(), why.into())],
+        env: hexa_why
+            .map(|w| vec![(crate::confine::UNCONFINED_BY.into(), w.into())])
+            .unwrap_or_default(),
         ..Default::default()
     };
     let (ok, out, _) = run_evidence_confined_with(cmd, repo_root, &extra).await;

@@ -151,11 +151,39 @@ impl ports::SpendLog for InferSpend {
         let model = hexa_infer::spend::model_from_frontier_json(reply);
         hexa_infer::spend::record_with(&model, input_tokens, output_tokens, cost_usd, source);
     }
+    /// The delegate's call row and its run row, under one run id
+    /// (ADR-2611300700 §1). Its cost is the one it reported, else the
+    /// operator's rates, else unpriced.
+    fn record_frontier_run(&self, reply: &serde_json::Value, source: &str, outcome: hexa_core::ports::run_cost::Outcome) {
+        use hexa_core::ports::run_cost::{cost, flags, RunRecord};
+        let model = hexa_infer::spend::model_from_frontier_json(reply);
+        let usage = hexa_infer::spend::run_usage_of_answer(reply);
+        let run_id = hexa_infer::new_run_id();
+        let call = hexa_infer::ports::Usage {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+            cost_usd: usage.reported_cost_usd,
+        };
+        hexa_infer::spend::record_call(&model, &call, Some(&run_id), source);
+        let settings = hexa_infer::run_settings();
+        hexa_infer::record_run(&RunRecord {
+            run_id,
+            source: source.to_string(),
+            cost_usd: cost(&usage, hexa_infer::run_rates(&model).as_ref()),
+            flags: flags(&usage, outcome, &settings.cache),
+            model,
+            usage,
+            outcome,
+            upstream_switches: None,
+        });
+    }
 }
 
 /// The frontier agent, wired: the operator's logged-in `claude` CLI.
 pub fn frontier_agent() -> std::sync::Arc<dyn ports::Frontier> {
-    std::sync::Arc::new(frontier::ClaudeCli::new(std::sync::Arc::new(InferSpend)))
+    std::sync::Arc::new(frontier::ClaudeCli::new(std::sync::Arc::new(InferSpend)).with_caps(hexa_infer::run_settings().caps))
 }
 
 /// The forge for `target`, wired (ADR-2611031914 §1): `gh` at `gh` for
