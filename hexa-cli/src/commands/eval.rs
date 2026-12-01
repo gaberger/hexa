@@ -985,7 +985,10 @@ fn real_run(
                     runs: vec![],
                 },
             };
-            let charged = charged_cost(row.cost_usd, spawned, s.budget_usd);
+            // A run that reported its cost is already in the spend log as its
+            // own run row (ADR-2611300700 §8); only an unknown cost is charged
+            // here, so the log counts each run once.
+            let charged = if row.cost_usd.is_some() { 0.0 } else { charged_cost(None, spawned, s.budget_usd) };
             if let Err(e) = budget_settle(&budget_files, claim, charged, &spend_model) {
                 println!("{} could not record this run's spend: {e}", "⚠".yellow());
             }
@@ -1152,6 +1155,15 @@ fn one_scenario(
     let killed = wait_or_kill_group(&mut child, WALL_CLOCK, Duration::from_millis(500))?;
     let passed = check_outcome(s, &sb.repo, Some(&sb)).map(|(p, _)| p).map_err(|e| format!("{e:#}"));
     let text = std::fs::read_to_string(&tpath)?;
+    // The scenario's run, in the spend log with its cache (ADR-2611300700 §8),
+    // before anything else can fail: the money is spent either way.
+    if let Some(r) = hexa_core::ports::usage_eval::parse_transcript(&text).ok().and_then(|t| t.result) {
+        let model = side.model.as_deref().unwrap_or("default");
+        let mut record = hexa_core::ports::usage_eval::eval_run_record(&r, &hexa_infer::new_run_id(), model);
+        record.flags =
+            hexa_core::ports::run_cost::flags(&record.usage, record.outcome, &hexa_infer::run_settings().cache);
+        hexa_infer::record_run(&record);
+    }
     let rel = format!("{stem}/{tag}.jsonl");
     let (sc, error) = score_run(s, &text, passed, killed, tag).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
     if side.keep {

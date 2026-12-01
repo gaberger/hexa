@@ -39,3 +39,4 @@ pub mod usage_eval;
 pub mod eval_stats;
 // What a gate command may reach, and what it ran under (ADR-2611291346).
 pub mod confinement;
+pub mod run_cost;

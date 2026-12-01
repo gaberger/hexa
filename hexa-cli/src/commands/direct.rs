@@ -289,6 +289,7 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
             let task: hexa_exec::direct_exec::DirectTask = serde_json::from_value(body)?;
             let result = hexa_exec::execute_direct(task).await;
             let code = result.code();
+            let retryable = result.retryable();
             let r = serde_json::to_value(&result)?;
 
             let ok = r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -379,7 +380,7 @@ pub async fn run(action: DoAction) -> anyhow::Result<()> {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if as_json {
-                    emit_result(false, None, attempts_n, code, err);
+                    emit_result_retry(false, None, attempts_n, code, err, Some(retryable));
                     std::process::exit(1);
                 }
                 if evidence_passed {
@@ -762,10 +763,17 @@ async fn gate(
 
 /// The one JSON object `hexa do run --json` prints on stdout (ADR-2610281500 §9).
 fn emit_result(ok: bool, commit: Option<&str>, attempts: u64, code: Option<&str>, message: &str) {
-    println!(
-        "{}",
-        json!({ "ok": ok, "commit": commit, "attempts": attempts, "code": code, "message": message })
-    );
+    emit_result_retry(ok, commit, attempts, code, message, None);
+}
+
+/// [`emit_result`] with whether another attempt could end differently
+/// (ADR-2611300700 §4: a capped run is `retryable: false`).
+fn emit_result_retry(ok: bool, commit: Option<&str>, attempts: u64, code: Option<&str>, message: &str, retryable: Option<bool>) {
+    let mut v = json!({ "ok": ok, "commit": commit, "attempts": attempts, "code": code, "message": message });
+    if let Some(r) = retryable {
+        v["retryable"] = json!(r);
+    }
+    println!("{v}");
 }
 
 #[cfg(test)]
