@@ -6,6 +6,9 @@
     "by": "gaberger (/accept comment on GitHub, run 46322428258)",
     "sha256": "e01c244aeb5b581f09a008e8ae50260c4cdb18f73716f077d9ec359eee5c21b5"
   },
+  "sealed": {
+    "hexa-cli/tests/adr_2611291409_spec.rs": "8c0a48ccbffa40482e51a7158810d31bbdcc6a49c36a6657ed703482f24e204f"
+  },
   "specs": [
     {
       "id": "S01",
@@ -16,7 +19,9 @@
       "description": "rank returns every matching route, highest first, deterministically",
       "given": "a request that matches two routes",
       "when": "rank is called twice",
-      "then": "both calls return the same list of two scored routes in descending score"
+      "then": "both calls return the same list of two scored routes in descending score",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s01_rank_returns_every_matching_route_highest_first",
+      "red": "2bf865a"
     },
     {
       "id": "S02",
@@ -27,7 +32,9 @@
       "description": "route is unchanged when the top is sure",
       "given": "every request in ADR-2610271308's route tests",
       "when": "route is called",
-      "then": "each gives the same route as before this decision"
+      "then": "each gives the same route as before this decision",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s02_route_is_unchanged",
+      "red": "2bf865a"
     },
     {
       "id": "S03",
@@ -38,7 +45,9 @@
       "description": "A close call prints the two closest routes and runs nothing",
       "given": "a request whose top two scores differ by less than min_margin",
       "when": "hexa hey '<it>'",
-      "then": "it prints both routes with their commands and descriptions, runs neither, and exits 3; with --json it prints unsure true and both routes"
+      "then": "it prints both routes with their commands and descriptions, runs neither, and exits 3; with --json it prints unsure true and both routes",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s03_a_close_call_prints_both_routes_and_runs_nothing",
+      "red": "2bf865a"
     },
     {
       "id": "S04",
@@ -49,7 +58,9 @@
       "description": "A sure call is not in the band",
       "given": "a request with one strong match",
       "when": "hexa hey '<it>'",
-      "then": "it is routed as before and is not marked unsure"
+      "then": "it is routed as before and is not marked unsure",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s04_a_sure_call_is_not_in_the_band",
+      "red": "2bf865a"
     },
     {
       "id": "S05",
@@ -60,7 +71,9 @@
       "description": "A weak top score is in the band even with one candidate",
       "given": "a request whose only match scores below min_score",
       "when": "hexa hey '<it>'",
-      "then": "it is unsure, prints the route it would have taken, and runs nothing"
+      "then": "it is unsure, prints the route it would have taken, and runs nothing",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s05_a_weak_top_is_in_the_band",
+      "red": "2bf865a"
     },
     {
       "id": "S06",
@@ -71,7 +84,9 @@
       "description": "The prompt hook stays quiet in the band",
       "given": "a prompt that scores between T1 and T3 within the band",
       "when": "the prompt hook classifies it",
-      "then": "it behaves as T1 (no plan suggested) and records that the call was close"
+      "then": "it behaves as T1 (no plan suggested) and records that the call was close",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s06_the_prompt_hook_stays_quiet_in_the_band",
+      "red": "2bf865a"
     },
     {
       "id": "S07",
@@ -82,7 +97,9 @@
       "description": "A clear T3 prompt is still T3",
       "given": "a prompt from the existing T3 suite",
       "when": "the prompt hook classifies it",
-      "then": "it is T3 and not marked close"
+      "then": "it is T3 and not marked close",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s07_a_clear_t3_prompt_is_still_t3",
+      "red": "2bf865a"
     },
     {
       "id": "S08",
@@ -93,7 +110,9 @@
       "description": "The decider chooses in the band when turned on",
       "given": "hey.decider true, a T1 model stubbed to choose the second route, and a request in the band",
       "when": "hexa hey '<it>'",
-      "then": "it shows the second route as the choice and asks for confirmation"
+      "then": "it shows the second route as the choice and asks for confirmation",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s08_the_decider_chooses_in_the_band",
+      "red": "2bf865a"
     },
     {
       "id": "S09",
@@ -104,7 +123,9 @@
       "description": "The decider is off by default and refuses without a T1 model",
       "given": "no hey.decider, and separately hey.decider true with no t1 tier",
       "when": "hexa hey on a request in the band",
-      "then": "with no decider it prints both routes and exits 3; with the decider and no t1 it refuses with no-t1-model"
+      "then": "with no decider it prints both routes and exits 3; with the decider and no t1 it refuses with no-t1-model",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s09_the_decider_is_off_by_default_and_needs_a_t1_model",
+      "red": "2bf865a"
     },
     {
       "id": "S10",
@@ -115,7 +136,9 @@
       "description": "The suites gain ask-band cases",
       "given": "the route tests and the hook's false-positive suite",
       "when": "they are run",
-      "then": "they hold cases that must land in the band and cases that must not, and all pass"
+      "then": "they hold cases that must land in the band and cases that must not, and all pass",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s10_the_suites_gain_ask_band_cases",
+      "red": "2bf865a"
     },
     {
       "id": "S11",
@@ -126,7 +149,9 @@
       "description": "The existing cases are unchanged",
       "given": "the false-positive suite before and after this decision",
       "when": "it is compared",
-      "then": "every earlier case is still present with its earlier expectation"
+      "then": "every earlier case is still present with its earlier expectation",
+      "test": "hexa-cli/tests/adr_2611291409_spec.rs::s11_the_existing_cases_are_unchanged",
+      "red": "2bf865a"
     }
   ]
 }
