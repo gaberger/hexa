@@ -1762,7 +1762,7 @@ pub fn sealed_paths(repo_root: &std::path::Path) -> Vec<String> {
 }
 
 /// Every `(path, seal)` entry of every `docs/specs/*.json` `sealed` map, as
-/// HEAD has them (ADR-2611081151 §3).
+/// HEAD has them (ADR-2611081151 §3), but a retired spec's.
 fn seals(repo_root: &std::path::Path) -> Vec<(String, Value)> {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
@@ -1779,6 +1779,8 @@ fn seals(repo_root: &std::path::Path) -> Vec<(String, Value)> {
         .filter(|p| is_spec_record(p))
         .filter_map(|p| git(&["show", &format!("HEAD:{p}")]))
         .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        // A retired spec no longer guards its files (ADR-2611051850 §6).
+        .filter(|v| v.get("retired").is_none())
         .filter_map(|v| v.get("sealed").and_then(Value::as_object).cloned())
         .flat_map(|sealed| sealed.into_iter())
         .collect()
