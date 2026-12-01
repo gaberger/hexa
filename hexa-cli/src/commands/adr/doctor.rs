@@ -1919,6 +1919,19 @@ mod tests {
         assert!(scan_repo_citations(root).is_empty());
     }
 
+    /// The code graph is generated from the tree and git-ignored: an id in it
+    /// is a copy of a citation that is already counted where it was written.
+    #[test]
+    fn adr_citations_skip_the_generated_code_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".hexa/graph")).unwrap();
+        std::fs::write(root.join(".hexa/graph/graph.json"), "{\"doc\": \"cites ADR-2610010001\"}\n").unwrap();
+        std::fs::write(root.join(".hexa/project.json"), "{\"adr\": \"ADR-2610010002\"}\n").unwrap();
+        let ids: Vec<String> = scan_repo_citations(root).into_iter().map(|(_, _, id)| id).collect();
+        assert_eq!(ids, ["ADR-2610010002"], "the graph is skipped, the project file is not");
+    }
+
     #[test]
     fn a_nested_project_with_its_own_ledger_cites_that_ledger_not_this_one() {
         let dir = tempfile::tempdir().unwrap();
