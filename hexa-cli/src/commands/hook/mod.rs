@@ -681,10 +681,16 @@ async fn subagent_stop() -> Result<()> {
         "ts": chrono::Utc::now().to_rfc3339(),
     }));
     let agent_id = v["agent_id"].as_str().unwrap_or("");
+    let project_dir = std::env::var("CLAUDE_PROJECT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
+    // A subagent does not stop with its worktree's work open (ADR-2611161800
+    // §5, slice 5): sent back three times at most, and its task is closed
+    // only when the stop goes through.
+    if hold_subagent(&v, agent_id, &project_dir) {
+        return Ok(());
+    }
     if !agent_id.is_empty() {
-        let project_dir = std::env::var("CLAUDE_PROJECT_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
         close_subagent_task(agent_id, &project_dir);
     }
     for (path, branch, ahead) in worktrees_with_unmerged_commits() {
@@ -698,6 +704,70 @@ async fn subagent_stop() -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The worktree a stopping subagent worked in: its task's, else the one the
+/// payload's `cwd` is in.
+fn subagent_worktree(v: &serde_json::Value, agent_id: &str, project_dir: &Path) -> Option<PathBuf> {
+    let from_task = (!agent_id.is_empty())
+        .then(|| crate::commands::task_ledger::read(project_dir).ok())
+        .flatten()
+        .and_then(|l| l.active_for_owner(agent_id).and_then(|t| t.worktree.clone()))
+        .map(PathBuf::from);
+    from_task.or_else(|| {
+        let cwd = PathBuf::from(v["cwd"].as_str().filter(|c| !c.is_empty())?);
+        let o = std::process::Command::new("git").arg("-C").arg(&cwd).args(["rev-parse", "--show-toplevel"]).output().ok()?;
+        o.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+    })
+}
+
+/// Send a stopping subagent back while its worktree holds work it can finish
+/// (ADR-2611161800 §5, slice 5): `block` with the list, three times in a row
+/// at most for one agent, then let the stop through and print the list.
+/// True when the stop was sent back.
+fn hold_subagent(v: &serde_json::Value, agent_id: &str, project_dir: &Path) -> bool {
+    let Some(wt) = subagent_worktree(v, agent_id, project_dir) else { return false };
+    let open = crate::commands::finish::worktree_open(project_dir, &wt);
+    let key = format!("subagent:{}", if agent_id.is_empty() { wt.display().to_string() } else { agent_id.to_string() });
+    let counts = project_dir.join(".hexa").join("stop-blocks.json");
+    let mut m: serde_json::Map<String, serde_json::Value> =
+        std::fs::read_to_string(&counts).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let n = m.get(&key).and_then(|x| x.as_u64()).unwrap_or(0);
+    let list = |items: &[crate::commands::finish::Item]| {
+        items.iter().map(|i| format!("- {}: {}\n  {}", i.kind, i.what, i.fix)).collect::<Vec<_>>().join("\n")
+    };
+    let save = |m: &serde_json::Map<String, serde_json::Value>| {
+        let _ = std::fs::create_dir_all(project_dir.join(".hexa"));
+        let _ = std::fs::write(&counts, serde_json::to_string(m).unwrap_or_default());
+    };
+    if !open.blocking.is_empty() && n < STOP_BLOCKS {
+        m.insert(key, serde_json::json!(n + 1));
+        save(&m);
+        let mut reason = format!(
+            "Your worktree {} holds work that is not finished (ADR-2611161800 §5). Finish it, or say plainly why it cannot be finished now:\n{}",
+            wt.display(),
+            list(&open.blocking)
+        );
+        if !open.reported.is_empty() {
+            reason.push_str(&format!("\nAlso, said and not forced:\n{}", list(&open.reported)));
+        }
+        println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
+        return true;
+    }
+    if m.remove(&key).is_some() {
+        save(&m);
+    }
+    if !open.blocking.is_empty() {
+        println!(
+            "[HEX] subagent stopping with work still open in {}, after {STOP_BLOCKS} times sent back:\n{}",
+            wt.display(),
+            list(&open.blocking)
+        );
+    }
+    if !open.reported.is_empty() {
+        println!("[HEX] {}", list(&open.reported));
+    }
+    false
 }
 
 /// `(path, branch, commits ahead of HEAD)` for every linked worktree whose
