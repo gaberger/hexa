@@ -92,6 +92,7 @@
       "hexa-exec/src/frontier.rs": "adapters/secondary",
       "hexa-exec/src/git_history.rs": "adapters/secondary",
       "hexa-exec/src/git_worktrees.rs": "adapters/secondary",
+      "hexa-exec/src/hook_event_store.rs": "adapters/secondary",
       "hexa-exec/src/local_store.rs": "adapters/secondary",
       "hexa-exec/src/ports.rs": "ports",
       "hexa-exec/src/provenance.rs": "adapters/secondary",

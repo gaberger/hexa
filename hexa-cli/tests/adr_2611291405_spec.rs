@@ -185,9 +185,11 @@ fn s01_a_refusal_is_recorded_as_one_line() {
 #[test]
 fn s02_the_line_holds_no_contents_command_text_or_prompt() {
     let (_t, home, repo) = project();
-    record_gate(&home, &repo);
+    // The prompt opens the session; a gate recorded before a session started
+    // does not hold for it, so the gate comes after.
     let prompt = serde_json::json!({ "session_id": SESSION, "prompt": "please keep xyzzy-private-prompt quiet" });
     let _ = hexa(&home, &repo, &["hook", "route"], &prompt.to_string());
+    record_gate(&home, &repo);
     let b = pre_bash(&home, &repo, "git commit -m 'secret words here'");
     assert!(b.status.code().is_some(), "{}", stderr(&b));
     let e = hexa(&home, &repo, &["hook", "pre-edit"], &edit_payload(&repo, SESSION, "let token = 1;"));

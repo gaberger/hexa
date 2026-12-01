@@ -34,6 +34,8 @@ pub mod forge_filing;
 pub mod frontier;
 pub mod git_history;
 pub mod git_worktrees;
+// The hook event log on disk (ADR-2611291405).
+pub mod hook_event_store;
 pub mod ports;
 pub mod direct_workspace;
 pub mod resource_governor;
@@ -101,6 +103,12 @@ pub fn default_deps() -> direct_exec::ExecDeps {
         runs: std::sync::Arc::new(local_store::LocalRuns),
         memory: std::sync::Arc::new(memory()),
     }
+}
+
+/// The hook event log, in hexa's state directory (ADR-2611291405 §4): the
+/// store the hooks append to and `hexa insight hooks` and `hexa doctor` read.
+pub fn hook_events() -> std::sync::Arc<dyn hexa_core::ports::hook_events::HookEventStore> {
+    std::sync::Arc::new(hook_event_store::FileHookEvents::at(local_store::state_dir()))
 }
 
 /// The branch history harden's batch bisection moves, on git (ADR-2610160756 §4).

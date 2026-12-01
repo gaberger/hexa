@@ -15,6 +15,7 @@
 
 pub mod git_commit;
 pub mod punch_list;
+pub mod record;
 pub mod source_gate;
 pub mod write_shape;
 
@@ -277,7 +278,26 @@ pub async fn run(event: HookEvent) -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
 
-    match event {
+    // ADR-2611291405 §1: the hooks that decide record what they decided. A
+    // claude hexa started is hexa's own, not a session to report on.
+    let internal = std::env::var("HEXA_INTERNAL").map(|v| !v.is_empty()).unwrap_or(false);
+    let recorded = match event {
+        HookEvent::PreEdit => Some(("pre-tool", "Edit")),
+        HookEvent::PreBash => Some(("pre-tool", "Bash")),
+        HookEvent::PreAgent => Some(("pre-agent", "Agent")),
+        HookEvent::Route => Some(("prompt", "")),
+        HookEvent::Stop => Some(("stop", "")),
+        _ => None,
+    };
+    if let Some((hook, default_tool)) = recorded.filter(|_| !internal) {
+        let payload = hook_payload();
+        let tool = payload["tool_name"].as_str().filter(|t| !t.is_empty() && hook == "pre-tool").unwrap_or(default_tool);
+        let input: serde_json::Value = serde_json::from_str(&tool_input_json()).unwrap_or_default();
+        let command = if matches!(event, HookEvent::PreBash) { input["command"].as_str() } else { None };
+        record::begin(hook, tool, &session_key(), &project_dir, command);
+    }
+
+    let result = match event {
         HookEvent::SessionStart => session_start(&project_dir).await,
         HookEvent::SessionEnd => session_end(&project_dir).await,
         HookEvent::PreEdit => pre_edit(&project_dir).await,
@@ -291,7 +311,24 @@ pub async fn run(event: HookEvent) -> Result<()> {
         HookEvent::ObservePost => observe("PostToolUse").await,
         HookEvent::ObserveStop => observe("Stop").await,
         HookEvent::Stop => stop_until_finished(&project_dir),
+    };
+    if result.is_ok() {
+        record_decision("allowed", None);
     }
+    result
+}
+
+/// Close this call's recorded decision (ADR-2611291405 §1), through the store
+/// wired at hexa-exec's root. Nothing when no decision is open.
+fn record_decision(decision: &str, rule: Option<&str>) {
+    record::decide(&*hexa_exec::hook_events(), decision, rule);
+}
+
+/// Refuse the call: record the refusal by `rule`, then exit 2. The record
+/// never changes the decision (ADR-2611291405 §2).
+fn refuse(rule: &str) -> ! {
+    record_decision("refused", Some(rule));
+    crate::commands::events::exit(2)
 }
 
 // ── Event handlers ───────────────────────────────────────────────────
@@ -634,7 +671,7 @@ fn lease_gate(project_dir: &Path, file_path: &str) {
     }
     let refuse = |why: String| -> ! {
         eprintln!("\u{26d4} lease: {why}");
-        crate::commands::events::exit(2);
+        refuse("lease");
     };
     let ledger = match task_ledger::read(project_dir) {
         Ok(l) => l,
@@ -764,6 +801,7 @@ fn stop_until_finished(project_dir: &Path) -> Result<()> {
             reason.push_str(&format!("\nAlso, said and not forced (a push or a pull request can need someone's approval):\n{}", list(&open.reported)));
         }
         println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
+        record_decision("refused", Some("stop-until-finished"));
         return Ok(());
     }
     m.remove(&session);
@@ -858,8 +896,9 @@ async fn pre_edit(project_dir: &Path) -> Result<()> {
                     );
                     if boundary_mode == "mandatory" {
                         eprintln!("{}", msg);
-                        crate::commands::events::exit(2);
+                        refuse("adapter-boundary");
                     } else {
+                        record::warned("adapter-boundary");
                         println!("WARNING: {}", msg);
                     }
                 }
@@ -924,8 +963,9 @@ async fn pre_agent() -> Result<()> {
         eprintln!(
             "\u{26d4} {who} blocked: it would edit on this branch. Give it its own worktree: isolation: \"worktree\" on the Agent call."
         );
-        crate::commands::events::exit(2);
+        refuse("worktree-isolation");
     }
+    record::warned("worktree-isolation");
     println!(
         "\u{26a0}\u{fe0f} {who} has no worktree of its own; its edits and commits land on this branch. Add isolation: \"worktree\" to the Agent call."
     );
@@ -955,9 +995,10 @@ async fn pre_bash() -> Result<()> {
                             "\u{26d4} {} refused: it rewrites the shared history of {}. `{shown}`. Push a branch and open a pull request instead.",
                             op.what, op.branch
                         );
-                        crate::commands::events::exit(2);
+                        refuse("destructive-op");
                     }
                 }
+                record::warned("destructive-op");
                 let what: Vec<&str> = found.iter().map(|o| o.what).collect();
                 eprintln!("\u{26a0}\u{fe0f} destructive command ({}): `{shown}`", what.join(", "));
             }
@@ -1018,8 +1059,9 @@ fn source_gate_check(project_dir: &Path, targets: &[PathBuf], mode: &str, what: 
             // stderr: on exit 2 it is the only stream Claude Code shows,
             // and a block with no reason reads as a crash.
             eprintln!("\u{26d4} {msg}");
-            crate::commands::events::exit(2);
+            refuse("source-gate");
         }
+        record::warned("source-gate");
         println!("\u{26a0}\u{fe0f} {msg}");
     }
     if record {
@@ -1124,8 +1166,9 @@ fn commit_gate_check(project_dir: &Path, command: &str, cwd: &Path, mode: &str) 
         );
         if mode == "mandatory" {
             eprintln!("\u{26d4} {msg}");
-            crate::commands::events::exit(2);
+            refuse("git-commit");
         }
+        record::warned("git-commit");
         println!("\u{26a0}\u{fe0f} {msg}");
         return;
     }
@@ -1500,8 +1543,9 @@ async fn validate_boundary_edit(project_dir: &Path, file_path: &str, input: &ser
     );
     if enforcement_mode(project_dir) == "mandatory" {
         eprintln!("\u{26d4} {msg}");
-        crate::commands::events::exit(2);
+        refuse("layer-boundary");
     }
+    record::warned("layer-boundary");
     eprintln!("\u{26a0}\u{fe0f} {msg}");
     Ok(())
 }
@@ -1573,8 +1617,9 @@ fn validate_workplan_boundary(project_dir: &Path, file_path: &str, workplan_id: 
                 rel,
                 &declared_files[..declared_files.len().min(5)]
             );
-            crate::commands::events::exit(2);
+            refuse("workplan-boundary");
         } else {
+            record::warned("workplan-boundary");
             println!(
                 "WARNING: File '{}' is outside the active workplan's declared boundary.",
                 rel

@@ -7,7 +7,7 @@
     "sha256": "18be1461413a235e2119f43cd07ce663123750a0f89ab291bfa426253f604c40"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2611291405_spec.rs": "249e894679c657acd7e1a30906af064a7640d833a4715020c72e25cd6d1cf5bc",
+    "hexa-cli/tests/adr_2611291405_spec.rs": "db8997ebe0c29fa27e1204ff34e6748662328992056867afdb305eb1e660e979",
     "hexa-core/tests/adr_2611291405_spec.rs": "a98ead5a271d19c5ce6c3f343b282fedf237cf6435d272fef4191cea9fb78bdd"
   },
   "specs": [
@@ -205,6 +205,17 @@
       "then": "its output includes the hook summary and the file is unchanged",
       "test": "hexa-cli/tests/adr_2611291405_spec.rs::s15_doctor_reads_the_summary",
       "red": "787ee40"
+    }
+  ],
+  "amendments": [
+    {
+      "at": "2026-12-01T07:10:02.324691561+00:00",
+      "base_commit": "787ee4069a9e69e3b6c1587f093ce2efd6b1d698",
+      "by": "G",
+      "file": "hexa-cli/tests/adr_2611291405_spec.rs",
+      "from": "249e894679c657acd7e1a30906af064a7640d833a4715020c72e25cd6d1cf5bc",
+      "reason": "S02's setup opened the session after recording the gate, so the source gate rightly refused the edit; the prompt now comes first. No scenario changes. Approved by G, 2026-12-01.",
+      "to": "db8997ebe0c29fa27e1204ff34e6748662328992056867afdb305eb1e660e979"
     }
   ]
 }
