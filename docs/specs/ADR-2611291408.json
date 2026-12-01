@@ -6,6 +6,9 @@
     "by": "gaberger (/accept comment on GitHub, run 46322428258)",
     "sha256": "3c1480812373134e74df1e58c10a3df7f1d4b29df06f36dc899e38813fad6233"
   },
+  "sealed": {
+    "hexa-cli/tests/adr_2611291408_spec.rs": "0d545cf275e0820d5128bcc1d4256e7eb55517d5177f3666b1ab6d626021c030"
+  },
   "specs": [
     {
       "id": "S01",
@@ -16,7 +19,9 @@
       "description": "A canary prompt carries a fresh token in the person's URL template",
       "given": "inference.canary.url_template https://canary.example/{token} and a registered endpoint e1 served by a stub",
       "when": "hexa config inference canary e1 --send",
-      "then": "the stub received one prompt containing https://canary.example/<token> with a token not used before"
+      "then": "the stub received one prompt containing https://canary.example/<token> with a token not used before",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s01_a_canary_prompt_carries_a_fresh_token_in_the_url_template",
+      "red": "6c54315"
     },
     {
       "id": "S02",
@@ -27,7 +32,9 @@
       "description": "No template, no canary",
       "given": "no url_template configured",
       "when": "hexa config inference canary e1 --send",
-      "then": "it exits non-zero with the code no-canary-service and sends nothing"
+      "then": "it exits non-zero with the code no-canary-service and sends nothing",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s02_no_template_no_canary",
+      "red": "6c54315"
     },
     {
       "id": "S03",
@@ -38,7 +45,9 @@
       "description": "Without --send it shows what it would send",
       "given": "the template and endpoint e1",
       "when": "hexa config inference canary e1",
-      "then": "it prints the endpoint, the exact prompt and the token, exits 0, and the stub received nothing"
+      "then": "it prints the endpoint, the exact prompt and the token, exits 0, and the stub received nothing",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s03_without_send_it_shows_what_it_would_send",
+      "red": "6c54315"
     },
     {
       "id": "S04",
@@ -49,7 +58,9 @@
       "description": "Nothing is recorded without --send",
       "given": "the same",
       "when": "hexa config inference canary e1",
-      "then": "~/.hexa/canaries.jsonl is unchanged"
+      "then": "~/.hexa/canaries.jsonl is unchanged",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s04_nothing_is_recorded_without_send",
+      "red": "6c54315"
     },
     {
       "id": "S05",
@@ -60,7 +71,9 @@
       "description": "The prompt holds no credential-shaped text",
       "given": "any send",
       "when": "the prompt is built",
-      "then": "it contains no string shaped like an API key or access key; the only token is the URL's random id"
+      "then": "it contains no string shaped like an API key or access key; the only token is the URL's random id",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s05_the_prompt_holds_no_credential_shaped_text",
+      "red": "6c54315"
     },
     {
       "id": "S06",
@@ -71,7 +84,9 @@
       "description": "Each send is recorded",
       "given": "a send to e1",
       "when": "the record is read",
-      "then": "one line with the time, endpoint e1, the model, the token and the template's host"
+      "then": "one line with the time, endpoint e1, the model, the token and the template's host",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s06_each_send_is_recorded",
+      "red": "6c54315"
     },
     {
       "id": "S07",
@@ -82,7 +97,9 @@
       "description": "The record holds no key and no response",
       "given": "an endpoint whose key is in the environment",
       "when": "a send and the record is read",
-      "then": "the line holds neither the key nor any of the response text"
+      "then": "the line holds neither the key nor any of the response text",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s07_the_record_holds_no_key_and_no_response",
+      "red": "6c54315"
     },
     {
       "id": "S08",
@@ -93,7 +110,9 @@
       "description": "A hit names the endpoint",
       "given": "a recorded send of token t1 to e1",
       "when": "hexa config inference canary --hit t1",
-      "then": "it prints e1, the model and when it was sent"
+      "then": "it prints e1, the model and when it was sent",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s08_a_hit_names_the_endpoint",
+      "red": "6c54315"
     },
     {
       "id": "S09",
@@ -104,7 +123,9 @@
       "description": "An unknown token is said to be unknown",
       "given": "no record of token t9",
       "when": "hexa config inference canary --hit t9",
-      "then": "it exits non-zero saying no send carried t9, and calls no outside service"
+      "then": "it exits non-zero saying no send carried t9, and calls no outside service",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s09_an_unknown_token_is_said_to_be_unknown",
+      "red": "6c54315"
     },
     {
       "id": "S10",
@@ -115,7 +136,9 @@
       "description": "Nothing else sends a canary",
       "given": "the sources of hexa-cli, hexa-exec and hexa-infer",
       "when": "the callers of the canary send are listed",
-      "then": "the only caller is the canary verb"
+      "then": "the only caller is the canary verb",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s10_nothing_else_sends_a_canary",
+      "red": "6c54315"
     },
     {
       "id": "S11",
@@ -126,7 +149,9 @@
       "description": "The send and the record live in hexa-infer",
       "given": "the sources",
       "when": "the canary module is located",
-      "then": "it is under hexa-infer/src, and the verb in hexa-cli calls it"
+      "then": "it is under hexa-infer/src, and the verb in hexa-cli calls it",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s11_the_send_and_the_record_live_in_hexa_infer",
+      "red": "6c54315"
     },
     {
       "id": "S12",
@@ -137,7 +162,9 @@
       "description": "Each send's token is a fresh random id in the URL",
       "given": "two sends with the same template",
       "when": "the two prompts are compared",
-      "then": "each holds a URL whose token is a random id of at least 128 bits, and the two tokens differ"
+      "then": "each holds a URL whose token is a random id of at least 128 bits, and the two tokens differ",
+      "test": "hexa-cli/tests/adr_2611291408_spec.rs::s12_each_sends_token_is_a_fresh_random_id",
+      "red": "6c54315"
     }
   ]
 }
