@@ -6,6 +6,10 @@
     "by": "gaberger (/accept comment on GitHub, run 46322428258)",
     "sha256": "b1ed666080679ed53e14b7f6190ad95fd78e0d4b1b57151d2ca6f3145c121115"
   },
+  "sealed": {
+    "hexa-cli/tests/adr_2611291404_spec.rs": "0d3b2c56a3b82d1dd659a4aa3bb4e46539631cd6eb4032dfe4fd8de07fdc195e",
+    "hexa-core/tests/adr_2611291404_spec.rs": "53f14e3bc0527925ef2760b430138e58c0f849cbaf09430a1fb47a5d82012cb2"
+  },
   "specs": [
     {
       "id": "S01",
@@ -16,7 +20,9 @@
       "description": "Four failed tool calls in a row stop a candidate early",
       "given": "a stub first model whose every tool call fails, max_steps 40, failed_calls left at its default",
       "when": "hexa do run with two react_models",
-      "then": "the first candidate stops after 4 steps with escalated failed-calls, and the second candidate starts"
+      "then": "the first candidate stops after 4 steps with escalated failed-calls, and the second candidate starts",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s01_four_failed_tool_calls_in_a_row_stop_a_candidate_early",
+      "red": "3a036b6"
     },
     {
       "id": "S02",
@@ -27,7 +33,9 @@
       "description": "The same evidence failure twice stops a candidate",
       "given": "a stub model that makes an edit each step, and evidence that fails with the same output each time except for a timing and a temporary path",
       "when": "the candidate runs",
-      "then": "it stops after the second identical failure with escalated same-failure"
+      "then": "it stops after the second identical failure with escalated same-failure",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s02_the_same_evidence_failure_twice_stops_a_candidate",
+      "red": "3a036b6"
     },
     {
       "id": "S03",
@@ -38,7 +46,9 @@
       "description": "Different failures do not stop a candidate early",
       "given": "a stub model whose evidence fails with a different failing test each step and whose tool calls succeed",
       "when": "the candidate runs with max_steps 6",
-      "then": "it is not stopped by a stage signal; it ends at max_steps with no escalated signal other than the step limit"
+      "then": "it is not stopped by a stage signal; it ends at max_steps with no escalated signal other than the step limit",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s03_different_failures_do_not_stop_a_candidate_early",
+      "red": "3a036b6"
     },
     {
       "id": "S04",
@@ -49,7 +59,9 @@
       "description": "The next candidate starts with the failed candidate's handoff",
       "given": "a first candidate that read src/a.rs, edited src/b.rs, and whose last evidence printed `test b ... FAILED`",
       "when": "the second candidate starts",
-      "then": "its first message carries a block marked as the previous attempt's record with the evidence command, an output tail containing `test b ... FAILED`, the diff to src/b.rs, src/a.rs as read and src/b.rs as touched, the signal and the steps used"
+      "then": "its first message carries a block marked as the previous attempt's record with the evidence command, an output tail containing `test b ... FAILED`, the diff to src/b.rs, src/a.rs as read and src/b.rs as touched, the signal and the steps used",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s04_the_next_candidate_starts_with_the_failed_candidates_handoff",
+      "red": "3a036b6"
     },
     {
       "id": "S05",
@@ -60,7 +72,9 @@
       "description": "Each part of a handoff is capped",
       "given": "an attempt whose last evidence output is 100 KB and whose diff is 50 KB",
       "when": "handoff_from(attempt, default caps)",
-      "then": "the output tail is at most 4 KB, the diff at most 8 KB, and the record says each was cut"
+      "then": "the output tail is at most 4 KB, the diff at most 8 KB, and the record says each was cut",
+      "test": "hexa-core/tests/adr_2611291404_spec.rs::s05_each_part_of_a_handoff_is_capped",
+      "red": "3a036b6"
     },
     {
       "id": "S06",
@@ -71,7 +85,9 @@
       "description": "handoff_from reaches nothing outside its arguments",
       "given": "the source of hexa-core/src/domain/handoff.rs",
       "when": "it is read",
-      "then": "it uses no file, environment, clock, process, randomness or network API; hexa analyze puts it in the domain layer with no violation"
+      "then": "it uses no file, environment, clock, process, randomness or network API; hexa analyze puts it in the domain layer with no violation",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s06_handoff_from_reaches_nothing_outside_its_arguments",
+      "red": "3a036b6"
     },
     {
       "id": "S07",
@@ -82,7 +98,9 @@
       "description": "The next candidate is not handed the previous tree",
       "given": "a first candidate that left an edit to src/b.rs and failed",
       "when": "the second candidate starts",
-      "then": "its worktree has no change to src/b.rs; the earlier diff appears only as text in the handoff"
+      "then": "its worktree has no change to src/b.rs; the earlier diff appears only as text in the handoff",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s07_the_next_candidate_is_not_handed_the_previous_tree",
+      "red": "3a036b6"
     },
     {
       "id": "S08",
@@ -93,7 +111,9 @@
       "description": "--samples runs N candidates of the first model, each in its own worktree",
       "given": "a stub first model and --samples 3",
       "when": "hexa do run --samples 3",
-      "then": "three samples ran in three different worktrees, and only those whose evidence passed are considered for the pick"
+      "then": "three samples ran in three different worktrees, and only those whose evidence passed are considered for the pick",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s08_samples_run_n_candidates_of_the_first_model_each_in_its_own_worktree",
+      "red": "3a036b6"
     },
     {
       "id": "S09",
@@ -104,7 +124,9 @@
       "description": "A samples count outside 1 to 8 is refused",
       "given": "any task",
       "when": "hexa do run --samples 0, and hexa do run --samples 9",
-      "then": "each exits non-zero with the code bad-samples; no model was called"
+      "then": "each exits non-zero with the code bad-samples; no model was called",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s09_a_samples_count_outside_1_to_8_is_refused",
+      "red": "3a036b6"
     },
     {
       "id": "S10",
@@ -115,7 +137,9 @@
       "description": "The resource governor may run fewer samples at once and says so",
       "given": "--samples 4 and a governor that admits 2 at a time",
       "when": "hexa do run --samples 4",
-      "then": "all four samples run, at most two at once, and the output says the governor limited concurrency to 2"
+      "then": "all four samples run, at most two at once, and the output says the governor limited concurrency to 2",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s10_the_resource_governor_may_run_fewer_samples_at_once_and_says_so",
+      "red": "3a036b6"
     },
     {
       "id": "S11",
@@ -126,7 +150,9 @@
       "description": "The patch the others agree with most is picked",
       "given": "three passing patches where patches 1 and 3 change the same lines and patch 2 changes different lines",
       "when": "pick_consensus",
-      "then": "the pick is patch 1 or 3, not 2; between 1 and 3 the smaller diff wins, then the lower sample number"
+      "then": "the pick is patch 1 or 3, not 2; between 1 and 3 the smaller diff wins, then the lower sample number",
+      "test": "hexa-core/tests/adr_2611291404_spec.rs::s11_the_patch_the_others_agree_with_most_is_picked",
+      "red": "3a036b6"
     },
     {
       "id": "S12",
@@ -137,7 +163,9 @@
       "description": "One passing sample is picked alone; none passing picks nothing",
       "given": "a list with one passing patch, and an empty list",
       "when": "pick_consensus on each",
-      "then": "the first returns that patch; for no passing patch no pick is made and the run goes on to decision 6"
+      "then": "the first returns that patch; for no passing patch no pick is made and the run goes on to decision 6",
+      "test": "hexa-core/tests/adr_2611291404_spec.rs::s12_one_passing_sample_is_picked_alone_and_none_picks_nothing",
+      "red": "3a036b6"
     },
     {
       "id": "S13",
@@ -148,7 +176,9 @@
       "description": "Whitespace-only differences do not make patches disagree",
       "given": "two passing patches identical but for trailing spaces and indentation, and a third different patch",
       "when": "pick_consensus",
-      "then": "the two identical-but-for-whitespace patches have similarity 1.0 to each other and one of them is picked"
+      "then": "the two identical-but-for-whitespace patches have similarity 1.0 to each other and one of them is picked",
+      "test": "hexa-core/tests/adr_2611291404_spec.rs::s13_whitespace_only_differences_do_not_make_patches_disagree",
+      "red": "3a036b6"
     },
     {
       "id": "S14",
@@ -159,7 +189,9 @@
       "description": "When no sample passes, the next model starts from the closest failed sample",
       "given": "--samples 3 where samples report 5, 1 and 3 failed tests, and two react_models",
       "when": "hexa do run --samples 3",
-      "then": "the second model's handoff comes from the sample with 1 failed test"
+      "then": "the second model's handoff comes from the sample with 1 failed test",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s14_when_no_sample_passes_the_next_model_starts_from_the_closest_failed_sample",
+      "red": "3a036b6"
     },
     {
       "id": "S15",
@@ -170,7 +202,9 @@
       "description": "No escalation happens when a sample passes",
       "given": "--samples 3 where one sample passes",
       "when": "hexa do run --samples 3",
-      "then": "the second model in react_models is never called"
+      "then": "the second model in react_models is never called",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s15_no_escalation_happens_when_a_sample_passes",
+      "red": "3a036b6"
     },
     {
       "id": "S16",
@@ -181,7 +215,9 @@
       "description": "The run record carries what happened",
       "given": "a run where the first candidate escalated on same-failure and the second passed, and a run with --samples 3 where 2 passed and sample 2 was picked",
       "when": "the run records are read",
-      "then": "the first has escalated same-failure and a handoff_bytes above zero; the second has samples 3, passing_samples 2 and picked 2"
+      "then": "the first has escalated same-failure and a handoff_bytes above zero; the second has samples 3, passing_samples 2 and picked 2",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s16_the_run_record_carries_what_happened",
+      "red": "3a036b6"
     },
     {
       "id": "S17",
@@ -192,7 +228,9 @@
       "description": "A run record from before this decision still reads",
       "given": "a run record with none of the new fields",
       "when": "it is read",
-      "then": "it reads with escalated none, samples 1 and no pick; nothing fails"
+      "then": "it reads with escalated none, samples 1 and no pick; nothing fails",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s17_a_run_record_from_before_this_decision_still_reads",
+      "red": "3a036b6"
     },
     {
       "id": "S18",
@@ -203,7 +241,9 @@
       "description": "No model is named outside hexa-infer",
       "given": "the non-test sources this decision adds or changes outside hexa-infer",
       "when": "the founding-goal G1 check runs",
-      "then": "it finds no provider or model name in them"
+      "then": "it finds no provider or model name in them",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s18_no_model_is_named_outside_hexa_infer",
+      "red": "3a036b6"
     },
     {
       "id": "S19",
@@ -214,7 +254,9 @@
       "description": "The candidates come from react_models",
       "given": "react_models naming two models in .hexa/project.json",
       "when": "hexa do run",
-      "then": "the candidates are those two, in that order"
+      "then": "the candidates are those two, in that order",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s19_the_candidates_come_from_react_models",
+      "red": "3a036b6"
     },
     {
       "id": "S20",
@@ -225,7 +267,9 @@
       "description": "The next candidate starts from the run's base commit",
       "given": "a run that started at commit B, and a first candidate that edited two files and failed",
       "when": "the second candidate starts",
-      "then": "its worktree matches commit B exactly before it makes its own first edit"
+      "then": "its worktree matches commit B exactly before it makes its own first edit",
+      "test": "hexa-cli/tests/adr_2611291404_spec.rs::s20_the_next_candidate_starts_from_the_runs_base_commit",
+      "red": "3a036b6"
     }
   ]
 }
