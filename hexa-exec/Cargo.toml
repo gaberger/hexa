@@ -33,7 +33,7 @@ libc = "0.2"
 tempfile = "3"
 # ADR-2611031914 follow-up: a local TLS server with a private CA, to test that
 # the forge client trusts the system store (tests/forge_tls_trust.rs).
-rcgen = "0.13"
+rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 # The sealed spec tests (tests/adr_2611031914_spec.rs) may not be edited, and
