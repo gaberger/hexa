@@ -1809,7 +1809,24 @@ pub async fn run_review_gated_at(
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    review_at(frontier, Some(history), target, gates, at, repo_root, reporter).await
+    review_at(frontier, Some(history), target, gates, None, at, repo_root, reporter).await
+}
+
+/// [`run_review_gated_at`] with a focus (ADR-2611152035 §5): when `focus` is
+/// set, the hunt runs that one check in place of the default lenses. Verify,
+/// the fix loop and the gates are the same.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_review_focused_at(
+    frontier: Arc<dyn Frontier>,
+    history: Arc<dyn GitHistory>,
+    target: &str,
+    gates: &HardenGates,
+    focus: Option<&str>,
+    at: GateAt,
+    repo_root: &Path,
+    reporter: Reporter,
+) -> ReviewReport {
+    review_at(frontier, Some(history), target, gates, focus, at, repo_root, reporter).await
 }
 
 /// The pipeline both entry points share. `history` is needed only with a
@@ -1822,14 +1839,16 @@ async fn review(
     repo_root: &Path,
     reporter: Reporter,
 ) -> ReviewReport {
-    review_at(frontier, history, target, gates, GateAt::Here, repo_root, reporter).await
+    review_at(frontier, history, target, gates, None, GateAt::Here, repo_root, reporter).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn review_at(
     frontier: Arc<dyn Frontier>,
     history: Option<Arc<dyn GitHistory>>,
     target: &str,
     gates: &HardenGates,
+    focus: Option<&str>,
     at: GateAt,
     repo_root: &Path,
     reporter: Reporter,
@@ -1926,23 +1945,28 @@ async fn review_at(
     }
 
     // ── Phase 1: hunt (parallel lenses) ──────────────────────────────────────
-    let hunt = Phase::start(&reporter, "hunt", format!("{} on {target}, {}", plural(LENSES.len(), "lens"), issue_order()), HEARTBEAT);
+    // A focus is the one check the hunt runs; without one, the default lenses.
+    let lenses: Vec<(String, String)> = match focus.map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => vec![("focus".to_string(), f.to_string())],
+        None => LENSES.iter().map(|l| (l.key.to_string(), l.focus.to_string())).collect(),
+    };
+    let hunt = Phase::start(&reporter, "hunt", format!("{} on {target}, {}", plural(lenses.len(), "lens"), issue_order()), HEARTBEAT);
     let mut hunts = Vec::new();
-    for lens in LENSES {
+    for (lens_key, lens_focus) in &lenses {
         let prompt = format!(
             "You are an adversarial code reviewer. Read the code under `{target}` (and its tests) \
              and hunt ONLY for this failure class: {focus}. Report exclusively REAL bugs you can \
              point to in the actual code — do NOT invent issues; if the code is correct on this \
              lens, return an empty list. Do NOT modify any files. Output ONLY a JSON object: \
              {{\"findings\":[{{\"title\":\"...\",\"location\":\"file:line or fn\",\"description\":\"the concrete failure\",\"lens\":\"{key}\"}}]}}{lessons}",
-            target = target, focus = lens.focus, key = lens.key, lessons = lessons
+            target = target, focus = lens_focus, key = lens_key, lessons = lessons
         );
         let root = repo_root.to_path_buf();
         let code = code.clone();
         let f = frontier.clone();
-        let agent = hunt.agent(format!("lens: {}", lens.key), format!("hunts {target} for {}", lens.focus));
+        let agent = hunt.agent(format!("lens: {lens_key}"), format!("hunts {target} for {lens_focus}"));
         hunts.push((
-            lens.key,
+            lens_key.clone(),
             tokio::spawn(async move { ask::<FindingsEnvelope>(&*f, &prompt, &code, truncated, &root, 600, DEFAULT_RETRIES).await }),
             agent,
         ));

@@ -97,6 +97,11 @@ pub struct HardenArgs {
     /// scratch candidate commit of the tree (ADR-2611240900 §1)
     #[arg(long)]
     pub local: bool,
+    /// What to look for, in place of the default lenses: words, or
+    /// `lesson:<key>` for a lesson stored in project memory
+    /// (ADR-2611152035 §5). Verify and the gates are kept.
+    #[arg(long)]
+    pub focus: Option<String>,
 }
 
 /// Can this run reach a model at all?
@@ -377,6 +382,19 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
             None => anyhow::bail!("the frontier adapter cannot be pinned to '{id}'"),
         },
     };
+    // A focus on a stored lesson is the lesson's text; one not stored is
+    // refused here, before anything is recorded or asked (ADR-2611152035 §5).
+    let focus = match args.focus.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) if f.starts_with("lesson:") => {
+            use hexa_exec::ports::MemoryStore as _;
+            match hexa_exec::memory().get(hexa_exec::ports::MemoryScope::Project, f) {
+                Some(text) => Some(format!("what the lesson [{f}] says must hold: {text}")),
+                None => anyhow::bail!("--focus {f}: no such lesson in project memory (`hexa memory get lesson:` lists them)"),
+            }
+        }
+        Some(f) => Some(f.to_string()),
+        None => None,
+    };
     if args.detach {
         return detach("harden", &args.target, Some(&args.gate));
     }
@@ -420,11 +438,15 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
         None => hexa_exec::adversarial::GateAt::Here,
     };
     let mut record = record;
-    let report = hexa_exec::adversarial::run_review_gated_at(
+    if let Some(f) = &focus {
+        println!("  focus: {f}");
+    }
+    let report = hexa_exec::adversarial::run_review_focused_at(
         frontier,
         hexa_exec::default_git_history(),
         &args.target,
         &gates,
+        focus.as_deref(),
         at,
         &repo_root,
         reporter("harden", &repo_root),
