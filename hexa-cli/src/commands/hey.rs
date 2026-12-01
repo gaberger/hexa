@@ -2,7 +2,7 @@
 
 use clap::Args;
 use colored::Colorize;
-use hexa_core::ports::intent::{route, Routed};
+use hexa_core::ports::intent::{band_in, rank, route, unsure, Band, Routed, ScoredRoute};
 
 #[derive(Args, Debug)]
 pub struct HeyArgs {
@@ -281,14 +281,159 @@ fn refuse() -> ! {
     crate::commands::events::exit(1)
 }
 
+/// `hey.*` from the project's `.hexa/project.json`: the ask band, and
+/// whether the T1 model may break a tie (ADR-2611291409 §2, §4).
+fn hey_config() -> (Band, bool) {
+    let cfg = std::fs::read_to_string(hexa_infer::project_root().join(".hexa/project.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .unwrap_or_default();
+    let decider = cfg.pointer("/hey/decider").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    (band_in(&cfg), decider)
+}
+
+/// A ranked route's kind, command and line, for printing.
+fn parts(s: &ScoredRoute) -> (&'static str, &str, &str) {
+    match &s.routed {
+        Routed::Hexa(r) => ("hexa", r.command.as_str(), r.description.as_str()),
+        Routed::Shell(r) => ("shell", r.command.as_str(), r.description.as_str()),
+        Routed::None => ("none", "", ""),
+    }
+}
+
+/// How a route is typed: `hexa <command>` or the shell command itself.
+fn typed(s: &ScoredRoute) -> String {
+    match parts(s) {
+        ("hexa", c, _) => format!("hexa {c}"),
+        (_, c, _) => c.to_string(),
+    }
+}
+
+/// The routing as one JSON object (ADR-2611291409 §2).
+fn routing_json(ranked: &[ScoredRoute], band: &Band) -> serde_json::Value {
+    let routes: Vec<serde_json::Value> = ranked
+        .iter()
+        .map(|s| {
+            let (kind, command, description) = parts(s);
+            serde_json::json!({"kind": kind, "command": command, "description": description, "score": s.score})
+        })
+        .collect();
+    serde_json::json!({
+        "unsure": unsure(ranked, band),
+        "routes": routes,
+        "min_score": band.min_score,
+        "min_margin": band.min_margin,
+    })
+}
+
+/// Prints the closest routes of an unsure call: two, or the one there is.
+fn print_band(ranked: &[ScoredRoute]) {
+    let shown = &ranked[..ranked.len().min(2)];
+    if shown.len() == 2 {
+        println!("  {} two routes fit about as well; running neither:", "?".yellow().bold());
+    } else {
+        println!("  {} one route fits, but only weakly; running nothing:", "?".yellow().bold());
+    }
+    for (i, s) in shown.iter().enumerate() {
+        let (_, _, description) = parts(s);
+        println!("    {}. {description}", i + 1);
+        println!("       {}  {}", typed(s).bold(), format!("(score {})", s.score).dimmed());
+    }
+    println!("    Run the one you meant, or say it another way.");
+}
+
+/// An unsure call with the decider on: the T1 model picks one of the two
+/// closest routes. `None` when its answer names neither.
+async fn decide(text: &str, ranked: &[ScoredRoute]) -> anyhow::Result<Option<usize>> {
+    let Some(model) = hexa_infer::tier_model("t1") else {
+        anyhow::bail!(
+            "no-t1-model: hey.decider is on, and no T1 model is set in .hexa/project.json \u{2192} inference.tier_models.t1. Nothing was run; set one, or turn hey.decider off"
+        );
+    };
+    let shown = &ranked[..ranked.len().min(2)];
+    let options: Vec<String> = shown
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!("{}. {} ({})", i + 1, parts(s).1, parts(s).2))
+        .collect();
+    let prompt = format!(
+        "A person asked a command-line tool: \"{text}\"\n\nWhich of these commands did they mean?\n{}\n\nAnswer with the number only.",
+        options.join("\n")
+    );
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        hexa_infer::complete_text(&model, "", &prompt, 4),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("the decider timed out after 15s; nothing was run"))?
+    .map_err(|e| anyhow::anyhow!("the decider: {e}; nothing was run"))?;
+    let pick = reply.chars().find(|c| c.is_ascii_digit()).and_then(|c| c.to_digit(10));
+    Ok(pick.map(|n| n as usize).filter(|n| (1..=shown.len()).contains(n)).map(|n| n - 1))
+}
+
+/// Asks before running a route. `true` to run.
+fn confirm() -> anyhow::Result<bool> {
+    use std::io::Write;
+    print!("  {} Proceed? [y/N]: ", "!".yellow().bold());
+    std::io::stdout().flush()?;
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input)?;
+    Ok(input.trim().eq_ignore_ascii_case("y"))
+}
+
 pub async fn run(args: HeyArgs) -> anyhow::Result<()> {
     if args.queue {
         anyhow::bail!("there is no queue: `hexa hey` acts now, in this process. Drop --queue.");
     }
     let text = args.text.join(" ");
+    // "<command> on <host>" is the remote route, not the table's.
+    let ranked = if detect_on_host_suffix(&text).is_some() { Vec::new() } else { rank(&text) };
+    let (band, decider) = hey_config();
+    let is_unsure = unsure(&ranked, &band);
+
+    if args.json {
+        println!("{}", routing_json(&ranked, &band));
+        if is_unsure {
+            crate::commands::events::exit(3);
+        }
+        return Ok(());
+    }
     println!("⬡ {}: {}", "hey hexa".bold().cyan(), text.dimmed());
 
-    let intent = classify_intent(&text);
+    // A close or weak call runs nothing unless the person turned the decider
+    // on, and then only what they confirm (ADR-2611291409 §2, §4).
+    let mut chosen = None;
+    if is_unsure {
+        if !decider {
+            print_band(&ranked);
+            crate::commands::events::exit(3);
+        }
+        match decide(&text, &ranked).await? {
+            Some(i) => {
+                println!("  {} the T1 model chose route {}: {}", "→".cyan(), i + 1, typed(&ranked[i]));
+                chosen = Some(ranked[i].routed.clone());
+            }
+            None => {
+                println!("  {} the T1 model's answer named neither route.", "✗".red());
+                print_band(&ranked);
+                crate::commands::events::exit(3);
+            }
+        }
+    }
+
+    let intent = match &chosen {
+        Some(Routed::Hexa(r)) => TaskIntent::HexCommand {
+            args: r.command.clone(),
+            destructive: r.destructive,
+            description: r.description.clone(),
+        },
+        Some(Routed::Shell(r)) => TaskIntent::Shell {
+            cmd: r.command.clone(),
+            destructive: r.destructive,
+            description: r.description.clone(),
+        },
+        _ => classify_intent(&text),
+    };
 
     let (kind, payload, destructive, description) = match &intent {
         TaskIntent::HexCommand { args, destructive, description } =>
@@ -343,18 +488,13 @@ pub async fn run(args: HeyArgs) -> anyhow::Result<()> {
 
     // A route that changes the tree, git or the install asks first, unless the
     // person said yes in advance with `--yes` (ADR-2610271308 §6, amended).
-    if destructive && args.yes {
+    // A route the decider chose always asks: the person did not pick it, and
+    // `--yes` was said to the request, not to a model's reading of it.
+    if destructive && args.yes && chosen.is_none() {
         println!("  {}", "--yes: running without asking".dimmed());
-    } else if destructive {
-        use std::io::Write;
-        print!("  {} Proceed? [y/N]: ", "!".yellow().bold());
-        std::io::stdout().flush()?;
-        let mut input = String::new();
-        std::io::stdin().read_line(&mut input)?;
-        if !input.trim().eq_ignore_ascii_case("y") {
-            println!("  aborted");
-            return Ok(());
-        }
+    } else if (destructive || chosen.is_some()) && !confirm()? {
+        println!("  aborted");
+        return Ok(());
     }
 
     // There is no queue and no daemon tick to defer to: `hexa hey` acts now.

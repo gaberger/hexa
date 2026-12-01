@@ -44,6 +44,10 @@ struct SessionState {
     /// The tier the last prompt was classified as: T1, T2 or T3.
     #[serde(default)]
     last_tier: Option<String>,
+    /// Whether that call was close: the prompt only just reached T3, so the
+    /// hook acted on T1 (ADR-2611291409 §3).
+    #[serde(default)]
+    last_tier_close: bool,
     #[serde(default)]
     edits: u64,
     #[serde(default)]
@@ -1252,8 +1256,10 @@ async fn route(project_dir: &Path) -> Result<()> {
     // ADR-2026-04-11-0227: every prompt is sized. pre-edit reads the size
     // of the *last* prompt; a stale T3 would block the typo fix that
     // follows a feature.
-    let tier = classify_work_intent(&lower);
+    let call = classify_scored(&lower);
+    let tier = call.tier;
     state.last_tier = Some(tier.as_str().to_string());
+    state.last_tier_close = call.close;
 
     if matches!(tier, Tier::T2MiniPlan | Tier::T3Workplan) {
         archive_stale_task_json(project_dir);
@@ -2160,9 +2166,23 @@ pub struct TierCall {
     pub close: bool,
 }
 
+/// The least score a T3 call is sure of. A prompt that reaches T3 (score 4)
+/// but stays below this is a close call: one feature verb and one subsystem
+/// noun, or that and one work verb. Every case in the T3 suite scores more.
+const T3_SURE: i32 = 6;
+
 /// [`classify_work_intent`], with its score and whether the call was close.
+/// A close call acts on T1, because a false T3 costs more than a missed one
+/// (ADR-2611291409 §3).
 pub fn classify_scored(prompt: &str) -> TierCall {
-    TierCall { tier: classify_work_intent(prompt), score: 0, close: false }
+    let lower = prompt.to_lowercase();
+    let trimmed = lower.trim();
+    let score = score_prompt(trimmed);
+    let tier = classify_work_intent(prompt);
+    if tier == Tier::T3Workplan && score < T3_SURE {
+        return TierCall { tier: Tier::T1Todo, score, close: true };
+    }
+    TierCall { tier, score, close: false }
 }
 
 fn classify_work_intent(prompt: &str) -> Tier {
@@ -2420,6 +2440,37 @@ mod tests {
             ),
             Tier::T3Workplan
         );
+    }
+
+    // ─ ADR-2611291409 §3, §5: the ask band ─
+    #[test]
+    fn ask_band_a_prompt_that_only_just_reaches_t3_is_quiet() {
+        for p in [
+            "implement the retry helper in the adapter",
+            "implement the retry helper in the adapter and add logging",
+        ] {
+            let call = classify_scored(p);
+            assert_eq!(classify_work_intent(p), Tier::T3Workplan, "{p:?} reaches T3");
+            assert!(call.close, "{p:?}: {call:?}");
+            assert_eq!(call.tier, Tier::T1Todo, "{p:?}: {call:?}");
+        }
+    }
+
+    #[test]
+    fn ask_band_a_clear_t3_or_a_lower_tier_is_not_close() {
+        for p in [
+            "implement OAuth login with refresh tokens",
+            "build an end-to-end audit pipeline across all adapters",
+            "design a new authentication subsystem with JWT",
+            "implement the auth subsystem with jwt",
+        ] {
+            let call = classify_scored(p);
+            assert_eq!(call.tier, Tier::T3Workplan, "{p:?}: {call:?}");
+            assert!(!call.close && call.score >= T3_SURE, "{p:?}: {call:?}");
+        }
+        for p in ["refactor the retry loop in fs_adapter", "how does the planner work?", "yes", ""] {
+            assert!(!classify_scored(p).close, "{p:?}");
+        }
     }
 
     #[test]

@@ -64,19 +64,28 @@ impl Default for Band {
 
 /// `hey.min_score` and `hey.min_margin` from a parsed `.hexa/project.json`,
 /// each defaulted when absent.
-pub fn band_in(_cfg: &serde_json::Value) -> Band {
-    Band::default()
-}
-
-/// Every route `text` matches, highest score first.
-pub fn rank(_text: &str) -> Vec<ScoredRoute> {
-    Vec::new()
+pub fn band_in(cfg: &serde_json::Value) -> Band {
+    let get = |k: &str, d: u32| {
+        cfg.pointer(&format!("/hey/{k}"))
+            .and_then(serde_json::Value::as_u64)
+            .map_or(d, |v| v.min(u64::from(u32::MAX)) as u32)
+    };
+    Band {
+        min_score: get("min_score", DEFAULT_MIN_SCORE),
+        min_margin: get("min_margin", DEFAULT_MIN_MARGIN),
+    }
 }
 
 /// Whether a ranking is in the ask band. No candidate is not unsure: it is
 /// no route.
-pub fn unsure(_ranked: &[ScoredRoute], _band: &Band) -> bool {
-    false
+pub fn unsure(ranked: &[ScoredRoute], band: &Band) -> bool {
+    match ranked {
+        [] => false,
+        [top] => top.score < band.min_score,
+        [top, second, ..] => {
+            top.score < band.min_score || top.score.saturating_sub(second.score) < band.min_margin
+        }
+    }
 }
 
 /// Every hexa command `route` can produce. An argument is written as
@@ -164,27 +173,74 @@ fn path_like(raw: &str) -> Option<&str> {
     (p.contains('/') || p.contains('.')).then_some(p)
 }
 
-/// The route for `text`, or `Routed::None`.
-pub fn route(text: &str) -> Routed {
+/// A rule's score from its cues: the strongest cue that matched, and 10 more
+/// for each other cue of the same rule that matched, at most 100. `None` when
+/// no cue matched.
+fn cue_score(cues: &[(bool, u32)]) -> Option<u32> {
+    let hit: Vec<u32> = cues.iter().filter(|(m, _)| *m).map(|(_, s)| *s).collect();
+    let top = *hit.iter().max()?;
+    Some((top + 10 * (hit.len() as u32 - 1)).min(STRONG))
+}
+
+/// The routes matched so far, in table order.
+struct Ranking(Vec<ScoredRoute>);
+
+impl Ranking {
+    /// Adds what a rule matched. A rule that matches but builds no route
+    /// (hardening with no path) ends the ranking empty when it comes first,
+    /// because `route` says no route there; after a match it is skipped.
+    /// Each later match is held to the first one's score, so the top of a
+    /// ranking is always the table's first match. Returns `false` to stop.
+    fn add(&mut self, routed: Routed, score: Option<u32>) -> bool {
+        let Some(score) = score else { return true };
+        match routed {
+            Routed::None => !self.0.is_empty(),
+            routed => {
+                let score = self.0.first().map_or(score, |f| f.score.min(score));
+                self.0.push(ScoredRoute { routed, score });
+                true
+            }
+        }
+    }
+
+    fn done(mut self) -> Vec<ScoredRoute> {
+        // Stable: equal scores keep table order.
+        self.0.sort_by_key(|s| std::cmp::Reverse(s.score));
+        self.0
+    }
+}
+
+/// Every route `text` matches, highest score first (ADR-2611291409 §1). The
+/// rules are `route`'s table, in its order; each scores how strongly the
+/// request named it: [`STRONG`] for the verb's own name, [`CLEAR`] for a
+/// phrase, [`WEAK`] for one common word, [`FAINT`] for a hint.
+pub fn rank(text: &str) -> Vec<ScoredRoute> {
     let ws = words(text);
     let has = |k: &str| ws.iter().any(|w| w.key == k);
     let starts = |k: &str| ws.iter().any(|w| w.key.starts_with(k));
     let pos = |k: &str| ws.iter().position(|w| w.key == k);
+    let mut r = Ranking(Vec::new());
+    macro_rules! add {
+        ($routed:expr, $score:expr) => {
+            if let Some(s) = $score {
+                if !r.add($routed, Some(s)) {
+                    return Vec::new();
+                }
+            }
+        };
+    }
 
     // Hardening a path. The path comes from the request or there is no route.
-    let hunt = ws
-        .iter()
-        .position(|w| w.key == "harden" || w.key == "bug-hunt")
-        .or_else(|| {
-            ws.windows(2)
-                .position(|p| {
-                    (p[0].key == "bug" && p[1].key == "hunt")
-                        || (p[0].key == "hunt" && p[1].key.starts_with("bug"))
-                })
-                .map(|i| i + 1)
-        });
-    if let Some(i) = hunt {
-        return match ws[i + 1..].iter().find_map(|w| path_like(w.raw)) {
+    let verb = ws.iter().position(|w| w.key == "harden" || w.key == "bug-hunt");
+    let phrase = ws
+        .windows(2)
+        .position(|p| {
+            (p[0].key == "bug" && p[1].key == "hunt")
+                || (p[0].key == "hunt" && p[1].key.starts_with("bug"))
+        })
+        .map(|i| i + 1);
+    if let Some(i) = verb.or(phrase) {
+        let routed = match ws[i + 1..].iter().find_map(|w| path_like(w.raw)) {
             Some(p) => hexa(
                 format!("harden {p}"),
                 true,
@@ -192,17 +248,19 @@ pub fn route(text: &str) -> Routed {
             ),
             None => Routed::None,
         };
+        add!(routed, cue_score(&[(verb.is_some(), STRONG), (phrase.is_some(), CLEAR)]));
     }
 
     // Who uses a path, and whether deleting it is safe: the excision oracle.
     // The path comes from the request or there is no route.
-    if (has("who") && (starts("use") || has("calls") || has("imports")))
-        || has("depends")
-        || has("depend")
-        || has("consumers")
-        || (has("safe") && (has("delete") || has("remove")))
-    {
-        return match ws.iter().find_map(|w| path_like(w.raw)) {
+    let s = cue_score(&[
+        (has("who") && (starts("use") || has("calls") || has("imports")), CLEAR),
+        (has("depends") || has("depend"), CLEAR),
+        (has("consumers"), STRONG),
+        (has("safe") && (has("delete") || has("remove")), CLEAR),
+    ]);
+    if s.is_some() {
+        let routed = match ws.iter().find_map(|w| path_like(w.raw)) {
             Some(p) => hexa(
                 format!("graph consumers {p}"),
                 false,
@@ -210,6 +268,7 @@ pub fn route(text: &str) -> Routed {
             ),
             None => Routed::None,
         };
+        add!(routed, s);
     }
 
     // Design (ADR-2610281011 §7). Brainstorming an idea writes files, so it
@@ -223,7 +282,7 @@ pub fn route(text: &str) -> Routed {
             .get(j)
             .map(|w| text[w.start..].trim().trim_end_matches(['.', '?', '!']).replace('"', "'"))
             .unwrap_or_default();
-        return if idea.is_empty() {
+        let routed = if idea.is_empty() {
             Routed::None
         } else {
             hexa(
@@ -232,10 +291,11 @@ pub fn route(text: &str) -> Routed {
                 format!("Brainstorm \"{idea}\" into a concepts brief, then have the critic goldfish review it"),
             )
         };
+        add!(routed, Some(STRONG));
     }
     // Reviewing a design needs the draft's path; without one there is no route.
     if has("review") && starts("design") {
-        return match ws.iter().find_map(|w| path_like(w.raw)) {
+        let routed = match ws.iter().find_map(|w| path_like(w.raw)) {
             Some(p) => hexa(
                 format!("design review {p}"),
                 false,
@@ -243,15 +303,21 @@ pub fn route(text: &str) -> Routed {
             ),
             None => Routed::None,
         };
+        add!(routed, Some(CLEAR));
     }
     // Whether the docs still describe the code.
-    if has("drift")
-        || ((has("docs") || has("documentation") || has("doc"))
-            && (starts("match") || starts("agree") || starts("disagree") || starts("describ"))
-            && has("code"))
-    {
-        return hexa("drift", false, "Report where the docs and the code disagree");
-    }
+    add!(
+        hexa("drift", false, "Report where the docs and the code disagree"),
+        cue_score(&[
+            (has("drift"), STRONG),
+            (
+                (has("docs") || has("documentation") || has("doc"))
+                    && (starts("match") || starts("agree") || starts("disagree") || starts("describ"))
+                    && has("code"),
+                CLEAR,
+            ),
+        ])
+    );
 
     // Searching memory: the query is the rest of the request.
     let after = match (pos("search"), pos("memory")) {
@@ -265,7 +331,7 @@ pub fn route(text: &str) -> Routed {
         {
             i += 1;
         }
-        return match ws.get(i) {
+        let routed = match ws.get(i) {
             Some(w) => {
                 let q = text[w.start..].trim();
                 hexa(
@@ -276,10 +342,12 @@ pub fn route(text: &str) -> Routed {
             }
             None => Routed::None,
         };
+        add!(routed, Some(CLEAR));
     }
 
     if starts("worktree") {
-        return if has("clean") || has("cleanup") || has("remove") || has("delete") || has("prune") {
+        let clean = has("clean") || has("cleanup") || has("remove") || has("delete") || has("prune");
+        let routed = if clean {
             hexa(
                 "dev worktree cleanup",
                 true,
@@ -288,106 +356,206 @@ pub fn route(text: &str) -> Routed {
         } else {
             hexa("dev worktree list", false, "List every active worktree")
         };
+        add!(routed, cue_score(&[(true, STRONG), (clean, CLEAR)]));
     }
 
-    // Git state is git's, not hexa's.
-    if starts("commit") || (has("git") && (has("log") || has("history"))) {
-        return shell("git log --oneline -20", "Show the last 20 commits");
-    }
-    if has("diff") || (has("git") && (has("changed") || has("changes"))) {
-        return shell("git diff --stat", "Show what changed and is not committed");
-    }
-    if has("git") {
-        return shell("git status", "Show git status");
-    }
-
-    if has("self-update")
-        || ((has("update") || has("upgrade")) && has("hexa"))
-        || (has("up") && has("to") && has("date") && has("hexa"))
-    {
-        return hexa(
-            "self-update --check",
-            false,
-            "Check whether a newer hexa release exists",
-        );
-    }
-    if has("doctor") || has("install") || has("installation") || has("setup") {
-        return hexa(
-            "doctor",
-            false,
-            "Check the install, the config and this project",
-        );
-    }
-    if (starts("gate")
-        && (starts("decision") || has("adr") || has("adrs") || has("every") || has("all")))
-        || (has("adr") && starts("gate"))
-    {
-        return hexa("adr gates", false, "Run every ADR's gate");
-    }
-    if starts("architect") || has("analyze") || has("analyse") || starts("boundar") || has("grade")
-    {
-        return hexa("analyze .", false, "Grade the architecture of this project");
-    }
-    if has("loop") || (has("work") && has("stand")) || has("progress") {
-        return hexa(
-            "loop",
-            false,
-            "Show where the work stands, in this session and every other",
-        );
-    }
-    if has("next") || (ws.len() == 1 && has("go")) {
-        return hexa("go", false, "Show the next step, read from the loop (the Next: line of hexa status)");
+    // Git state is git's, not hexa's. `git status` is what a bare "git"
+    // names, so it is a match only when no other git route is.
+    let log = cue_score(&[
+        (starts("commit"), WEAK),
+        (has("git") && (has("log") || has("history")), CLEAR),
+    ]);
+    add!(shell("git log --oneline -20", "Show the last 20 commits"), log);
+    let diff = cue_score(&[
+        (has("diff"), WEAK),
+        (has("git") && (has("changed") || has("changes")), CLEAR),
+    ]);
+    add!(shell("git diff --stat", "Show what changed and is not committed"), diff);
+    if log.is_none() && diff.is_none() {
+        add!(shell("git status", "Show git status"), cue_score(&[(has("git"), WEAK)]));
     }
 
-    if starts("calibrat") || (starts("test") && has("inference")) {
-        return hexa(
-            "config inference test --all",
-            false,
-            "Test every registered inference provider",
-        );
-    }
-    if (has("list") || has("show")) && (starts("provider") || has("inference")) {
-        return hexa("config inference list", false, "List inference providers");
-    }
-    if has("reconcile") {
-        return hexa(
+    add!(
+        hexa("self-update --check", false, "Check whether a newer hexa release exists"),
+        cue_score(&[
+            (has("self-update"), STRONG),
+            ((has("update") || has("upgrade")) && has("hexa"), CLEAR),
+            (has("up") && has("to") && has("date") && has("hexa"), CLEAR),
+        ])
+    );
+    add!(
+        hexa("doctor", false, "Check the install, the config and this project"),
+        cue_score(&[
+            (has("doctor"), STRONG),
+            (has("install") || has("installation") || has("setup"), FAINT),
+        ])
+    );
+    add!(
+        hexa("adr gates", false, "Run every ADR's gate"),
+        cue_score(&[
+            (
+                starts("gate")
+                    && (starts("decision") || has("adr") || has("adrs") || has("every") || has("all")),
+                CLEAR,
+            ),
+            (has("adr") && starts("gate"), CLEAR),
+        ])
+    );
+    add!(
+        hexa("analyze .", false, "Grade the architecture of this project"),
+        cue_score(&[
+            (has("analyze") || has("analyse"), STRONG),
+            (starts("architect"), WEAK),
+            (starts("boundar"), WEAK),
+            (has("grade"), WEAK),
+        ])
+    );
+    add!(
+        hexa("loop", false, "Show where the work stands, in this session and every other"),
+        cue_score(&[
+            (has("loop"), STRONG),
+            (has("work") && has("stand"), CLEAR),
+            (has("progress"), WEAK),
+        ])
+    );
+    add!(
+        hexa("go", false, "Show the next step, read from the loop (the Next: line of hexa status)"),
+        cue_score(&[(has("next"), WEAK), (ws.len() == 1 && has("go"), STRONG)])
+    );
+
+    add!(
+        hexa("config inference test --all", false, "Test every registered inference provider"),
+        cue_score(&[(starts("calibrat"), STRONG), (starts("test") && has("inference"), CLEAR)])
+    );
+    add!(
+        hexa("config inference list", false, "List inference providers"),
+        cue_score(&[((has("list") || has("show")) && (starts("provider") || has("inference")), CLEAR)])
+    );
+    add!(
+        hexa(
             "plan reconcile --all --update",
             true,
             "Reconcile every workplan's steps with the code, and write the result",
-        );
-    }
-    if (has("list") || has("show")) && (starts("plan") || starts("workplan")) {
-        return hexa("plan list", false, "List the workplans");
-    }
-    if has("docs") || has("documentation") {
-        return hexa(
-            "docs check",
+        ),
+        cue_score(&[(has("reconcile"), STRONG)])
+    );
+    add!(
+        hexa("plan list", false, "List the workplans"),
+        cue_score(&[((has("list") || has("show")) && (starts("plan") || starts("workplan")), CLEAR)])
+    );
+    add!(
+        hexa("docs check", false, "Check the docs for freshness and terminology"),
+        cue_score(&[(has("docs") || has("documentation"), WEAK)])
+    );
+    add!(
+        hexa(
+            "status",
             false,
-            "Check the docs for freshness and terminology",
-        );
-    }
-    if (ws.len() == 1 && has("status"))
-        || (has("project") && has("status"))
-        || (has("where") && has("am") && has("i"))
-    {
-        return hexa("status", false, "Show where the work stands: the loop, what is in flight here, and the next step");
+            "Show where the work stands: the loop, what is in flight here, and the next step",
+        ),
+        cue_score(&[
+            (ws.len() == 1 && has("status"), STRONG),
+            (has("project") && has("status"), CLEAR),
+            (has("where") && has("am") && has("i"), CLEAR),
+        ])
+    );
+
+    add!(
+        shell("cargo build -p hexa-cli --release", "Build hexa in release mode"),
+        cue_score(&[(has("rebuild"), WEAK), (has("build") && has("release"), CLEAR)])
+    );
+    add!(
+        shell("cargo audit", "Scan dependencies for known vulnerabilities"),
+        cue_score(&[(starts("vulnerab"), WEAK), (has("security"), WEAK), (has("dependabot"), CLEAR)])
+    );
+    add!(
+        shell("cargo test --workspace", "Run every test in the workspace"),
+        cue_score(&[(has("tests"), WEAK), (has("run") && has("test"), CLEAR)])
+    );
+    add!(
+        shell("ls -la", "List files in this directory"),
+        cue_score(&[(has("list") && (starts("file") || has("directory") || has("dir")), CLEAR)])
+    );
+
+    r.done()
+}
+
+/// The route for `text`, or `Routed::None`: the top of [`rank`].
+pub fn route(text: &str) -> Routed {
+    rank(text).into_iter().next().map_or(Routed::None, |s| s.routed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commands(text: &str) -> Vec<(String, u32)> {
+        rank(text)
+            .into_iter()
+            .map(|s| match s.routed {
+                Routed::Hexa(r) | Routed::Shell(r) => (r.command, s.score),
+                Routed::None => unreachable!("no Routed::None in a ranking"),
+            })
+            .collect()
     }
 
-    if has("rebuild") || (has("build") && has("release")) {
-        return shell(
-            "cargo build -p hexa-cli --release",
-            "Build hexa in release mode",
-        );
-    }
-    if starts("vulnerab") || has("security") || has("dependabot") {
-        return shell("cargo audit", "Scan dependencies for known vulnerabilities");
-    }
-    if has("tests") || (has("run") && has("test")) {
-        return shell("cargo test --workspace", "Run every test in the workspace");
-    }
-    if has("list") && (starts("file") || has("directory") || has("dir")) {
-        return shell("ls -la", "List files in this directory");
+    #[test]
+    fn rank_scores_each_rule_by_its_strongest_cue() {
+        assert_eq!(commands("doctor"), vec![("doctor".into(), STRONG)]);
+        assert_eq!(commands("help me with my setup"), vec![("doctor".into(), FAINT)]);
+        // Two analyze cues: the stronger, and 10 for the other.
+        assert_eq!(commands("grade the architecture"), vec![("analyze .".into(), WEAK + 10)]);
+        assert!(rank("make me a sandwich").is_empty());
     }
 
-    Routed::None
+    #[test]
+    fn rank_top_is_always_the_route() {
+        for t in [
+            "check the git history and grade the architecture",
+            "list the plans and providers",
+            "show the docs and the tests",
+            "harden src/parser.rs",
+            "what next",
+        ] {
+            let top = rank(t).into_iter().next().map(|s| s.routed);
+            assert_eq!(top.unwrap_or(Routed::None), route(t), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn rank_a_rule_with_no_route_first_means_no_route() {
+        // Hardening with no path: no route, and nothing ranked after it.
+        assert!(rank("harden the docs").is_empty());
+        assert_eq!(route("harden the docs"), Routed::None);
+    }
+
+    #[test]
+    fn ask_band_close_and_weak_calls_are_unsure() {
+        let b = Band::default();
+        for t in [
+            "list the plans and providers",
+            "help me with my setup",
+            "check the git history and grade the architecture",
+            "show the docs and the tests",
+        ] {
+            assert!(unsure(&rank(t), &b), "{t:?}: {:?}", commands(t));
+        }
+    }
+
+    #[test]
+    fn ask_band_sure_calls_are_not_unsure() {
+        let b = Band::default();
+        for t in ["grade the architecture", "check for drift", "update hexa", "what next", "status"] {
+            assert!(!unsure(&rank(t), &b), "{t:?}: {:?}", commands(t));
+        }
+        assert!(!unsure(&[], &b), "no candidate is no route, not unsure");
+    }
+
+    #[test]
+    fn ask_band_thresholds_come_from_the_config() {
+        let cfg = serde_json::json!({"hey": {"min_score": 30, "min_margin": 5}});
+        assert_eq!(band_in(&cfg), Band { min_score: 30, min_margin: 5 });
+        assert_eq!(band_in(&serde_json::json!({})), Band::default());
+        assert!(!unsure(&rank("help me with my setup"), &band_in(&cfg)));
+    }
 }
