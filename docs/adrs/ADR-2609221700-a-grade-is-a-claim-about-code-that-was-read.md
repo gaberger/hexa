@@ -7,6 +7,7 @@ date: 2026-09-22
 
 **Status:** Accepted
 **Date:** 2026-09-22
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `hexa analyze /path-that-does-not-exist` printed **A+ — score 100/100** and exited 0. So did `--grade A`, `--strict`, `--exit-code` and `--json`. An empty but existing directory did the same. Found while testing `hexa loop` and `hexa memory` by hand on `main` at `19b3487`.
 
 ## Context

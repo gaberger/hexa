@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Amends:** ADR-2609131702, whose fallback stands; this makes it produce answers.
 **Drivers:** The first serialised fallback run: three of four lenses answered `0 candidates` and the fourth returned `NO ANSWER — empty reply`. The gateway's reply, inspected directly, has `content: null`, a populated `reasoning` field, and `finish_reason: length`. The model had spent its entire output budget thinking and never reached the answer.
 

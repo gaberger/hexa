@@ -7,6 +7,7 @@ date: 2026-10-16
 
 **Status:** Accepted
 **Date:** 2026-10-16
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** weave ran `hexa harden` with its full gate (`bun run typecheck && node --import tsx src/cli.ts doctor && bun run test`, about 5,300 tests). That gate takes 1m27s–1m39s on an idle host (runs on 2026-10-15). ADR-2610141733 §6 runs it after every fix. A pass over weave's sandbox runners kept 38 fixes, so it spent about an hour on gates alone. Two passes running at once on one host on 2026-10-16 slowed each other further. The operator asked whether hexa could work in batches without losing confidence.
 
 ## Context

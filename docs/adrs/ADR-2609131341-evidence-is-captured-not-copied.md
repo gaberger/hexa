@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** A day of running the loop on blacksheep. Three ADRs there carry a measured table — precision and recall over eight corpora — and every one of those tables was produced by a test, read off a terminal, and typed into the ADR by hand. The commit messages carry the same numbers, typed a second time. One of them was wrong for twenty minutes: a precision of 1.00 that was a convention for zero over zero, copied faithfully because copying does not check.
 

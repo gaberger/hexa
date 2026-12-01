@@ -9,7 +9,7 @@
   "sealed": {
     "hexa-cli/tests/a_decision_is_covered_by_a_sealed_spec.rs": "4c2b80304f7ea87e8cdb4a6a61379a7ada7cfa00a32e46399fe69aceafed77c8",
     "hexa-cli/tests/a_test_was_red_before_the_code.rs": "66cffbe2d43f259c18604df665444b8bfb90dfb9453c358b39ac95c92bff9f5e",
-    "hexa-cli/tests/the_ledger_reads_every_gate_and_no_skip_passes.rs": "be97aae783c89a28c4b54c8e0897653be253f0291ce746f1ca61a4364ac52fa3",
+    "hexa-cli/tests/the_ledger_reads_every_gate_and_no_skip_passes.rs": "f7789da5322f26465881a5feea8002854d8210707fb8c42d6deebf953dea1a7c",
     "hexa-exec/tests/a_sealed_test_is_never_committed.rs": "27662fab3ef786aacfac9ba0e68edb55a31c976ffad56056d21ef681b5a9232e",
     "hexa-exec/tests/a_spec_is_drafted_and_its_tests_generated_red.rs": "56774d31f5b4ff1414133f6baddb589bae2d78e5ad344fb42df0620bfe67b59e",
     "hexa-exec/tests/adr_2610221540_spec_3.rs": "ddf32a1b7922de1066e06512da69034bcf847625bc45cf6a675b8be3e1bf2b0f"
@@ -656,6 +656,15 @@
       "from": "c154b64a58eb4430c1026c5adfd531aa8ff1c1d9704c159c091b991c57d550c1",
       "reason": "Rust 1.100 (CI stable from 2026-11-19) moved integration-test executables from target/<profile>/deps to target/<profile>/build/<pkg>/<hash>/out, so hexa() popping two dirs off current_exe found no binary and every test here failed with 'run hexa: NotFound' (PR #67 run 44582056521). hexa() now returns env!(\"CARGO_BIN_EXE_hexa\"), cargo's own path to the bin. Only the locator changes; no assertion changes.",
       "to": "be97aae783c89a28c4b54c8e0897653be253f0291ce746f1ca61a4364ac52fa3"
+    },
+    {
+      "at": "2026-12-01T01:15:14.957609723+00:00",
+      "base_commit": "688b0b082d6fa35beed5d702f648b459ef76d897",
+      "by": "gary (run by Claude on gary's instruction, PR #110 thread)",
+      "file": "hexa-cli/tests/the_ledger_reads_every_gate_and_no_skip_passes.rs",
+      "from": "be97aae783c89a28c4b54c8e0897653be253f0291ce746f1ca61a4364ac52fa3",
+      "reason": "ADR-2611302215 §1: a passing gate on an accepted ADR the board reads as not built now fails, so the fixture ADR carries a **Built:** line. What each test checks (which span is the gate, and that a skip is not a pass) is unchanged",
+      "to": "f7789da5322f26465881a5feea8002854d8210707fb8c42d6deebf953dea1a7c"
     }
   ]
 }
