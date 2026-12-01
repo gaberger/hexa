@@ -343,8 +343,84 @@ pub struct EndpointCheck {
 /// first advertised one when none is configured), through the adapter
 /// dispatch uses. An `Err` names what failed (ADR-2609121710 §2, §3).
 pub async fn check_endpoint(endpoint: &Endpoint) -> Result<EndpointCheck, String> {
-    let _ = endpoint;
-    Err("not built".to_string())
+    // §2: a reference that does not resolve is a named error, and nothing
+    // goes out unauthenticated in its place.
+    let key = if endpoint.secret_key.is_empty() {
+        String::new()
+    } else {
+        let k = resolve_key(endpoint);
+        if k.is_empty() {
+            let files = key_files().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+            return Err(format!("{} is not set in this shell, nor in {files}", endpoint.secret_key));
+        }
+        k
+    };
+    let provider = endpoint.provider.to_ascii_lowercase();
+    // Only the OpenAI-shaped and local runtimes list their models at a URL a
+    // bearer opens; the others are asked the chat completion alone.
+    let listing = match provider.as_str() {
+        "ollama" => Some(format!("{}/api/tags", endpoint.url.trim().trim_end_matches('/'))),
+        "anthropic" | "claude-code" | "claude_code" | "claude-text" | "claude_text" => None,
+        _ => Some(format!("{}/models", OpenAiCompatAdapter::base_url_for(&endpoint.url))),
+    };
+    let mut model = endpoint.model.clone();
+    if let Some(models_url) = listing {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| format!("http client: {e}"))?;
+        let mut probe = http.get(&models_url);
+        if !key.is_empty() {
+            probe = probe.bearer_auth(&key);
+        }
+        let resp = probe.send().await.map_err(|e| format!("GET {models_url}: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body: String = resp.text().await.unwrap_or_default().chars().take(200).collect();
+            return Err(format!("GET {models_url}: HTTP {} {body}", status.as_u16()));
+        }
+        if model.is_empty() {
+            let listed: serde_json::Value = resp.json().await.unwrap_or_default();
+            model = first_listed_model(&listed)
+                .ok_or_else(|| format!("no model is configured for {} and {models_url} lists none", endpoint.id))?;
+        }
+    }
+    if model.is_empty() {
+        return Err(format!("no model is configured for {}", endpoint.id));
+    }
+
+    let mut target = endpoint.clone();
+    target.model = model.clone();
+    let request = InferenceRequest {
+        model: model.clone(),
+        system_prompt: String::new(),
+        messages: vec![hexa_core::domain::messages::Message::user("Reply with only the word ok.")],
+        tools: Vec::new(),
+        max_tokens: 16,
+        temperature: 0.0,
+        thinking_budget: None,
+        cache_control: false,
+        priority: Default::default(),
+        grammar: None,
+    };
+    let start = std::time::Instant::now();
+    adapter_for_endpoint(&target)
+        .complete(request)
+        .await
+        .map_err(|e| format!("chat completion to {model}: {e}"))?;
+    Ok(EndpointCheck { model, round_trip: start.elapsed() })
+}
+
+/// The first model a models listing names: `data[].id` in the OpenAI shape,
+/// `models[].name` in the local runtime's.
+fn first_listed_model(listed: &serde_json::Value) -> Option<String> {
+    let first = |list: &str, field: &str| {
+        listed.get(list).and_then(|d| d.as_array()).and_then(|a| a.first()).and_then(|m| m.get(field)).cloned()
+    };
+    first("data", "id")
+        .or_else(|| first("models", "name"))
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|s| !s.is_empty())
 }
 
 /// Read an endpoint's key out of the environment variable it names.
