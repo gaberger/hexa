@@ -48,6 +48,10 @@ impl Frontier for Builder {
             (self.extra)(cwd);
             return Ok("built".to_string());
         }
+        if prompt.starts_with("You are the lead architect") {
+            // A spec, not a paragraph: under MIN_SPEC_CHARS no build call is spent (ADR-2609121843 §2).
+            return Ok("The spec. ".repeat(hexa_exec::adversarial::MIN_SPEC_CHARS / 10 + 1));
+        }
         Ok("a design".to_string())
     }
 }

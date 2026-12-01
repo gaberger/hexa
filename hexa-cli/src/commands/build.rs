@@ -170,7 +170,11 @@ pub async fn run_build(args: BuildArgs) -> anyhow::Result<()> {
         b.designs,
         b.critiques,
         b.spec_chars,
-        if b.build_ok { "GREEN".green() } else { "FAILED".red() }
+        {
+            // The verdict carries the file count it implies (ADR-2609121843 §3).
+            let v = hexa_exec::adversarial::build_verdict(&b);
+            if b.build_ok { v.green() } else { v.red() }
+        }
     );
     for n in &b.notes {
         println!("  {} {}", "·".dimmed(), n.dimmed());

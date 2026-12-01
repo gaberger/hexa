@@ -2564,7 +2564,13 @@ pub const MIN_SPEC_CHARS: usize = 600;
 /// changed: `GREEN (12 files changed)`, `FAILED (no files changed)`
 /// (ADR-2609121843 §3).
 pub fn build_verdict(report: &BuildReport) -> String {
-    if report.build_ok { "GREEN".to_string() } else { "FAILED".to_string() }
+    let verdict = if report.build_ok { "GREEN" } else { "FAILED" };
+    let changed = match report.files_changed {
+        0 => "no files changed".to_string(),
+        1 => "1 file changed".to_string(),
+        n => format!("{n} files changed"),
+    };
+    format!("{verdict} ({changed})")
 }
 
 /// Competing design priorities — the divergence that makes the red-team meaningful.
@@ -2789,6 +2795,17 @@ pub async fn run_build_with(
         }
     };
     report.spec_chars = spec.len();
+    // A paragraph or less is not a spec: no build call is spent on it
+    // (ADR-2609121843 §2).
+    if spec.len() < MIN_SPEC_CHARS {
+        let why = format!(
+            "synthesize degenerated: a spec of {} chars, under the {MIN_SPEC_CHARS} a spec needs; the build agent was not run",
+            spec.len()
+        );
+        synth.finish(format!("FAILED: {why}"));
+        report.notes.push(why);
+        return report;
+    }
     synth.finish(format!("spec of {} chars", spec.len()));
 
     // ── Phase 4: build to the gate ───────────────────────────────────────────
@@ -2819,6 +2836,17 @@ pub async fn run_build_with(
             }
         }
     }
+    // The build must change the tree (ADR-2609121843 §1). What it changed is
+    // what is dirty now and was not before; HEAD is back at the start, so
+    // hexa's own commits show here too. An edit reverted is no change.
+    let changed: Vec<String> = changed_files(repo_root).await.into_keys().filter(|p| !dirty_before.contains(p)).collect();
+    report.files_changed = changed.len();
+    if changed.is_empty() {
+        let why = "the build agent changed no files, so a green gate would prove nothing it did; the gate was not run".to_string();
+        build.finish(format!("FAILED: {why}"));
+        report.notes.push(why);
+        return report;
+    }
     build.note(format!("gate: {gate}"));
     let (exit_ok, mut out) = crate::direct_exec::run_evidence(gate, repo_root).await;
     let ok = gate_passes(exit_ok, &mut out, uncounted);
@@ -2842,26 +2870,20 @@ pub async fn run_build_with(
         // Only the files the build changed, and only under its target. The
         // target is not added back: it is a pathspec, and would commit the
         // operator's own edits to it or to any file under it.
-        let (paths, outside): (Vec<String>, Vec<String>) = changed_files(repo_root)
-            .await
-            .into_keys()
-            .filter(|p| !dirty_before.contains(p))
-            .partition(|p| under_target(p, target, repo_root));
+        let (paths, outside): (Vec<String>, Vec<String>) =
+            changed.into_iter().partition(|p| under_target(p, target, repo_root));
         if !outside.is_empty() {
             report.notes.push(format!(
                 "changed outside the target `{target}`, not committed, left in the tree: {}",
                 shown_paths(&outside)
             ));
         }
-        commit_result(
-            repo_root,
-            &paths,
-            &format!("feat: {challenge}"),
-            "hexa-build",
-            &[],
-            &mut report.notes,
-        )
-        .await;
+        // A claimed success with nothing to commit is §1's contradiction
+        // arriving by another route: it fails the run (ADR-2609121843 §4).
+        if !commit_result(repo_root, &paths, &format!("feat: {challenge}"), "hexa-build", &[], &mut report.notes).await {
+            report.build_ok = false;
+            report.notes.push("the gate passed but the build committed nothing under its target: not green".to_string());
+        }
     }
     report
 }
