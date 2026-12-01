@@ -140,7 +140,8 @@ pub fn remote_command(template: &str, commit: &str, cmd: &str) -> Result<String,
 }
 
 /// Whether a remote run's output names the full commit it was sent (§5).
-pub fn runner_ran(output: &str, commit: &str) -> bool {
+pub fn runner_ran(output: &str, tag: &str, commit: &str) -> bool {
+    let _ = tag;
     is_full_commit(commit) && output.contains(commit)
 }
 
