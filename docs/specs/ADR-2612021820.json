@@ -1,0 +1,442 @@
+{
+  "adr": "ADR-2612021820",
+  "feature": "Plain gates sealed at red; ADR work gated on its sealed spec",
+  "description": "Work under an ADR that needs a spec can only be gated on that spec once sealed, a plain gate under such an ADR is a recorded override, and tests committed red behind a plain gate are sealed and change only through `hexa spec amend --gate`.",
+  "universal": [
+    "§1",
+    "§3",
+    "§4",
+    "§5"
+  ],
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "loop gate under a non-legacy ADR with no spec refuses and names spec draft",
+      "given": "a loop that records a non-legacy ADR, with no docs/specs/<ADR>.json",
+      "when": "`hexa loop gate 'cargo test'` runs",
+      "then": "it exits non-zero, records no gate in the loop, and names the step as 'no spec' with the command `hexa spec draft <ADR>`"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "loop gate under a drafted, unaccepted spec refuses and names a person's accept",
+      "given": "a loop that records a non-legacy ADR whose spec is drafted and has no acceptance",
+      "when": "`hexa loop gate 'cargo test'` runs",
+      "then": "it exits non-zero, records no gate, and says a person runs `hexa spec accept <ADR>`"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "loop gate under an accepted, unsealed spec refuses and names spec tests",
+      "given": "a loop that records a non-legacy ADR whose spec is accepted and has an empty sealed map",
+      "when": "`hexa loop gate 'cargo test'` runs",
+      "then": "it exits non-zero, records no gate, and names `hexa spec tests <ADR> --crate <dir>`"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "loop gate under a sealed spec records any command",
+      "given": "a loop that records a non-legacy ADR whose spec has sealed tests",
+      "when": "`hexa loop gate 'cargo test -p x fast'` runs",
+      "then": "the command is recorded as the loop's gate and the command exits zero"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "loop gate under a legacy ADR, or with no ADR, records any command as today",
+      "given": "one loop that records a legacy ADR (id before SPEC_REQUIRED_FROM) with no spec, and another loop that records no ADR",
+      "when": "`hexa loop gate 'cargo test'` runs in each",
+      "then": "both record the command and exit zero, with no refusal and no override required"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "the ADR's status does not matter; only whether its id is legacy",
+      "given": "a loop recording a non-legacy ADR whose status is Proposed and which has no spec",
+      "when": "`hexa loop gate 'cargo test'` runs",
+      "then": "it refuses exactly as it does for an Accepted non-legacy ADR, naming `hexa spec draft <ADR>`"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "stage done fails when spec verify fails even if the recorded gate passes",
+      "given": "a loop under a non-legacy ADR with a sealed spec, a recorded gate command that passes, and one sealed test file edited after sealing",
+      "when": "`hexa loop stage done` runs",
+      "then": "it exits non-zero, reports that `hexa spec verify <ADR>` failed, and the loop does not reach done"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "stage done passes when both the gate and spec verify pass",
+      "given": "a loop under a non-legacy ADR with a sealed, intact spec whose tests pass and a recorded fast gate that passes",
+      "when": "`hexa loop stage done` runs",
+      "then": "it runs both the gate and `hexa spec verify <ADR>`, and the loop reaches done"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "gate_route returns each of its three routes",
+      "given": "gate_route inputs: no ADR; a non-legacy ADR with sealed spec; a non-legacy ADR with no spec",
+      "when": "gate_route(adr, spec_state, command) is called for each",
+      "then": "it returns Plain, Spec { adr } and Refuse { at: no spec, next: `hexa spec draft <ADR>` } respectively"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "gate_route refuses exactly the non-legacy ADRs without a sealed spec, whatever the command",
+      "given": "any ADR id (legacy, non-legacy or none), any spec state (none, drafted, accepted, sealed) and any command string",
+      "when": "gate_route is evaluated",
+      "then": "it returns Refuse if and only if the ADR is non-legacy and the spec state is not sealed; it returns Spec { adr } if and only if the ADR is non-legacy and sealed; otherwise Plain; and the result does not change when only the command changes"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "gate_route is pure",
+      "given": "any fixed (adr, spec_state, command)",
+      "when": "gate_route is called repeatedly",
+      "then": "it returns the same value every time and its next command in a Refuse names the same step for the same spec state"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "--plain without --because, or with an empty or whitespace one, is refused",
+      "given": "a loop under a non-legacy ADR with no spec",
+      "when": "`hexa loop gate 'cargo test' --plain` runs, then with `--because \"\"`, then with `--because \"   \"`",
+      "then": "each exits non-zero, no gate is recorded and the loop has no `plain` field"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "--plain with a reason records the override in the loop and in status",
+      "given": "a loop under a non-legacy ADR with no spec and a git user.name set",
+      "when": "`hexa loop gate 'cargo test' --plain --because \"spike, ADR pending\"` runs, then `hexa status`",
+      "then": "the gate is recorded, the loop holds plain: { because: \"spike, ADR pending\", by: <user>, at: <rfc3339> }, and `hexa status` shows the override and its reason"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "stage done appends the override to the ADR and reports no spec when none exists",
+      "given": "a loop with a plain override under a non-legacy ADR that has no spec, and a passing gate",
+      "when": "`hexa loop stage done` runs",
+      "then": "the ADR file gains, under the appended evidence, a note that its gate was a plain gate and the --because text, and the output reports 'no spec'"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "an override does not skip spec verify when a spec exists",
+      "given": "a loop with a plain override under a non-legacy ADR whose spec is sealed and one sealed file edited, and a passing plain gate",
+      "when": "`hexa loop stage done` runs",
+      "then": "it exits non-zero because `hexa spec verify <ADR>` fails"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "hexa finish shows a standing override",
+      "given": "a loop with a plain override recorded",
+      "when": "`hexa finish` runs",
+      "then": "its output shows the override and its reason"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "do gate --expect-red with no ADR writes one gate record in the red commit",
+      "given": "a loop with no ADR, a failing test file tests/playback.rs and a source file src/lib.rs, named to the commit",
+      "when": "`hexa do gate --expect-red` commits with message 'playback marks only touched racks'",
+      "then": "the new commit adds exactly one file docs/specs/gates/<YYMMDDHHMM>-<slug>.json with slug from the message, kind \"gate\", the evidence command, message, by, at, empty amendments, and sealed mapping tests/playback.rs to its sha256"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "files outside tests/ are not sealed and are listed as unsealed with a reason",
+      "given": "a red commit by `do gate --expect-red` with no ADR naming tests/a.rs and src/x.rs (with an inline mod tests)",
+      "when": "the commit is made",
+      "then": "the record's sealed map contains tests/a.rs and not src/x.rs, and the result object lists src/x.rs under unsealed with a reason"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "no gate record is written when the loop records an ADR that needs a spec",
+      "given": "a loop recording a non-legacy ADR",
+      "when": "`hexa do gate --expect-red` commits a red",
+      "then": "no file is added under docs/specs/gates/"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "an edit to a plain-sealed test is refused by do gate, the edit hook and verify --ci",
+      "given": "a gate record sealing tests/a.rs at its red commit, then an edit loosening an assertion in tests/a.rs",
+      "when": "`hexa do gate` tries to commit, the edit hook sees a write to tests/a.rs, and `hexa spec verify --ci` runs",
+      "then": "do gate refuses to commit naming tests/a.rs, the hook refuses the write, and verify --ci exits non-zero reporting tests/a.rs Edited"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "rewriting the record's hash to match an edit is caught",
+      "given": "a gate record whose sealed hash for tests/a.rs was changed in a later commit to match an edited file, with no amendment",
+      "when": "`hexa spec verify --ci` runs",
+      "then": "it exits non-zero and reports tests/a.rs as Rewritten, anchored at the commit that added the record"
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "every named file under tests/ is sealed and every other named file is unsealed",
+      "given": "any set of files named to a red `do gate --expect-red` commit with no ADR that needs a spec",
+      "when": "the gate record is written",
+      "then": "the sealed map's keys are exactly the named files under a tests/ directory, each with its committed sha256, and every other named file appears in unsealed and not in sealed"
+    },
+    {
+      "id": "S23",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "an intact gate record holds and any byte change breaks it",
+      "given": "any gate record and its sealed files",
+      "when": "`hexa spec verify --ci` runs with the files unchanged, and again after any byte of any sealed file changes without amendment",
+      "then": "the first run reports every file as holding; the second reports that file as not holding and exits non-zero"
+    },
+    {
+      "id": "S24",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "amend --gate with matching confirm records the change, verify passes, and a later edit fails again",
+      "given": "a gate record sealing tests/a.rs and an edited tests/a.rs that keeps every #[test]",
+      "when": "`hexa spec amend --gate <record> --file tests/a.rs --reason \"rename fixture\"` runs with --confirm of the current hash, then verify --ci, then tests/a.rs is edited again and verify --ci runs",
+      "then": "the amend shows the diff, appends one amendment {file, from, to, by, reason, at, base_commit}; the first verify passes; the second verify fails naming tests/a.rs"
+    },
+    {
+      "id": "S25",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "amend --gate refuses an empty reason and a mismatched confirm",
+      "given": "a gate record sealing an edited tests/a.rs",
+      "when": "`hexa spec amend --gate` runs with `--reason \"\"`, and separately with a --confirm hash that is not the file's current hash",
+      "then": "both exit non-zero and the amendments list is unchanged"
+    },
+    {
+      "id": "S26",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "amend --gate refuses when a sealed test function is gone",
+      "given": "a gate record sealing tests/a.rs containing #[test] fns a and b, and a new tests/a.rs with only a",
+      "when": "`hexa spec amend --gate <record> --file tests/a.rs --reason \"x\"` runs",
+      "then": "it exits non-zero naming b, and no amendment is recorded"
+    },
+    {
+      "id": "S27",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "--remove retires a test with a record and verify reports retired",
+      "given": "a gate record whose only sealed file is tests/a.rs",
+      "when": "`hexa spec amend --gate <record> --file tests/a.rs --remove --reason \"feature dropped\"` runs, then `hexa spec verify --ci`",
+      "then": "one commit deletes tests/a.rs and appends an amendment whose to is \"removed\"; verify passes and reports the record retired"
+    },
+    {
+      "id": "S28",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "deleting a sealed test without --remove fails verify",
+      "given": "a gate record sealing tests/a.rs",
+      "when": "tests/a.rs is deleted in a commit with no amendment and `hexa spec verify --ci` runs",
+      "then": "it exits non-zero reporting tests/a.rs Gone"
+    },
+    {
+      "id": "S29",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "amend --gate does not require an acceptance",
+      "given": "a gate record, which has no accepted field",
+      "when": "`hexa spec amend --gate` runs with a valid reason, confirm and test functions intact",
+      "then": "it records the amendment and does not refuse for lack of acceptance"
+    },
+    {
+      "id": "S30",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "a sealed file holds only along an unbroken amendment chain",
+      "given": "any gate record, any sequence of amendments for a file, and any current bytes",
+      "when": "the seal is judged",
+      "then": "it holds if and only if each amendment's from equals the previous to (starting at the hash at the anchor commit), the record's hash equals the last to, and the current hash equals it; a chain ending in \"removed\" with the file absent counts as retired, not Gone"
+    },
+    {
+      "id": "S31",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "no amendment ever drops a sealed test function",
+      "given": "any sealed version of a test file and any proposed new version",
+      "when": "`hexa spec amend --gate` (without --remove) is asked to record it",
+      "then": "it records only if the set of #[test] functions in the sealed version is a subset of those in the new version"
+    },
+    {
+      "id": "S32",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "verify --ci reports gate records in a section of their own",
+      "given": "one sealed ADR spec and two gate records sealing three files with one amendment",
+      "when": "`hexa spec verify --ci` runs",
+      "then": "it checks the ADR spec as before and prints a gates section reading 'gates: 2 records, 3 files, 1 amendment'"
+    },
+    {
+      "id": "S33",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "spec list, spec check and adr doctor do not report gate records as specs",
+      "given": "docs/specs/ with one ADR spec and docs/specs/gates/ with two gate records",
+      "when": "`hexa spec list`, `hexa spec check` and `hexa adr doctor` run",
+      "then": "none lists, checks or errors on any file under docs/specs/gates/; spec list shows only the ADR spec"
+    },
+    {
+      "id": "S34",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "the seal reader still descends into gates/",
+      "given": "a gate record under docs/specs/gates/ at HEAD sealing tests/a.rs",
+      "when": "the list of sealed paths is read from HEAD",
+      "then": "tests/a.rs is in it; a non-recursive listing would fail this test"
+    },
+    {
+      "id": "S35",
+      "decision": [
+        "§5"
+      ],
+      "kind": "property",
+      "description": "ADR-spec readers never see a gates/ file and verify --ci sees every one",
+      "given": "any number of gate records under docs/specs/gates/ and ADR specs under docs/specs/",
+      "when": "spec list/check/draft/accept and adr doctor run, and verify --ci runs",
+      "then": "the ADR-spec readers' set of inputs is exactly docs/specs/*.json, and verify --ci's gates count equals the number of records under docs/specs/gates/"
+    },
+    {
+      "id": "S36",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "vacuity: the tests fail if they checked no gate records or refusals",
+      "given": "the test suite for this ADR",
+      "when": "it runs",
+      "then": "it counts the gate records judged and the loop gate refusals observed, and fails if either count is zero"
+    },
+    {
+      "id": "S37",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "hexa-lead step 2 forks between the spec path and a plain gate",
+      "given": "hexa-cli/assets/agents/hexa-lead.md and its installed copy",
+      "when": "step 2 of §2 is read",
+      "then": "it says that work under an ADR is gated by `hexa spec verify <ADR>` reached through draft, a person's accept and seal, that the brief carries that command, and that a small change takes a plain gate committed red by `do gate --expect-red` and sealed there"
+    },
+    {
+      "id": "S38",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "hexa-builder and AGENTS.md state the seal and the refusal",
+      "given": "hexa-builder.md (source and installed) and the managed pipeline section template",
+      "when": "they are read",
+      "then": "hexa-builder says tests committed with --expect-red are sealed, that changing one means stopping and reporting or `hexa spec amend --gate`, and that its report lists every amendment; the pipeline section names both paths, the §1 refusal and the §3 seal"
+    },
+    {
+      "id": "S40",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "the lead's guidance does not offer a plain gate for ADR work without the override",
+      "given": "hexa-lead.md step 2",
+      "when": "its ADR branch is read",
+      "then": "it does not present a plain gate as the path for work under an ADR except as `--plain --because` with the override recorded"
+    }
+  ]
+}
