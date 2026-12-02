@@ -1,0 +1,230 @@
+{
+  "adr": "ADR-2612021108",
+  "feature": "hexa watches its runs for silence and repetition and hands the person only the decisions",
+  "description": "Runs whose log stops growing are silent and tasks failing with one fingerprint are looping; the supervisor parks looping tasks and stops only its own silent runs; finish --person lists only a person's decisions and notify sends each once; parked loops are counted as gaps; all agent-first.",
+  "universal": [
+    "§1"
+  ],
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "A live run whose log has not grown past silent_after is Silent",
+      "given": "a RunReading whose process is alive and whose log was last written 45 minutes before `now`, and a WatchdogConfig with silent_after 30 minutes",
+      "when": "`classify_run(run, now, cfg)` is called",
+      "then": "it returns `Silent` with `quiet_for` of 45 minutes"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "A run with no log is never Silent",
+      "given": "a RunReading whose process is alive and which has no log, and a WatchdogConfig with silent_after 30 minutes, with `now` 3 hours after the run started",
+      "when": "`classify_run(run, now, cfg)` is called",
+      "then": "it returns `Healthy`, not `Silent`"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "A run whose process is gone is Abandoned, not Silent",
+      "given": "a RunReading still marked running whose process is not alive and whose log was last written 2 hours before `now`",
+      "when": "`classify_run(run, now, cfg)` is called",
+      "then": "it returns `Abandoned`"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "Two failures that differ only in timestamps, durations, hex ids, temp paths and ports have one fingerprint",
+      "given": "two gate tails identical except that one has `2026-12-02T10:00:01Z`, `finished in 3.21s`, commit `a1b2c3d4e5`, `/tmp/.tmpAb12/x.rs` and `127.0.0.1:41233` where the other has `2026-12-02T11:30:59Z`, `finished in 9.87s`, commit `ffee0099aa`, `/tmp/.tmpZz99/x.rs` and `127.0.0.1:50001`, both with outcome `failed`",
+      "when": "`failure_fingerprint(outcome, gate_tail)` is called on each",
+      "then": "both calls return the same string"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "Failures with different assertion text have different fingerprints",
+      "given": "two gate tails with outcome `failed` that differ only in one assertion line, `left: 3, right: 4` versus `left: 3, right: 5`",
+      "when": "`failure_fingerprint(outcome, gate_tail)` is called on each",
+      "then": "the two results differ"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "Three newest failures with one fingerprint make a task Looping",
+      "given": "a WatchdogConfig with loop_after 3 and a task with four finished runs, the newest three failed with fingerprint F and the oldest passed",
+      "when": "`classify_task(runs, cfg)` is called",
+      "then": "it returns `Looping` with fingerprint F and times 3"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "A pass among the newest runs keeps a task Ok",
+      "given": "a WatchdogConfig with loop_after 3 and a task whose newest three finished runs are failed with F, passed, failed with F",
+      "when": "`classify_task(runs, cfg)` is called",
+      "then": "it returns `Ok`"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "hexa agent list shows a silent run with the command that ends it",
+      "given": "a project with one claimed task whose run record is running, whose process is alive, and whose log has not been written for longer than `watchdog.silent_after_minutes`",
+      "when": "`hexa agent list --json` runs",
+      "then": "the task's entry has state `silent` and a fix of `hexa agent release <task>`"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "The supervisor parks a looping task without spending its remaining retries",
+      "given": "a supervised project with retry budget 5 and a task whose newest 3 runs failed with one fingerprint, loop_after 3",
+      "when": "a supervisor pass runs",
+      "then": "the task is a `Class::Parked` item naming the fingerprint and 3, and no `hexa do run` is started for it"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "The supervisor stops a silent run it started",
+      "given": "a run the supervisor started, whose process is alive and whose log is older than silent_after",
+      "when": "a supervisor pass runs",
+      "then": "the process gets SIGTERM, the run record closes `killed (silent)`, and its leases are released"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "The supervisor does not stop a silent run it did not start",
+      "given": "a silent run registered by an agent other than the supervisor",
+      "when": "a supervisor pass runs",
+      "then": "no signal is sent to that process, the record stays running, and the pass reports the run as silent"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "hexa finish --person lists only the person's decisions",
+      "given": "a project with an uncommitted source file, an unpushed branch, a proposed ADR, and a drafted spec that is not committed",
+      "when": "`hexa finish --person --json` runs",
+      "then": "the list holds the ADR to accept and nothing about the uncommitted file or the unpushed branch, and each item has an `id`, a path to read and one command"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "A spec the supervisor may accept is not a person's item",
+      "given": "a project with `supervise.delegate.accept_spec` on and a complete, committed draft spec",
+      "when": "`hexa finish --person --json` runs",
+      "then": "that spec is not in the list"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "notify sends a person item once until it changes",
+      "given": "a supervised project with a `notify` template and one proposed ADR, and two supervisor passes with nothing changed between them",
+      "when": "both passes run",
+      "then": "the first notify payload's `person` list holds the ADR's item id, and the second pass sends no notify for it"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "A changed item is sent again",
+      "given": "the same project after the first pass, with the ADR file edited before the second pass",
+      "when": "the second pass runs",
+      "then": "notify is sent with the item under `person`, under a new id"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "A parked loop is recorded as a gap named for its fingerprint",
+      "given": "a supervisor pass that parks a looping task with fingerprint F",
+      "when": "`hexa gap list --json` runs afterwards",
+      "then": "it has gap `loop-<first 12 of F>` with count 1, `what` naming the task, its gate and the gate's last line"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "A second park with the same fingerprint counts up instead of writing a second gap",
+      "given": "the gap from the previous scenario, and a later pass that parks a task with the same fingerprint F",
+      "when": "`hexa gap list --json` runs",
+      "then": "there is one gap `loop-<first 12 of F>` with count 2"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "hexa finish --person speaks JSON off a terminal and has a describe entry",
+      "given": "stdout is a pipe",
+      "when": "`hexa finish --person` runs, and `hexa describe` runs",
+      "then": "the first prints one JSON object, and the second has an entry for `finish --person`"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "The supervisor's silent-run stop honours --dry-run",
+      "given": "a silent run the supervisor started",
+      "when": "`hexa supervise run --dry-run` runs a pass",
+      "then": "it reports that it would stop the run and sends no signal"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "The fingerprint ignores only the volatile parts it names",
+      "given": "any gate tail T and any outcome code O, and T' made from T by replacing every timestamp, duration, hex id of 7 or more characters, temp-directory path and port number with another of the same kind",
+      "when": "`failure_fingerprint(O, T)` and `failure_fingerprint(O, T')` are called",
+      "then": "they are equal, and changing any other character of T, or O, changes the result"
+    }
+  ]
+}

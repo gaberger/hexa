@@ -6,7 +6,7 @@
 > [`ARCHITECTURE.md`](../../ARCHITECTURE.md); for *why* a decision was made,
 > read the ADR itself.
 
-**100 ADRs** across 1 epochs.
+**101 ADRs** across 1 epochs.
 
 ## Epoch: `single-agent` — **current**
 
@@ -14,6 +14,7 @@ _One gateway-mediated agent loop; code-graph context as the differentiator_
 
 | ADR | Status | Title | Superseded-By |
 |-----|--------|-------|---------------|
+| ADR-2612021108 | proposed | ADR-2612021108: hexa watches its runs for silence and repetition, hands the person only the decisions, and counts every failure it parks |  |
 | ADR-2612011643 | accepted | ADR-2612011643: hexa states the work precisely enough for a runner to drive it: decisions with kinds, state that follows the session, a person on acceptance, tasks that close, and a plan built from the ADR |  |
 | ADR-2611300700 | accepted | ADR-2611300700: An agent run is measured by its turns and its cache, capped, and kept cache-safe where hexa runs the loop |  |
 | ADR-2611302215 | accepted | ADR-2611302215: A passing gate holds the board to it, and `hexa adr gates --record-built` writes the line |  |
