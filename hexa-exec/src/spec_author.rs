@@ -13,7 +13,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use hexa_core::ports::spec::{coverage, numbered_decisions, Acceptance, Finding, Spec};
+use hexa_core::ports::adr_decisions::{decisions_of, status_of, title_id, DecisionRef};
+use hexa_core::ports::spec::{coverage, Acceptance, Finding, Spec};
 use sha2::{Digest, Sha256};
 
 pub use crate::test_exec::{TestRun, NOT_PROVEN_HERE};
@@ -248,8 +249,10 @@ fn keep_answer(adr: &str, part: usize, answer: &str) -> Option<PathBuf> {
 const AUTHOR: &str = "You are the spec author. Turn an architecture decision record into behaviour: \
 given / when / then scenarios a person can read and a test can check. You are given the ADR and the \
 port and domain signatures it names, and nothing else; you have not seen and must not guess at any \
-implementation. Every numbered decision (§n) needs at least one `example` scenario and at least one \
-`negative` scenario (what the decision must refuse). Every decision you list as `universal` also needs \
+implementation. Every behaviour decision (§n) you are listed needs at least one `example` scenario and at least one \
+`negative` scenario (what the decision must refuse). A decision whose bold lead ends with `(process)` or \
+`(constraint)` is prose, not behaviour: it is not listed, and you write no scenario for it. Every scenario's \
+`when` names a route, verb, tool or port the ADR names in backquotes. Every decision you list as `universal` also needs \
 at least one `property` scenario (the rule, stated over all inputs). Cite decisions as \"§n\". Answer with one JSON \
 object and nothing else.";
 
@@ -272,17 +275,19 @@ pub async fn draft(
 ) -> Result<Drafted, String> {
     refuse_an_agent(model)?;
     let text = adr_text(root, adr_id)?;
-    let decisions = numbered_decisions(&text);
+    // Only behaviour decisions are given to the author (ADR-2612011643 §1).
+    let read: Vec<DecisionRef> = decisions_read(&text).into_iter().filter(DecisionRef::is_behaviour).collect();
+    let decisions: Vec<String> = read.iter().map(|d| d.section.clone()).collect();
     let given = given_files(root, &text);
     let user = format!(
         "The ADR, {adr_id}:\n\n{text}\n\nThe port and domain files it names:\n\n{}\n\
-         Its numbered decisions: {}.\n\nAnswer with:\n\
+         Its behaviour decisions, the only ones to write scenarios for: {}.\n\nAnswer with:\n\
          {{\"adr\":\"{adr_id}\",\"feature\":\"<short name>\",\"description\":\"<one line>\",\
          \"universal\":[\"§n\" for each decision that states a rule over all inputs],\
          \"specs\":[{{\"id\":\"S01\",\"decision\":[\"§1\"],\"kind\":\"example|negative|property\",\
          \"description\":\"…\",\"given\":\"…\",\"when\":\"…\",\"then\":\"…\"}}]}}",
         given_block(root, &given),
-        decisions.join(", ")
+        decision_outline(&read)
     );
     let reply = hexa_infer::complete::complete_text_fresh_with(backends, model, AUTHOR, &user, 8000).await?;
     let mut spec: Spec = parse_draft(&block(&reply), adr_id).map_err(|e| format!("the author's reply is not a spec: {e}"))?;
@@ -292,6 +297,29 @@ pub async fn draft(
     spec = spec.accepted_content();
     let findings = coverage(adr_id, &decisions, &spec);
     Ok(Drafted { spec, findings, given })
+}
+
+/// The ADR's numbered decisions as the author reads them, each with the
+/// files it names (ADR-2611291407 §4).
+pub fn decisions_read(adr_text: &str) -> Vec<DecisionRef> {
+    decisions_of(&title_id(adr_text), &status_of(adr_text), adr_text)
+}
+
+/// The decisions as the author's prompt lists them: `§1`, or `§2 (names
+/// `a/b.rs`, `c/d.rs`)` when the decision names files.
+fn decision_outline(decisions: &[DecisionRef]) -> String {
+    decisions
+        .iter()
+        .map(|d| {
+            if d.paths.is_empty() {
+                d.section.clone()
+            } else {
+                let named: Vec<String> = d.paths.iter().map(|p| format!("`{p}`")).collect();
+                format!("{} (names {})", d.section, named.join(", "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The author's reply as a spec: a whole spec object, or the bare list of

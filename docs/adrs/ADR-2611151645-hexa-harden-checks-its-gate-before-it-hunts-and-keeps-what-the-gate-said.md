@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-11-15
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** Two `hexa harden` runs on kairos (`src/usecases/worker.rs`, then `src/domain/passkey.rs`) spent 10m41s and 15m36s of inference on 10 confirmed-real findings. Every fix "did not pass the gate" and was reverted, and the final gate, run on the reverted tree, failed too, so the gate was red whatever the fixes did. Nothing says why: `run_evidence` returns the gate's output, and `harden` discards it (`let (passed, _) = …`). The same gate passes in 15 seconds on a clean `main` afterwards, so what made it red at the time is unknown. A run that cannot say whether its gate was ever green cannot judge a fix.
 
 ## Context

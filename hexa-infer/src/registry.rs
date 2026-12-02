@@ -59,6 +59,14 @@ fn load_from(path: &std::path::Path) -> Vec<Endpoint> {
     entries.iter().filter_map(endpoint_from_json).collect()
 }
 
+/// `inference.canary.url_template` in the registry file (ADR-2611291408 §1),
+/// for a person who keeps it with their endpoints rather than in a project.
+pub fn canary_template() -> Option<String> {
+    let text = std::fs::read_to_string(registry_path()).ok()?;
+    let root: serde_json::Value = serde_json::from_str(&text).ok()?;
+    hexa_core::ports::canary::template_in(&root)
+}
+
 /// The operator's prices for `model`: the `rates` object on the endpoint
 /// that serves it, in dollars per million tokens (ADR-2611300700 §2):
 ///

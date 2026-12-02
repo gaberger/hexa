@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** `hexa harden hexa-infer/src/discover.rs` returned in two seconds with `4 lenses → 0 candidates → ✓ 0 confirmed real → 0 fixed (gate-passed)`. Nothing was reviewed. Every one of the four agents had received `You've hit your monthly spend limit.` and the harness read that as a clean file.
 

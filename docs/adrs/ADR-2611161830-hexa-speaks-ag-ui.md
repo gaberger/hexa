@@ -95,3 +95,11 @@ On 96b64b5 it was 8 failed and 2 passed; with the fix, 10 pass.
 
 - AG-UI draft specification: https://docs.ag-ui.com/spec/draft (schema: `/spec/draft/schema.json`; transports: `/spec/draft/basic/transports`; lifecycle: `/spec/draft/events/lifecycle`).
 - ADR-2611161800: a plan ends on main. `finish` and `do gate` are this ADR's first producers.
+
+## Addendum, 2026-12-01: slices 3 and 4 are built
+
+- **Steps (§3).** `loop stage done` opens `gate` around its gate run and `close-out` around closing the ADR and checking off the close-out. harden and build report every phase (`baseline`, `hunt`, `verify`, `fix`, `batch`, `gate`, `diverge`, `red-team`, `synthesize`, the build agent) as a step, closed by the phase itself, or by its drop on an early return. build's own `build` phase is the step `build agent`, so it never reopens the verb's step.
+- **Subagents (§6).** Every agent harden and build start is a subagent named for what it is: each lens, each verifier, each fixer, each design and critique, the architect and the builder. It ends `SUBAGENT_FINISHED` when it answered and `SUBAGENT_ERROR` with why when it did not. One dropped before its answer is reported failed, so none is left open.
+- **Usage (§7).** The terminal event carries `usage`: the spend ledger's call rows this process wrote since the run opened (each row now records its `pid`), one `TokenUsage` per model. The ledger's input count leaves the cache out, so the input total adds cache reads and writes back in and reports them as `cachedInputTokens` and `cacheWriteInputTokens`. A run that spent nothing sends no `usage`. The provider is not named, because only `hexa-infer` may name one.
+- Red at `b69ef3b`, green at `27178e0`. **Gate:** `cargo test -p hexa-cli --test agui_steps_subagents_usage`.
+- **Still open:** this ADR's spec is accepted but its 20 scenarios have no generated tests; `hexa spec tests ADR-2611161830` is the step, and it needs a model.

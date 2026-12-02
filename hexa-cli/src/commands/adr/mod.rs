@@ -93,6 +93,11 @@ pub enum AdrAction {
         /// List each ADR's gate without running it
         #[arg(long)]
         dry_run: bool,
+        /// Write a `**Built:**` line into each phase-less ADR whose gate
+        /// passes but which the board reads as not built (ADR-2611302215 §4).
+        /// Commits nothing; refuses on a dirty tree and with --ci
+        #[arg(long)]
+        record_built: bool,
     },
     /// Show the ADR schema, template, and next available number
     Schema,
@@ -142,13 +147,20 @@ pub enum AdrAction {
         #[arg(long = "stub-orphans")]
         stub_orphans: bool,
     },
-    /// Set an ADR to Accepted (the decision is approved).
+    /// Set an ADR to Accepted (the decision is approved). The note under the
+    /// status names the person (HEXA_PERSON, else `git config hexa.person`),
+    /// who recorded it (git user.name) and through what (claude-code,
+    /// terminal or other); refused with `person_unknown` when no person is
+    /// named (ADR-2612011643 §4)
     Accept {
         /// ADR id (e.g. ADR-2026-06-05-1200 or 2606051200)
         adr_id: String,
-        /// Why: one line, recorded under the status. Required — a placeholder would record a decision nobody explained.
+        /// Why: one line, recorded under the status with the person. Required — a placeholder would record a decision nobody explained.
         #[arg(long, short)]
         rationale: String,
+        /// Who accepts; defaults to HEXA_PERSON, then `git config hexa.person` (ADR-2612011643 §4)
+        #[arg(long)]
+        by: Option<String>,
     },
     /// Set an ADR to Completed — GATED on its workplan being reconciled done.
     ///
@@ -211,9 +223,12 @@ pub async fn run(action: AdrAction) -> anyhow::Result<()> {
             features::run(features::Options { json, text, md, check, state, adr, all, strict }).await
         }
         AdrAction::List => list().await,
-        AdrAction::Gates { ci, dry_run } => run_gates(ci, dry_run).await,
+        AdrAction::Gates { ci, dry_run, record_built } => run_gates(ci, dry_run, record_built).await,
         AdrAction::Board { json, text, html, also, product, strict } => board::run(json, text, html, also, product, strict).await,
-        AdrAction::Accept { adr_id, rationale } => set_adr_status(&adr_id, "Accepted", None, &rationale).await,
+        AdrAction::Accept { adr_id, rationale, by } => {
+            accept_adr(&adr_id, &rationale, by.as_deref()).await?;
+            remember_accepted(&adr_id)
+        }
         AdrAction::Complete { adr_id, rationale, force } => complete_adr(&adr_id, &rationale, force).await,
         AdrAction::Supersede { adr_id, by, rationale } => supersede_adr(&adr_id, &by, &rationale).await,
         AdrAction::Status { json } => status(json).await,
@@ -289,6 +304,60 @@ fn find_adr_file(adr_id: &str) -> anyhow::Result<PathBuf> {
     }
 }
 
+/// The canonical id of the ADR `adr_id` names, when exactly one file under
+/// `docs/adrs/` carries it; the reason otherwise. What a citation outside the
+/// ADR verbs (a lesson's `--adr`) checks before it is recorded.
+pub(crate) fn resolve_adr_id(adr_id: &str) -> anyhow::Result<String> {
+    let path = find_adr_file(adr_id)?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    Ok(adr_id_of_file(name).unwrap_or_else(|| canonical_adr_id(adr_id)))
+}
+
+/// The memory line an accepted ADR leaves (ADR-2609151930 §3): its title,
+/// its `## Decision` section, its gate and the commit it was accepted at, as
+/// one JSON object. Pure: `head` is the commit, read by the caller.
+fn accepted_memory_value(path: &Path, content: &str, head: &str) -> String {
+    let title = extract_title(path, content);
+    let title = match title.split_once(": ") {
+        Some((id, rest)) if id.to_ascii_uppercase().starts_with("ADR-") => rest.to_string(),
+        _ => title,
+    };
+    let decision = content
+        .split_once("\n## Decision")
+        .map(|(_, after)| after.split_once('\n').map(|(_, body)| body).unwrap_or(""))
+        .map(|body| body.split("\n## ").next().unwrap_or(body).trim().to_string())
+        .unwrap_or_default();
+    serde_json::json!({
+        "title": title,
+        "decision": decision,
+        "gate": gate_command(content).unwrap_or_default(),
+        "commit": head,
+    })
+    .to_string()
+}
+
+/// Store `adr:<id>` in project memory for an ADR just accepted. A later
+/// accept of the same id replaces the line; memory reads newest-wins.
+fn remember_accepted(adr_id: &str) -> anyhow::Result<()> {
+    let path = find_adr_file(adr_id)?;
+    let content = std::fs::read_to_string(&path)?;
+    let id = resolve_adr_id(adr_id)?;
+    let head = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let key = format!("adr:{id}");
+    use hexa_exec::ports::MemoryStore as _;
+    hexa_exec::memory()
+        .put(hexa_exec::ports::MemoryScope::Project, &key, &accepted_memory_value(&path, &content, &head))
+        .map_err(|e| anyhow::anyhow!(e))?;
+    println!("  {} {} (project memory)", "\u{2192}".dimmed(), key);
+    Ok(())
+}
+
 /// Write `text` to `path` through a temporary file in the same directory and
 /// a rename, so a reader or a crash never sees half an ADR. The temporary
 /// name does not end in `.md`, so nothing scanning the ledger counts it.
@@ -352,6 +421,36 @@ pub(crate) async fn set_adr_status(
     superseded_by: Option<&str>,
     rationale: &str,
 ) -> anyhow::Result<()> {
+    transition(adr_id, new_status, superseded_by, rationale, None)
+}
+
+/// `hexa adr accept <ADR> --rationale <why>` (ADR-2612011643 §4): a person
+/// accepts, and the note under the status gives the reason and names them,
+/// who recorded it and through what. Refused, before anything is written,
+/// for a blank reason, and with `person_unknown` when neither HEXA_PERSON nor
+/// `git config hexa.person` names a person.
+async fn accept_adr(adr_id: &str, rationale: &str, by: Option<&str>) -> anyhow::Result<()> {
+    let rationale = rationale.trim();
+    if rationale.is_empty() {
+        anyhow::bail!("give the reason: --rationale \"<why {adr_id} is Accepted>\" — it is recorded under the status");
+    }
+    let root = std::env::current_dir()?;
+    let Some(who) = crate::commands::spec_ledger::acceptance_by(&root, by)? else {
+        crate::commands::spec_ledger::refuse_person_unknown(&format!("hexa adr accept {adr_id} --rationale \"<why>\""))
+    };
+    let note = format!("{rationale} ({})", who.words());
+    transition(adr_id, "Accepted", None, &note, Some(&who.to_json()))
+}
+
+/// The transition behind `set_adr_status` and `accept_adr`. `accepted` is the
+/// acceptance record, printed as JSON when stdout is not a terminal.
+fn transition(
+    adr_id: &str,
+    new_status: &str,
+    superseded_by: Option<&str>,
+    rationale: &str,
+    accepted: Option<&serde_json::Value>,
+) -> anyhow::Result<()> {
     let path = find_adr_file(adr_id)?;
     let content = std::fs::read_to_string(&path)?;
     let old = parse_adr_status(&content).to_string();
@@ -378,6 +477,12 @@ pub(crate) async fn set_adr_status(
     }
     println!("  {} (recorded under the status)", rationale.dimmed());
     println!("  {} file updated (uncommitted — commit to record the transition in history)", "\u{2192}".dimmed());
+    if let Some(record) = accepted {
+        use std::io::IsTerminal;
+        if !std::io::stdout().is_terminal() {
+            println!("{}", serde_json::json!({ "ok": true, "adr": canonical_adr_id(adr_id), "file": id, "status": new_status, "accepted": record }));
+        }
+    }
     Ok(())
 }
 
@@ -2306,7 +2411,13 @@ pub(crate) fn failure_tail(out: &str, n: usize) -> String {
     if lines.len() < n {
         return out.to_string();
     }
-    let mut tail = lines[lines.len() - n..].join("\n");
+    let cut = lines.len() - n;
+    // The lines above the tail that name a failure come first, so a long
+    // run's verdict says what failed and not only what passed after it.
+    let named = |l: &&&str| l.contains('\u{2717}') || l.contains(" FAILED") || l.contains("panicked at");
+    let mut kept: Vec<&str> = lines[..cut].iter().filter(named).take(20).copied().collect();
+    kept.extend_from_slice(&lines[cut..]);
+    let mut tail = kept.join("\n");
     tail.push('\n');
     tail
 }
@@ -2398,8 +2509,22 @@ pub(crate) fn gate_path(home: Option<&Path>, current: &str, exists: &dyn Fn(&Pat
 /// Every gate runs with `HEXA_NO_SKIP=1`, so a test that would skip for want
 /// of a toolchain says so instead of passing (ADR-2610221540 §8). Such a gate
 /// is *not proven here*: reported always, and a failure under `ci`.
-async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
+///
+/// A gate that passes is held to the board: an accepted ADR the board reads
+/// as not built fails unless `adr.partial` declares what is missing, and
+/// `record_built` writes the `**Built:**` line instead (ADR-2611302215).
+async fn run_gates(ci: bool, dry_run: bool, record_built: bool) -> anyhow::Result<()> {
     use colored::Colorize;
+    // Refused before any gate runs (ADR-2611302215 §4): CI writes nothing, and
+    // the commit a line names must be the tree the gates ran on.
+    let stamp = if record_built {
+        if ci {
+            anyhow::bail!("record-in-ci: `--record-built` writes ADRs, and CI writes nothing; run it locally and commit the lines");
+        }
+        Some(record_stamp()?)
+    } else {
+        None
+    };
     let dir = std::path::Path::new("docs/adrs");
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
         .map_err(|e| anyhow::anyhow!("no docs/adrs/: {e}"))?
@@ -2442,17 +2567,27 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
         println!("\n  {with} with a gate · {without} without a gate (not run)");
         return Ok(());
     }
-    use hexa_core::ports::gate_ledger::{declaration_errors, judge, Outcome, Verdict};
+    use hexa_core::ports::adr_board::analyze;
+    use hexa_core::ports::gate_ledger::{
+        built_line, declaration_errors, hold_to_board, judge, partial_errors, with_built_line, Outcome, State, Verdict,
+    };
     let unbuilt = read_unbuilt(&root);
+    let partial = read_partial(&root);
+    let line = stamp.as_ref().map(|(date, commit)| built_line(date, commit));
     let unconfined = read_unconfined(&root);
     let mut gated = std::collections::BTreeMap::new();
+    let mut built = std::collections::BTreeMap::new();
     let (mut passed, mut failed, mut unrunnable, mut here, mut none, mut unproven, mut declared) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut partly, mut written) = (0, Vec::new());
     for f in &files {
         let name = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let id = adr_id(&name);
         let text = std::fs::read_to_string(f).unwrap_or_default();
         let gate = gate_command(&text);
         gated.insert(id.clone(), gate.is_some());
+        let status = parse_adr_status(&text).to_string();
+        let state = analyze(&status, &text).state;
+        built.insert(id.clone(), state == State::Built);
         // What the gate established, and the words that say so.
         let (outcome, said, tail) = match gate {
             None => (Outcome::NoGate, String::new(), String::new()),
@@ -2481,7 +2616,28 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
                 }
             }
         };
-        match judge(&id, &outcome, &unbuilt, ci) {
+        let judged = judge(&id, &outcome, &unbuilt, ci);
+        let held = judged == Verdict::Passed;
+        let mut verdict = hold_to_board(&id, judged, &status, state, &partial);
+        // `--record-built`: a passing gate the board does not read as built
+        // gets its line, and is then judged as the board reads it after.
+        if let (Some(line), true, Verdict::Fails(_)) = (&line, held, &verdict) {
+            match with_built_line(&text, line) {
+                Some(out) => {
+                    std::fs::write(f, out).map_err(|e| anyhow::anyhow!("cannot write {}: {e}", f.display()))?;
+                    written.push(f.display().to_string());
+                    built.insert(id.clone(), true);
+                    println!("  {} {} — wrote its **Built:** line: {}", "\u{270e}".green(), name, f.display());
+                    verdict = Verdict::Passed;
+                }
+                None => println!(
+                    "  {} {} — not written: it has `## Phases` (say which phase the gate proved), no **Date:** line, or a **Built:** line already",
+                    "\u{2717}".red(),
+                    name
+                ),
+            }
+        }
+        match verdict {
             Verdict::Passed => {
                 passed += 1;
                 println!("  {} {}", "\u{2713}".green(), name);
@@ -2515,6 +2671,10 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
                 none += 1;
                 println!("  {} {} — records no gate", "\u{25cb}".dimmed(), name);
             }
+            Verdict::Partial { reason } => {
+                partly += 1;
+                println!("  {} {} — partial (declared): {}", "\u{25d0}".yellow(), name, reason);
+            }
         }
     }
     let declaration = declaration_errors(&unbuilt, &gated);
@@ -2525,11 +2685,24 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
     for e in &declaration {
         println!("  {} {}", "\u{2717}".red(), e);
     }
+    let partial_wrong = partial_errors(&partial, &unbuilt, &gated, &built);
+    for e in &partial_wrong {
+        println!("  {} {}", "\u{2717}".red(), e);
+    }
+    // Printed only when there is one, so a tree declaring nothing reads as it
+    // did before (ADR-2611302215 §5).
+    let partly_note = if partly > 0 { format!(" · {partly} partial (declared)") } else { String::new() };
     println!(
-        "\n  {passed} passed · {failed} failed · {unrunnable} unrunnable · {here} cannot run here · {unproven} not proven here · {declared} unbuilt (declared) · {none} without a gate"
+        "\n  {passed} passed · {failed} failed · {unrunnable} unrunnable · {here} cannot run here · {unproven} not proven here · {declared} unbuilt (declared){partly_note} · {none} without a gate"
     );
+    if !written.is_empty() {
+        println!("  wrote {} **Built:** line(s), committed nothing:", written.len());
+        for w in &written {
+            println!("    {w}");
+        }
+    }
     let unproven_fails = if ci { unproven } else { 0 };
-    if failed + unrunnable + here + unproven_fails + declaration.len() + unconfined_wrong.len() > 0 {
+    if failed + unrunnable + here + unproven_fails + declaration.len() + partial_wrong.len() + unconfined_wrong.len() > 0 {
         let mut parts = Vec::new();
         if unproven_fails > 0 {
             parts.push(format!("{unproven_fails} not proven here (--ci)"));
@@ -2545,6 +2718,9 @@ async fn run_gates(ci: bool, dry_run: bool) -> anyhow::Result<()> {
         }
         if !declaration.is_empty() {
             parts.push(format!("{} wrong in adr.unbuilt", declaration.len()));
+        }
+        if !partial_wrong.is_empty() {
+            parts.push(format!("{} wrong in adr.partial", partial_wrong.len()));
         }
         if !unconfined_wrong.is_empty() {
             parts.push(format!("{} wrong in adr.unconfined", unconfined_wrong.len()));
@@ -2562,12 +2738,43 @@ fn adr_id(stem: &str) -> String {
 /// `.hexa/project.json → adr.unbuilt` (ADR-2610271110 §1). None declared
 /// when the file or the key is absent.
 fn read_unbuilt(root: &std::path::Path) -> hexa_core::ports::gate_ledger::Unbuilt {
+    read_adr_map(root, "unbuilt")
+}
+
+/// `.hexa/project.json → adr.partial` (ADR-2611302215 §2). None declared
+/// when the file or the key is absent.
+fn read_partial(root: &std::path::Path) -> hexa_core::ports::gate_ledger::Partial {
+    read_adr_map(root, "partial")
+}
+
+/// An `adr.<key>` object of ADR id → one-line string from `.hexa/project.json`.
+fn read_adr_map(root: &std::path::Path, key: &str) -> std::collections::BTreeMap<String, String> {
     std::fs::read_to_string(root.join(".hexa/project.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("adr")?.get("unbuilt")?.as_object().cloned())
+        .and_then(|v| v.get("adr")?.get(key)?.as_object().cloned())
         .map(|m| m.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect())
         .unwrap_or_default()
+}
+
+/// Today in UTC and HEAD's 7-character id, for `--record-built`, after
+/// checking that no tracked file differs from HEAD (ADR-2611302215 §4).
+fn record_stamp() -> anyhow::Result<(String, String)> {
+    let git = |args: &[&str]| std::process::Command::new("git").args(args).output();
+    let head = git(&["rev-parse", "--short=7", "HEAD"]).map_err(|e| anyhow::anyhow!("cannot run git: {e}"))?;
+    if !head.status.success() {
+        anyhow::bail!("record-built: no commit to name (HEAD does not resolve here)");
+    }
+    let commit = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    let changed = git(&["status", "--porcelain", "--untracked-files=no"])
+        .map_err(|e| anyhow::anyhow!("cannot run git: {e}"))?;
+    let changed = String::from_utf8_lossy(&changed.stdout).trim().to_string();
+    if !changed.is_empty() {
+        anyhow::bail!(
+            "dirty-tree: tracked files differ from HEAD, so `{commit}` would not be the tree the gates ran on; commit or stash first:\n{changed}"
+        );
+    }
+    Ok((chrono::Utc::now().format("%Y-%m-%d").to_string(), commit))
 }
 
 /// `.hexa/project.json → adr.unconfined`: ADR id → why its gate runs with
@@ -2787,6 +2994,24 @@ mod adr_gates_classify {
             other => panic!("expected Failed, got {other:?}"),
         }
         assert_eq!(failure_tail("a\nb\n", 10), "a\nb\n");
+    }
+
+    /// A failed gate's tail names what failed, even when the lines that say
+    /// so scrolled above the last ten: a spec's scenario list prints each
+    /// failure first and its passes after, and CI showed only the passes.
+    #[test]
+    fn a_failure_tail_keeps_the_lines_that_name_a_failure() {
+        let mut out: String = (1..=4).map(|i| format!("  ok S{i}\n")).collect();
+        out.push_str("  \u{2717} ADR-x S5 failed \u{2014} tests/s.rs::s5\n");
+        out.push_str("test s5 ... FAILED\n");
+        out.push_str("thread 's5' panicked at tests/s.rs:9:5:\n");
+        out.extend((6..=30).map(|i| format!("  ok S{i}\n")));
+        let tail = failure_tail(&out, 10);
+        assert!(tail.contains("S5 failed"), "{tail}");
+        assert!(tail.contains("test s5 ... FAILED"), "{tail}");
+        assert!(tail.contains("panicked at tests/s.rs:9:5"), "{tail}");
+        assert!(tail.trim_end().ends_with("ok S30"), "{tail}");
+        assert!(!tail.contains("ok S4\n"), "only the naming lines come from above the tail: {tail}");
     }
 
     #[test]

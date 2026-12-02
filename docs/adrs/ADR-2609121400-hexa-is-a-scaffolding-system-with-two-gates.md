@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-12
+**Built:** decisions 1 to 7, across the 26.9 to 26.11 releases. The gate below was recorded on 2026-12-01 from the tests that already held them; at `ad6467a` it runs 52 tests, all passing. Decision 6 is held by the `no-model-name-outside-inference` rule in `.hexa/ADR-rules.toml`, which `hexa analyze .` runs, not by this gate.
 **Epoch:** hexa
 **Drivers:** This is the first decision in the ledger. It records what hexa is, so that every later decision has something to be measured against.
 
@@ -89,3 +90,7 @@ and Go where they pass TypeScript. That trade is the point.
 **Neutral.** The code generation is a frontier model. hexa contributes the
 floor, the gates, the grade and the adversarial pass. It does not do the
 writing.
+
+## Gate
+
+`cargo test -p hexa-cli --test scaffold_is_executable --test hexa_grades_itself_by_ratchet --test shipped_docs_name_real_verbs && cargo test -p hexa-analysis --test unused_ports_per_language --test rust_only_detectors_declare_language --test circular_deps_per_language --test dead_exports_per_language --test orphan_per_language`: each scaffold passes its own test command at once and is byte-identical on a second run, and its rules fire (decisions 1, 2 and 5); hexa's own boundary violations are exactly the known ones, which is none (decisions 3 and 7); every detector reads each of the three languages or declares that it does not (decision 4); and every `hexa` command in the shipped documents resolves (Verification).

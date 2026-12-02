@@ -7,6 +7,7 @@ date: 2026-10-14
 
 **Status:** Accepted
 **Date:** 2026-10-14
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** weave agents ran hexa v26.10.0 on 2026-10-14 and hit four faults. `hexa do run --model claude-opus-5-5` reported "loop ended with no edit" and committed nothing, while the edit was already on disk and the evidence passed by hand (runs `2026-10-14T16:49:39.646448517+00:00#1`, `…16:50:47.465767681…#1`, `…19:58:24.963946966…#1`, `…21:04:09.301249276…#1` in `~/.hexa/agent-runs.jsonl`, and five more on the same day). `hexa do run` without `--model` refused with "no model configured" in a project with no config. `hexa harden` confirmed 15 bugs, committed one, and left the rest in the tree. On `src/domain/log-chain.ts` it said "1 fixed" while its single commit changed code for four findings. And `hexa harden` takes no `--model` where `hexa do run` does.
 
 ## Context

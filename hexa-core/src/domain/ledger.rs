@@ -80,6 +80,18 @@ impl TaskStatus {
     }
 }
 
+impl Task {
+    /// The outcome of a task with no gate, closed on a commit the remote
+    /// holds (ADR-2612011643 §5).
+    pub const DONE_UNCOUNTED: &'static str = "done (uncounted)";
+
+
+    /// Whether the task was registered with a gate that is not blank.
+    pub fn has_gate(&self) -> bool {
+        self.gate.as_deref().is_some_and(|g| !g.trim().is_empty())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
@@ -97,9 +109,18 @@ pub struct Task {
     pub status: TaskStatus,
     /// The run record id (`~/.hexa/runs/<id>.json`).
     pub run: Option<String>,
-    /// `passed|failed|killed` once reported.
+    /// How the task ended, as a label that carries its evidence
+    /// (ADR-2612011643 §5): `passed (<n> passed)` when its gate ran and
+    /// counted `n` tests, `done (uncounted)` for a task with no gate closed on
+    /// a pushed commit, `failed` or `killed`. A task closed by the
+    /// SubagentStop hook says `passed` or `failed`. `None` while active and
+    /// for a released task, whose `status` says `released`.
     #[serde(default)]
     pub outcome: Option<String>,
+    /// How many tests a `passed` close counted (ADR-2612011643 §5); the outcome itself stays
+    /// `passed`, as the run record's does (ADR-2611051850 §1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests_passed: Option<u64>,
     #[serde(default)]
     pub commit: Option<String>,
     #[serde(default)]
@@ -139,6 +160,26 @@ impl Ledger {
     /// The active task registered with this owner label.
     pub fn active_for_owner(&self, owner: &str) -> Option<&Task> {
         self.active().find(|t| t.owner.as_deref() == Some(owner))
+    }
+
+    /// The task `--task <name>` names (ADR-2612011643 §5). A name can be
+    /// reused once its task has ended, so the one active task of that name
+    /// wins; with none active, the one of that name updated last, so a second
+    /// report of it is refused as already closed rather than as unknown.
+    /// `Ok(None)`: no task has the name. `Err`: the ids of the several active
+    /// tasks that share it.
+    pub fn named(&self, name: &str) -> Result<Option<&Task>, Vec<String>> {
+        let active: Vec<&Task> = self.active().filter(|t| t.name == name).collect();
+        match active.as_slice() {
+            [one] => return Ok(Some(one)),
+            [] => {}
+            many => return Err(many.iter().map(|t| t.id.clone()).collect()),
+        }
+        Ok(self
+            .tasks
+            .iter()
+            .filter(|t| t.name == name)
+            .max_by(|a, b| a.updated.cmp(&b.updated)))
     }
 }
 
@@ -324,6 +365,7 @@ mod tests {
             status: TaskStatus::Claimed,
             run: None,
             outcome: None,
+            tests_passed: None,
             commit: None,
             note: None,
             created: "x".into(),
@@ -489,6 +531,44 @@ mod tests {
             find_overlap(&l, &want).is_none(),
             "a finished task holds no lease"
         );
+    }
+
+    #[test]
+    fn a_name_resolves_to_its_active_task_else_the_last_one_updated() {
+        let mut l = Ledger::default();
+        assert_eq!(l.named("one"), Ok(None));
+        let mut old = task(&["src/a"]);
+        old.id = "old".into();
+        old.status = TaskStatus::Done;
+        old.updated = "2026-12-01T10:00:00Z".into();
+        let mut older = old.clone();
+        older.id = "older".into();
+        older.updated = "2026-12-01T09:00:00Z".into();
+        l.tasks.push(old);
+        l.tasks.push(older);
+        assert_eq!(l.named("one").unwrap().map(|t| t.id.as_str()), Some("old"));
+        let mut live = task(&["src/b"]);
+        live.id = "live".into();
+        l.tasks.push(live.clone());
+        assert_eq!(l.named("one").unwrap().map(|t| t.id.as_str()), Some("live"));
+        live.id = "live2".into();
+        l.tasks.push(live);
+        assert_eq!(
+            l.named("one").unwrap_err(),
+            vec!["live".to_string(), "live2".to_string()]
+        );
+        assert_eq!(l.named("two"), Ok(None));
+    }
+
+    #[test]
+    fn outcome_labels_carry_their_evidence_and_a_blank_gate_is_no_gate() {
+        assert_eq!(Task::DONE_UNCOUNTED, "done (uncounted)");
+        let mut t = task(&["src/a"]);
+        assert!(!t.has_gate());
+        t.gate = Some("  ".into());
+        assert!(!t.has_gate());
+        t.gate = Some("true".into());
+        assert!(t.has_gate());
     }
 
     #[test]

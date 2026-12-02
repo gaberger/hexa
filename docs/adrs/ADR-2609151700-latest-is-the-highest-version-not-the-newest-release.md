@@ -13,6 +13,7 @@ modules: []
 
 **Status:** Accepted
 **Date:** 2026-09-15
+**Built:** decisions 1 to 3 on 2026-09-15, `2b9917e`, through `hexa do run`: `parse_version`, `newest_release_tag` and the downgrade guard in `hexa-cli/src/commands/update.rs`, and `make_latest` on the release step in `.github/workflows/release.yml`. The gate below was recorded on 2026-12-01; at `ad6467a` it runs 4 tests, all passing.
 **Drivers:** Tags v26.9.10 and v26.9.11 were pushed in one command. Both release workflows ran; the v26.9.10 one finished second and became GitHub's "latest". `hexa self-update` on any machine would have installed v26.9.10 over v26.9.11.
 
 ## Context
@@ -66,3 +67,7 @@ string inequality, and the downgrade would have installed cleanly.
 - ADR-2026-04-08-0929 — self-update.
 - ADR-2609151100 — a lifecycle event is not a run; the fix this release carries.
 - ADR-2609132122 — a recorded gate is run or it is prose.
+
+## Gate
+
+`cargo test -p hexa-cli --lib latest_release_tests`: the highest parsed `vX.Y.Z` wins over creation order, drafts and prereleases are skipped, and an unnamed update never moves backwards (decisions 1 and 2). Decision 3 is the `make_latest` line in `.github/workflows/release.yml`, which no test runs.

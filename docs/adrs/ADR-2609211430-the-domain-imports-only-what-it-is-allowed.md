@@ -7,6 +7,7 @@ date: 2026-09-21
 
 **Status:** Accepted
 **Date:** 2026-09-21
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** The dependency rule is checked edge by edge between layers, so an import that leaves the project entirely is invisible to it. A domain file that imports `sqlx` scores A+. The rules file can approximate a check, but an error-severity rule violation does not move the grade, so `hexa analyze --grade A` and `hexa scaffold --grade A` both pass with the error present. Reproduced on `main` at `1abe882` (below).
 
 ## Context

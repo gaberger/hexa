@@ -1,0 +1,600 @@
+{
+  "adr": "ADR-2612011643",
+  "feature": "hexa states the work precisely enough for a runner to drive it",
+  "description": "Decision kinds limit scenarios to behaviour, session state follows the session's worktree, status separates sessions, acceptance records a person, tasks close with the evidence they have, plan tasks are added through a verb, and plan ready states the pool, all agent-first.",
+  "universal": [
+    "§1",
+    "§2",
+    "§3",
+    "§4",
+    "§5",
+    "§6",
+    "§7",
+    "§8"
+  ],
+  "accepted": {
+    "by": "Gary Berger",
+    "sha256": "bf08682fa5018f49f34c48e5c457b3b31679123b7c19cc6a426542ad3dfe2baa"
+  },
+  "sealed": {
+    "hexa-cli/tests/adr_2612011643_spec.rs": "02a0f3b712f1fc6d4e7a76a269e75cb0385565d736fe24bf709d1f40088178da"
+  },
+  "red": "094595b",
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "Tagged decisions are listed as prose and need no scenarios",
+      "given": "an ADR whose `## Decision` has §1 with an untagged bold lead, §2 whose bold lead ends with `(process)` and §3 whose bold lead ends with `(constraint)`, and a draft spec with one example and one negative citing §1 only",
+      "when": "`hexa spec check <ADR>` runs",
+      "then": "it passes, lists §2 and §3 as prose, and does not list either as uncovered",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s01_tagged_decisions_are_prose_and_need_no_scenarios"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "An untagged decision without coverage is still uncovered",
+      "given": "an ADR with untagged §1 and §2 and a draft spec whose scenarios cite only §1",
+      "when": "`hexa spec check <ADR>` runs",
+      "then": "it fails and reports §2 as uncovered, needing an example and a negative",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s02_untagged_decision_without_coverage_is_uncovered"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "spec drop removes a scenario from an unaccepted draft and records why",
+      "given": "an unaccepted draft spec for an ADR containing scenario S05",
+      "when": "`hexa spec drop <ADR> S05 --reason \"names no verb\"` runs",
+      "then": "S05 is no longer among the spec's scenarios and the spec records that S05 was dropped with reason \"names no verb\"",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s03_spec_drop_removes_scenario_and_records_reason"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "spec drop refuses on an accepted spec",
+      "given": "an accepted spec for an ADR containing scenario S05",
+      "when": "`hexa spec drop <ADR> S05 --reason x` runs",
+      "then": "it refuses with a `code`, a `hint` saying the accepted spec changes only through the ADR, and the spec is unchanged",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s04_spec_drop_refuses_on_accepted_spec"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "§1"
+      ],
+      "kind": "example",
+      "description": "Drafter warns on a scenario whose when names nothing the ADR names",
+      "given": "an ADR naming `hexa plan ready` in backquotes, and a drafted scenario whose `when` is \"the team reviews the results\"",
+      "when": "`hexa spec draft <ADR>` produces that scenario",
+      "then": "it emits a warning identifying that scenario as naming none of the ADR's routes, verbs, tools or ports",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s05_drafter_warns_on_scenario_naming_nothing"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "§1"
+      ],
+      "kind": "negative",
+      "description": "Drafter does not give the author tagged decisions",
+      "given": "an ADR with untagged §1 and `(process)`-tagged §2",
+      "when": "`hexa spec draft <ADR>` runs",
+      "then": "the decisions given to the author include §1 and do not include §2, and no drafted scenario cites §2",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s06_drafter_omits_tagged_decisions"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "§1"
+      ],
+      "kind": "property",
+      "description": "Coverage is required exactly for untagged decisions",
+      "given": "any ADR whose numbered decisions are any mix of untagged, `(process)` and `(constraint)` bold leads",
+      "when": "`hexa spec check <ADR>` runs on any draft",
+      "then": "a decision is reported uncovered only if it is untagged and lacks an example or a negative; every tagged decision is reported as prose and never as uncovered",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s07_coverage_required_exactly_for_untagged_decisions"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "Memory stored from the main checkout goes to the session's worktree",
+      "given": "session A has a loop recorded by `hexa loop adr` in worktree W of the repository",
+      "when": "session A runs `hexa memory store` from the main checkout",
+      "then": "the lesson is appended to W's `.hexa/memory.jsonl`, the main checkout's `.hexa/memory.jsonl` is unchanged, and the output says it wrote to W",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s08_memory_from_main_checkout_goes_to_session_worktree"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "§2"
+      ],
+      "kind": "example",
+      "description": "Loop index is shared through the git common dir",
+      "given": "session A runs `hexa loop adr` in worktree W",
+      "when": "`hexa status` runs from the main checkout of the same repository",
+      "then": "session A's loop is visible with worktree W",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s09_loop_index_shared_through_git_common_dir"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "No loop on the default branch: memory writes but warns",
+      "given": "a session with no recorded loop, running in the main checkout on the default branch",
+      "when": "`hexa memory store` runs",
+      "then": "the lesson is written to that checkout and the output warns that the lesson is on no branch",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_1::s10_no_loop_on_default_branch_memory_writes_and_warns"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "§2"
+      ],
+      "kind": "negative",
+      "description": "A pre-existing worktree loop file is not lost",
+      "given": "a loop recorded before this change only in worktree W's `.hexa/loop.json`",
+      "when": "the loop index is first read",
+      "then": "the loop is read from W and copied into the repository index, not reported as absent",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s11_pre_existing_worktree_loop_file_is_not_lost"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "§2"
+      ],
+      "kind": "property",
+      "description": "Session writes land in the session's work checkout",
+      "given": "any session and any checkout of the repository the shell is in",
+      "when": "the session writes loop or memory state",
+      "then": "the write goes to the worktree recorded in the session's loop if one exists, otherwise to the checkout the command ran in, and never to another checkout",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s12_session_writes_land_in_work_checkout"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "Status lists every loop with its details",
+      "given": "two sessions with loops in different worktrees",
+      "when": "`hexa status` runs",
+      "then": "`loop` lists both, each with session, worktree, ADR, stage, gate, checklist progress, age and whether its session is alive",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s13_status_lists_every_loop_with_details"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "next is this session's step, wherever its worktree is",
+      "given": "the current session has a loop in worktree W and the command runs from the main checkout",
+      "when": "`hexa status` runs",
+      "then": "`next` is the next step of the current session's loop in W",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s14_next_is_this_sessions_step_from_main_checkout"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "§3"
+      ],
+      "kind": "negative",
+      "description": "Another session's loop is not offered when this session has one",
+      "given": "the current session has a loop and another session's loop five days old exists",
+      "when": "`hexa status` runs",
+      "then": "`next` does not propose `hexa loop resume` of the other session's loop",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s15_other_session_loop_not_offered_when_this_has_one"
+    },
+    {
+      "id": "S16",
+      "decision": [
+        "§3"
+      ],
+      "kind": "example",
+      "description": "With no loop of its own, a previous loop is offered with a label",
+      "given": "the current session has no loop and a previous session's loop exists in worktree W",
+      "when": "`hexa status` runs",
+      "then": "it offers `hexa loop resume` for that loop labelled with that session, worktree W and its age",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s16_previous_loop_offered_with_label"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "§3"
+      ],
+      "kind": "property",
+      "description": "Status never presents another session's work as this one's",
+      "given": "any set of recorded loops across any sessions and worktrees",
+      "when": "`hexa status` runs in any session",
+      "then": "`next` refers only to the current session's loop if it has one; any other session's loop offered is labelled with its own session, worktree and age",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s17_status_never_presents_other_work_as_own"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "Acceptance records the person from HEXA_PERSON",
+      "given": "`HEXA_PERSON=Ana`, `git config user.name` is \"datum lead\", and `CLAUDE_CODE_SESSION_ID` is set",
+      "when": "`hexa spec accept <ADR>` runs",
+      "then": "the acceptance records `by: \"Ana\"`, `recorded_by: \"datum lead\"` and `via: \"claude-code\"`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s18_spec_accept_records_hexa_person"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "§4"
+      ],
+      "kind": "example",
+      "description": "git config hexa.person is the fallback",
+      "given": "`HEXA_PERSON` unset, `git config hexa.person` is \"Ben\", no session id set, stdin is a TTY",
+      "when": "`hexa adr accept <ADR>` runs",
+      "then": "the acceptance records `by: \"Ben\"` and `via: \"terminal\"`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s19_adr_accept_falls_back_to_git_config_person"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "Acceptance refused when no person is known",
+      "given": "neither `HEXA_PERSON` nor `git config hexa.person` is set",
+      "when": "`hexa spec accept <ADR>` runs",
+      "then": "it refuses with `code: \"person_unknown\"`, a `hint` naming `HEXA_PERSON` and `git config hexa.person`, `field: \"by\"`, `retryable: false`, and records no acceptance",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_2::s20_spec_accept_refused_without_person"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "§4"
+      ],
+      "kind": "negative",
+      "description": "verify flags an acceptance without by",
+      "given": "an accepted spec whose acceptance record has no `by`",
+      "when": "`hexa spec verify <ADR>` runs",
+      "then": "it reports the spec as `acceptance-unattributed`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s21_verify_flags_acceptance_without_by"
+    },
+    {
+      "id": "S22",
+      "decision": [
+        "§4"
+      ],
+      "kind": "property",
+      "description": "Every recorded acceptance names a person and a channel",
+      "given": "any environment and any invocation of `hexa spec accept` or `hexa adr accept`",
+      "when": "the acceptance succeeds",
+      "then": "the record has non-empty `by` equal to `HEXA_PERSON` if set else `git config hexa.person`, plus `recorded_by`, and `via` one of `claude-code`, `terminal`, `other`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s22_every_acceptance_names_person_and_channel"
+    },
+    {
+      "id": "S23",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "A gateless task closes as done (uncounted)",
+      "given": "a registered task with no gate and commit <sha> present on the remote per `git ls-remote`",
+      "when": "`hexa agent report --outcome done --commit <sha>` runs",
+      "then": "the task's outcome is recorded as `done (uncounted)`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s23_gateless_task_closes_done_uncounted"
+    },
+    {
+      "id": "S24",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "done is refused for a task that has a gate",
+      "given": "a registered task with a gate",
+      "when": "`hexa agent report --outcome done --commit <sha>` runs",
+      "then": "it is refused and the task is not closed",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s24_done_refused_for_gated_task"
+    },
+    {
+      "id": "S25",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "done refuses a commit not on the remote",
+      "given": "a gateless task and a commit <sha> not on the remote",
+      "when": "`hexa agent report --outcome done --commit <sha>` runs",
+      "then": "it is refused and no outcome is recorded",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s25_done_refuses_unpushed_commit"
+    },
+    {
+      "id": "S26",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "A one-script gate exiting 0 passes as one test",
+      "given": "a task whose gate is a single script that exits 0, no `test.remote` set",
+      "when": "`hexa agent report --outcome passed` runs",
+      "then": "the gate is rerun locally, counted as one passed test, and the task is recorded passed",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s26_one_script_gate_counts_as_one_passed_test"
+    },
+    {
+      "id": "S27",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "With test.remote, passed is read from the remote run",
+      "given": "a project with `test.remote` set and a task with a gate, commit <sha> pushed",
+      "when": "`hexa agent report --outcome passed --commit <sha>` runs",
+      "then": "the gate is sent through `test.remote` for <sha> and the counts recorded are those of that run",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s27_passed_read_from_remote_run"
+    },
+    {
+      "id": "S28",
+      "decision": [
+        "§5"
+      ],
+      "kind": "negative",
+      "description": "Remote failure never falls back to a local run",
+      "given": "a project with `test.remote` set where the remote run cannot be obtained, or <sha> is not pushed",
+      "when": "`hexa agent report --outcome passed --commit <sha>` runs",
+      "then": "it does not run the gate locally and does not record passed",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s28_remote_failure_never_falls_back_locally"
+    },
+    {
+      "id": "S29",
+      "decision": [
+        "§5"
+      ],
+      "kind": "example",
+      "description": "Released task is listed as released",
+      "given": "a registered task",
+      "when": "`hexa agent release` runs and then `hexa status`",
+      "then": "the task is recorded and listed as `released`, not `abandoned`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s29_released_task_listed_as_released"
+    },
+    {
+      "id": "S30",
+      "decision": [
+        "§5"
+      ],
+      "kind": "property",
+      "description": "Outcome labels follow how the task ended",
+      "given": "any task in the ledger",
+      "when": "`hexa status` lists it",
+      "then": "it is `released` if and only if it was released, `abandoned` only if its process died without an outcome, and `done (uncounted)` only if it has no gate",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_3::s30_outcome_labels_follow_how_task_ended"
+    },
+    {
+      "id": "S31",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "plan add adds a task from an accepted ADR",
+      "given": "a plan with phase P1 and existing task T1, and an accepted ADR",
+      "when": "`hexa plan add <plan> --adr <ADR> --phase P1 --task T2 --name \"x\" --files src/a.rs --deps T1 --gate \"scripts/gate-a.sh\"` runs",
+      "then": "the plan contains T2 under P1 with that ADR, name, files, deps and gate",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s31_plan_add_adds_task_from_accepted_adr"
+    },
+    {
+      "id": "S32",
+      "decision": [
+        "§6"
+      ],
+      "kind": "example",
+      "description": "dry-run reports without writing",
+      "given": "a valid plan add invocation",
+      "when": "it runs with `--dry-run`",
+      "then": "it reports the task it would add and the plan file is unchanged",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s32_plan_add_dry_run_reports_without_writing"
+    },
+    {
+      "id": "S33",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "plan add refuses an unaccepted ADR",
+      "given": "an ADR with status Proposed",
+      "when": "`hexa plan add <plan> --adr <ADR> ...` runs",
+      "then": "it refuses with `code`, `hint`, `field` and `retryable`, and the plan is unchanged",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s33_plan_add_refuses_unaccepted_adr"
+    },
+    {
+      "id": "S34",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "plan add refuses an empty gate without --uncounted",
+      "given": "an accepted ADR",
+      "when": "`hexa plan add` runs with an empty `--gate` and no `--uncounted`",
+      "then": "it refuses with `field` naming the gate, and the plan is unchanged",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s34_plan_add_refuses_empty_gate"
+    },
+    {
+      "id": "S35",
+      "decision": [
+        "§6"
+      ],
+      "kind": "negative",
+      "description": "plan add refuses a file listed by a sealed spec",
+      "given": "a sealed spec that lists `src/sealed.rs`",
+      "when": "`hexa plan add` runs with `--files src/sealed.rs`",
+      "then": "it refuses with `code`, `hint`, `field` and `retryable`, and the plan is unchanged",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s35_plan_add_refuses_sealed_spec_file"
+    },
+    {
+      "id": "S36",
+      "decision": [
+        "§6"
+      ],
+      "kind": "property",
+      "description": "Every refusal leaves the plan unchanged and is structured",
+      "given": "any plan add invocation with an unknown or unaccepted ADR, a duplicate task id, a missing dep, a file outside the project, an empty gate without `--uncounted`, or a sealed-spec file",
+      "when": "it runs",
+      "then": "it refuses with `code`, `hint`, `field` and `retryable`, and the plan file is byte-identical to before",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s36_every_refusal_structured_and_plan_byte_identical"
+    },
+    {
+      "id": "S37",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "plan ready lists ready tasks and reasons for held ones",
+      "given": "a plan where T1 is done, T2 is todo depending on T1 with an accepted ADR, T3 is todo depending on T2, and T4 is todo with a file leased by a running task R",
+      "when": "`hexa plan ready <plan> --json` runs",
+      "then": "T2 is listed ready; T3 is held with `deps`; T4 is held with `leased-by R`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s37_plan_ready_lists_ready_and_held_reasons"
+    },
+    {
+      "id": "S38",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "Tasks of an unaccepted ADR or spec are held back",
+      "given": "a todo task with done deps whose ADR is not accepted, and another whose ADR is accepted but whose spec is not",
+      "when": "`hexa plan ready <plan>` runs",
+      "then": "neither is ready; they are held with `adr-not-accepted` and `spec-not-accepted` respectively",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s38_unaccepted_adr_or_spec_held_back"
+    },
+    {
+      "id": "S39",
+      "decision": [
+        "§7"
+      ],
+      "kind": "negative",
+      "description": "plan ready changes nothing",
+      "given": "any plan and ledger",
+      "when": "`hexa plan ready <plan>` runs",
+      "then": "the plan and ledger are unchanged and no task is claimed",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s39_plan_ready_changes_nothing"
+    },
+    {
+      "id": "S40",
+      "decision": [
+        "§7"
+      ],
+      "kind": "example",
+      "description": "Registering a ready task removes it from the pool",
+      "given": "T2 is listed by `hexa plan ready`",
+      "when": "a runner runs `hexa agent register` with T2's files as leases and then `hexa plan ready`",
+      "then": "T2 is no longer listed ready",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_4::s40_registering_ready_task_removes_it_from_pool"
+    },
+    {
+      "id": "S41",
+      "decision": [
+        "§7"
+      ],
+      "kind": "property",
+      "description": "Ready set is exactly the defined set, in plan order",
+      "given": "any plan, ledger and ADR/spec statuses",
+      "when": "`hexa plan ready <plan>` runs",
+      "then": "a task is listed ready iff it is todo, all deps done, its ADR accepted, its spec accepted if it has one, and none of its files leased by a claimed or running task; ready tasks appear in phase then task order; every other todo task carries one of `deps`, `leased-by <task>`, `adr-not-accepted`, `spec-not-accepted`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_5::s41_ready_set_is_exactly_the_defined_set_in_plan_order"
+    },
+    {
+      "id": "S42",
+      "decision": [
+        "§8"
+      ],
+      "kind": "example",
+      "description": "New verbs emit JSON when not on a terminal and have describe entries",
+      "given": "stdout is a pipe",
+      "when": "`hexa plan ready <plan>` runs, and `describe` is queried",
+      "then": "the output is JSON, and `describe` has entries for `plan add`, `plan ready`, `spec drop` and `agent report --outcome done`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_5::s42_new_verbs_emit_json_and_have_describe_entries"
+    },
+    {
+      "id": "S43",
+      "decision": [
+        "§8"
+      ],
+      "kind": "negative",
+      "description": "A new-verb error without structured fields is not acceptable",
+      "given": "`hexa spec drop` on an unknown scenario id",
+      "when": "it runs with stdout not a terminal",
+      "then": "it returns a JSON error with `code`, `hint`, `field` and `retryable`, not bare text",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_5::s43_spec_drop_unknown_scenario_returns_structured_json_error"
+    },
+    {
+      "id": "S44",
+      "decision": [
+        "§8"
+      ],
+      "kind": "property",
+      "description": "Every new write verb supports dry-run and structured errors",
+      "given": "any new write verb (`plan add`, `spec drop`) and any input",
+      "when": "it runs with `--dry-run`",
+      "then": "nothing is written; and whenever it fails, the error carries `code`, `hint`, `field` and `retryable`",
+      "test": "hexa-cli/tests/adr_2612011643_spec.rs::part_5::s44_new_write_verbs_support_dry_run_and_structured_errors"
+    }
+  ],
+  "amendments": [
+    {
+      "at": "2026-12-01T17:21:35.025932724+00:00",
+      "base_commit": "094595bc295cada7c2bb270cc0b8ba43f4c324d6",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "8cb29b3aab52bcf4bcec19ebd71789b6d5ac96979cb7150a72378b2ed599e571",
+      "reason": "The generated fixtures wrote ADR files to docs/adr; hexa reads docs/adrs (init creates it, adr/mod.rs and loop_cmd.rs read it), so S11, S15, S16 and others failed in setup ('no ADR-... in docs/adrs/') instead of on behaviour. Path only; no assertion or scenario changes.",
+      "to": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da"
+    },
+    {
+      "at": "2026-12-01T17:39:01.251062490+00:00",
+      "base_commit": "2644126eb48f513a52659deb771b04509e0871b2",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "f914add549627fe8aba6762d89bbee5171fd902297cc32ab301ecb911b6821da",
+      "reason": "S27/S28's fixture wrote test.remote to .hexa/config.toml as a bare path, which hexa never reads, and S27's fake runner printed a test-result line with none of ADR-2611191120 §5's proof (the commit and the batch markers). No implementation that follows ADR-2612011643 §5 (which defers to ADR-2611191120 §3 and §5) could pass. The fixture now writes .hexa/project.json test.remote = '<runner>' {commit} {cmd}, and S27's runner runs the batch script it is sent with the gate swapped for a remote stand-in reporting 7 passed. No assertion changes. Found by builder B, checked by the lead.",
+      "to": "90f60c52f8f5c20b7381b6dfeb0ed5b2c9939c33c32b63f71d548d459c94c364"
+    },
+    {
+      "at": "2026-12-01T17:42:52.974019447+00:00",
+      "base_commit": "3391c0e6c59c779647a2b9d783a35ba79ef8e1d9",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "90f60c52f8f5c20b7381b6dfeb0ed5b2c9939c33c32b63f71d548d459c94c364",
+      "reason": "S18 and S22 (cases 1-2) ran spec accept in fixtures with no Cargo.toml and an uncommitted spec, which ADR-2611161600 sections 1-2 rightly refuse; S19 and S22 case 3 ran adr accept with no --rationale, which hexa requires (an ADR transition records a reason). The fixtures now write a Cargo.toml, commit the spec, and pass a rationale. No assertion changes. Found by builder C, checked by the lead; the older rules are kept.",
+      "to": "55078775ea6decaec16a52fe89b0a62a621df2897c3de43cfcbbd247fe44bc7a"
+    },
+    {
+      "at": "2026-12-01T17:46:04.226772992+00:00",
+      "base_commit": "9e23c7adcb46c526226446226ed9735f7f4a29aa",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "55078775ea6decaec16a52fe89b0a62a621df2897c3de43cfcbbd247fe44bc7a",
+      "reason": "S08, S10 and S12 called 'hexa memory store <text>' with one argument; hexa memory store takes <key> <value> (ADR-2612011643 does not change its arguments), so clap refused before any behaviour ran. The calls now pass a key (lesson:s08, lesson:s10, lesson:s12) and the same text as the value; the assertions, which look for the text in the session's checkout, are unchanged. Found on the build server by the lead.",
+      "to": "b2a6132431dd54847baa562bb4a9045575e2e051ddd74b8a711cd04539df1a1c"
+    },
+    {
+      "at": "2026-12-01T19:29:54.105591768+00:00",
+      "base_commit": "0a944acc75a8f04e5f24faa9b687071604f22b22",
+      "by": "datum lead (agent), on the operator's instruction 'accept and build it'",
+      "file": "hexa-cli/tests/adr_2612011643_spec.rs",
+      "from": "b2a6132431dd54847baa562bb4a9045575e2e051ddd74b8a711cd04539df1a1c",
+      "reason": "part_4's hexa helper used the runner's real HOME. agent register writes its run record under $HOME/.hexa, and under hexa adr gates --ci (a confined runner) that home is not writable, so S37, S39 and S40 failed at their register step in CI's gates job while passing under plain cargo test (reproduced on tt with HOME read-only). The helper now gives each repository a home beside it, outside the tree. No assertion changes.",
+      "to": "02a0f3b712f1fc6d4e7a76a269e75cb0385565d736fe24bf709d1f40088178da"
+    }
+  ]
+}

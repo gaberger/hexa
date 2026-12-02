@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-12
+**Built:** decisions 1 to 6, across the 26.9 releases. The gate below was recorded on 2026-12-01 from the tests that already held them; at `ad6467a` it runs 33 tests, all passing.
 **Epoch:** hexa
 **Drivers:** An audit ran every verb in the CLI. Three commands answered confidently while checking nothing, and one of those answers tells an agent to delete the core crate.
 
@@ -89,3 +90,7 @@ which was always its stated contract and has been unenforced.
 A project with no specs and no workplans now reports empty rather than
 erroring, so those exit codes stop being usable as a "directory exists"
 probe. Nothing in the repository used them that way.
+
+## Gate
+
+`cargo test -p hexa-graph resolve_tests && cargo test -p hexa-graph --test engine && cargo test -p hexa-cli --lib evidence_tests && cargo test -p hexa-cli --test an_empty_analysis_is_not_an_a_plus`: a cross-crate `use` reaches the crate root and a scaffolded root crate keeps its import edges (decision 3); a verifier with nothing searchable gives no verdict (decision 6); and an analysis that read nothing is not graded A+ (decisions 1, 4 and 5).

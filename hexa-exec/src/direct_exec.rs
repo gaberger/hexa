@@ -66,6 +66,27 @@ pub struct DirectTask {
     /// run before any inference (ADR-2611160730 §2).
     #[serde(default)]
     pub include_dirty: bool,
+    /// Run this many candidates of the first model in parallel, each in its
+    /// own worktree, and pick among those that pass (ADR-2611291404 §4).
+    /// `None` is one.
+    #[serde(default)]
+    pub samples: Option<u32>,
+    /// The previous candidate's record, rendered: the next candidate's first
+    /// message carries it (ADR-2611291404 §2). Set by the do-loop, never read
+    /// from a request.
+    #[serde(skip)]
+    pub handoff: Option<String>,
+    /// This candidate is sample `k` of `n` (ADR-2611291404 §4): its first
+    /// message says so, and a passing edit is kept for the pick rather than
+    /// committed. Set by the do-loop, never read from a request.
+    #[serde(skip)]
+    pub sample: Option<(u32, u32)>,
+    /// Another candidate follows this one, so failed calls in a row may end
+    /// it early and hand on (ADR-2611291404 §1). A lone or last candidate
+    /// keeps its step budget and is turn-capped (ADR-2611300700 §4). Set by
+    /// the do-loop, never read from a request.
+    #[serde(skip)]
+    pub has_next: bool,
 }
 
 /// Refuse any `--also` path that could leave the repository or reach into
@@ -1217,7 +1238,7 @@ pub(crate) async fn gather_context(memory: &dyn crate::ports::MemoryStore, task:
     out
 }
 
-/// Best-effort pull of `lesson:`/`gap:` entries from the local memory file.
+/// Best-effort pull of `lesson:`/`adr:` entries from the local memory file.
 ///
 /// Was a SQL query against the `hexflo_memory` table over SpacetimeDB's HTTP endpoint, so the
 /// agent could not recall a lesson without a database up — for a read of key/value pairs it never
@@ -1227,9 +1248,16 @@ pub(crate) async fn gather_context(memory: &dyn crate::ports::MemoryStore, task:
 /// One JSON object per line, `{"key": "lesson:…", "value": "…"}`, at this project's
 /// `.hexa/memory.jsonl` (ADR-2609211200). An absent file is an empty memory, not an error — a
 /// fresh install has learned nothing yet, and neither has a repository nobody has taught.
+///
+/// Only `lesson:` and `adr:` entries are returned (ADR-2609151930 §5): a `gap:` to file or a
+/// scratch note is not something the executor should rank against a lesson about the file.
 pub async fn fetch_lessons(memory: &dyn crate::ports::MemoryStore) -> Vec<(String, String)> {
     const CAP: usize = 200;
-    memory.entries(crate::ports::MemoryScope::Project, CAP)
+    memory
+        .entries(crate::ports::MemoryScope::Project, CAP)
+        .into_iter()
+        .filter(|(k, _)| k.starts_with("lesson:") || k.starts_with("adr:"))
+        .collect()
 }
 
 // ─── the one inference call ───────────────────────────────────────────────────
@@ -1762,7 +1790,7 @@ pub fn sealed_paths(repo_root: &std::path::Path) -> Vec<String> {
 }
 
 /// Every `(path, seal)` entry of every `docs/specs/*.json` `sealed` map, as
-/// HEAD has them (ADR-2611081151 §3).
+/// HEAD has them (ADR-2611081151 §3), but a retired spec's.
 fn seals(repo_root: &std::path::Path) -> Vec<(String, Value)> {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
@@ -1779,6 +1807,8 @@ fn seals(repo_root: &std::path::Path) -> Vec<(String, Value)> {
         .filter(|p| is_spec_record(p))
         .filter_map(|p| git(&["show", &format!("HEAD:{p}")]))
         .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        // A retired spec no longer guards its files (ADR-2611051850 §6).
+        .filter(|v| v.get("retired").is_none())
         .filter_map(|v| v.get("sealed").and_then(Value::as_object).cloned())
         .flat_map(|sealed| sealed.into_iter())
         .collect()

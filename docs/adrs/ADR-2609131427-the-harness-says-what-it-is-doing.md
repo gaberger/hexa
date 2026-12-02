@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** `hexa harden` printed one header line and then nothing for nine minutes. The session watching it could not tell a model call from a hang, killed it, and found a half-applied fix in the tree. The project owner: *"hexa never tells me what it's doing — why can't we get status updates?"* and *"I want hexa loop and you reporting status as it executes."*
 

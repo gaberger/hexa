@@ -1,15 +1,19 @@
-//! `hexa spec check | accept | seal | red | amend | verify` — an ADR's decisions, held to
+//! `hexa spec check | accept | seal | red | amend | verify | drop` — an ADR's decisions, held to
 //! the spec that states them as behaviour (ADR-2610221540).
 //!
 //! The coverage rule is the domain's, reached through `hexa_core::ports::spec`.
 //! This file reads the ledger, hashes, and runs each scenario's test alone.
+//! A decision tagged `(process)` or `(constraint)` is prose, and an
+//! acceptance names the person who made it (ADR-2612011643 §1, §4).
 
 use std::collections::BTreeMap;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use colored::Colorize;
-use serde_json::Value;
-use hexa_core::ports::spec::{coverage, numbered_decisions, test_ref, Acceptance, Finding, Spec};
+use serde_json::{json, Value};
+use hexa_core::ports::adr_decisions::decisions_of;
+use hexa_core::ports::spec::{test_ref, Acceptance, Finding, Kind, Spec};
 
 use hexa_core::ports::test_runner::{is_test_file, parse_test_ref};
 use hexa_exec::spec_author::{acceptance_holds, content_hash, sha256_hex, TestRun};
@@ -181,13 +185,41 @@ fn save(root: &Path, spec: &Spec) -> anyhow::Result<()> {
 /// Write `spec`. The amendments on disk are kept unless `amendments` replaces
 /// them: a list that is append-only survives every other write.
 fn write_spec(root: &Path, spec: &Spec, amendments: Option<&[Value]>) -> anyhow::Result<()> {
+    write_spec_with(root, spec, amendments, None)
+}
+
+/// Who accepted, beside `by` and `sha256`: kept in the spec file's
+/// `accepted` record by the adapter, not by the domain's `Acceptance`
+/// (ADR-2612011643 §4).
+const ACCEPTANCE_RECORD: [&str; 3] = ["recorded_by", "via", "at"];
+
+/// Put the acceptance record's other fields into `out`'s `accepted`: from
+/// `fresh`, the acceptance being recorded now, else from the file's old
+/// record when it is the same acceptance (same `by`, same `sha256`), so a
+/// later write (seal, red, tests) keeps who recorded it and through what.
+fn carry_acceptance(out: &mut Value, old: Option<&Value>, fresh: Option<&Value>) {
+    let Some(now) = out.get("accepted").cloned() else { return };
+    let same = old.filter(|o| o.get("by") == now.get("by") && o.get("sha256") == now.get("sha256"));
+    let Some(Value::Object(src)) = fresh.or(same) else { return };
+    let Some(acc) = out.get_mut("accepted").and_then(Value::as_object_mut) else { return };
+    for k in ACCEPTANCE_RECORD {
+        if let Some(v) = src.get(k) {
+            acc.insert(k.to_string(), v.clone());
+        }
+    }
+}
+
+/// [`write_spec`], recording `fresh`'s `recorded_by`, `via` and `at` with a
+/// new acceptance.
+fn write_spec_with(root: &Path, spec: &Spec, amendments: Option<&[Value]>, fresh: Option<&Value>) -> anyhow::Result<()> {
     let p = spec_path(root, &spec.adr);
     let old: Option<Value> = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok());
+    let old_accepted: Option<Value> = old.as_ref().and_then(|o| o.get("accepted")).cloned();
     let kept: Vec<Value> = match amendments {
         Some(a) => a.to_vec(),
         None => old.as_ref().and_then(|o| o.get("amendments")).and_then(Value::as_array).cloned().unwrap_or_default(),
     };
-    let text = match old {
+    let mut out = match old {
         Some(Value::Object(mut file)) if !file.contains_key("specs") && file.contains_key("scenarios") => {
             let Value::Object(new) = serde_json::to_value(spec)? else { anyhow::bail!("a spec is an object") };
             for k in ["accepted", "sealed", "red"] {
@@ -199,6 +231,10 @@ fn write_spec(root: &Path, spec: &Spec, amendments: Option<&[Value]>) -> anyhow:
                         file.remove(k);
                     }
                 }
+            }
+            // A spec that states its own status says it is accepted once it is.
+            if new.contains_key("accepted") && file.contains_key("status") {
+                file.insert("status".into(), Value::String("accepted".into()));
             }
             if let (Some(Value::Array(have)), Some(Value::Array(now))) = (file.get_mut("scenarios"), new.get("specs")) {
                 for s in have.iter_mut().filter_map(Value::as_object_mut) {
@@ -221,55 +257,138 @@ fn write_spec(root: &Path, spec: &Spec, amendments: Option<&[Value]>) -> anyhow:
             } else {
                 file.insert("amendments".into(), Value::Array(kept));
             }
-            serde_json::to_string_pretty(&Value::Object(file))?
+            Value::Object(file)
         }
-        _ => serde_json::to_string_pretty(&WithAmendments { spec, amendments: &kept })?,
+        _ => {
+            let mut v = serde_json::to_value(WithAmendments { spec, amendments: &kept })?;
+            // A retirement, and the record of dropped scenarios, are kept by
+            // every later write, as amendments are.
+            for k in ["retired", "dropped"] {
+                if let (Some(r), Some(o)) = (old.as_ref().and_then(|o| o.get(k)), v.as_object_mut()) {
+                    o.insert(k.into(), r.clone());
+                }
+            }
+            v
+        }
     };
-    std::fs::write(&p, text + "\n")?;
+    carry_acceptance(&mut out, old_accepted.as_ref(), fresh);
+    std::fs::write(&p, serde_json::to_string_pretty(&out)? + "\n")?;
     Ok(())
 }
 
 /// Coverage findings for one ADR and its spec, printed. True when covered.
 fn print_coverage(adr: &Adr, spec: &Spec, alt: bool) -> bool {
+    coverage_report(adr, spec, alt).0
+}
+
+/// Coverage of one ADR by its spec, printed, and as JSON: `uncovered` lists
+/// the behaviour decisions that lack a scenario they need, `prose` the
+/// decisions tagged `(process)` or `(constraint)`, which need none
+/// (ADR-2612011643 §1). True when covered.
+fn coverage_report(adr: &Adr, spec: &Spec, alt: bool) -> (bool, Value) {
     let text = std::fs::read_to_string(&adr.path).unwrap_or_default();
-    let mut findings = coverage(&adr.id, &numbered_decisions(&text), spec);
-    // A spec in the `scenarios` shape states examples; it is not asked for negatives.
-    findings.retain(|f| !(alt && matches!(f, Finding::NoNegative(_))));
+    let mut c = spec.against(&adr.id, &text);
+    // A spec in the `scenarios` shape that states examples only is not asked
+    // for negatives; one that states any negative is held to the rule.
+    let examples_only = !spec.specs.iter().any(|s| s.kind == Kind::Negative);
+    c.findings.retain(|f| !(alt && examples_only && matches!(f, Finding::NoNegative(_))));
     for e in spec.exempt.iter().filter(|e| !e.reason.trim().is_empty()) {
         println!("  {} {} {} exempt: {}", "\u{25cb}".dimmed(), adr.id, e.decision, e.reason);
     }
-    for f in &findings {
+    for (d, kind) in &c.prose {
+        println!("  {} {} {} ({kind}) is prose: it needs no scenario", "\u{25cb}".dimmed(), adr.id, d);
+    }
+    for f in &c.findings {
         println!("  {} {} {}", "\u{2717}".red(), adr.id, f.message());
     }
-    findings.is_empty()
+    let uncovered = c.uncovered();
+    let needs: Vec<Value> = uncovered
+        .iter()
+        .map(|d| {
+            let missing: Vec<String> = c
+                .findings
+                .iter()
+                .filter(|f| f.uncovered_decision() == Some(d.as_str()))
+                .map(|f| match f {
+                    Finding::Uncovered(_) => "an example and a negative".to_string(),
+                    Finding::NoExample(_) => "an example".to_string(),
+                    Finding::NoNegative(_) => "a negative".to_string(),
+                    _ => "a property".to_string(),
+                })
+                .collect();
+            json!({ "decision": d, "needs": missing })
+        })
+        .collect();
+    let report = json!({
+        "adr": adr.id,
+        "ok": c.findings.is_empty(),
+        "behaviour": c.behaviour,
+        "uncovered": uncovered,
+        "needs": needs,
+        "prose": c.prose.iter().map(|(d, k)| json!({ "decision": d, "kind": k })).collect::<Vec<_>>(),
+        "findings": c.findings.iter().map(Finding::message).collect::<Vec<_>>(),
+        "scenarios": spec.specs.len(),
+    });
+    (c.findings.is_empty(), report)
+}
+
+/// Agent-first output (ADR-2611051850 §7): a verb's JSON when stdout is not a
+/// terminal.
+fn want_json() -> bool {
+    !std::io::stdout().is_terminal()
+}
+
+/// Refuse with a structured error and exit 1: JSON on stdout when it is not a
+/// terminal, else text on stderr. Nothing is written before it.
+fn refuse(code: &str, message: &str, hint: &str, field: &str, retryable: bool) -> ! {
+    if want_json() {
+        let e = json!({ "ok": false, "code": code, "message": message, "hint": hint, "field": field, "retryable": retryable });
+        println!("{e}");
+    } else {
+        eprintln!("\u{2717} {message}\n  hint: {hint}\n  code: {code}  field: {field}  retryable: {retryable}");
+    }
+    crate::commands::events::exit(1)
 }
 
 /// `hexa spec check [ADR]` — coverage, with no model involved (§3, §9).
 pub fn check(adr: Option<&str>) -> anyhow::Result<()> {
     let root = std::env::current_dir()?;
-    println!("{} every numbered decision has an example and a negative", "\u{2b21} spec check".cyan().bold());
+    println!(
+        "{} every behaviour decision has an example and a negative; (process) and (constraint) decisions are prose",
+        "\u{2b21} spec check".cyan().bold()
+    );
     let adrs = match adr {
         Some(id) => vec![find(&root, id)?],
         None => ledger(&root)?,
     };
     let (mut covered, mut failed, mut legacy) = (0, 0, 0);
+    let mut reports: Vec<Value> = Vec::new();
     for a in &adrs {
         let loaded = load_text(&root, &a.id)?;
         match loaded.map(|(t, s)| (is_alt(&t), s)) {
-            Some((alt, spec)) if print_coverage(a, &spec, alt) => {
-                covered += 1;
-                println!("  {} {} covered ({} scenarios)", "\u{2713}".green(), a.id, spec.specs.len());
+            Some((alt, spec)) => {
+                let (ok, report) = coverage_report(a, &spec, alt);
+                reports.push(report);
+                if ok {
+                    covered += 1;
+                    println!("  {} {} covered ({} scenarios)", "\u{2713}".green(), a.id, spec.specs.len());
+                } else {
+                    failed += 1;
+                }
             }
-            Some(_) => failed += 1,
             None if adr.is_none() && !a.binds() => {}
             None if adr.is_none() && a.legacy() => legacy += 1,
             None => {
                 failed += 1;
                 println!("  {} {} has no spec: {}/{}.json", "\u{2717}".red(), a.id, SPECS, a.id);
+                reports.push(json!({ "adr": a.id, "ok": false, "error": "no spec", "hint": format!("`hexa spec draft {}`", a.id) }));
             }
         }
     }
     println!("\n  {covered} covered · {failed} failed · {legacy} legacy (accepted before ADR-{SPEC_REQUIRED_FROM}, no spec)");
+    if want_json() {
+        println!("{}", json!({ "ok": failed == 0, "adrs": reports, "covered": covered, "failed": failed, "legacy": legacy }));
+    }
     if failed > 0 {
         anyhow::bail!("{failed} ADR(s) not covered by a spec");
     }
@@ -294,11 +413,115 @@ fn require_a_rust_project(root: &Path, id: &str, verb: &str) -> anyhow::Result<(
     )
 }
 
-/// `hexa spec accept <ADR>` — a person approves the behaviour (§4).
+/// Who accepts, and how the claim reached hexa (ADR-2612011643 §4). hexa
+/// cannot prove a person typed the command; it records who claims to have
+/// (`by`), whose checkout recorded it (`recorded_by`) and through what (`via`).
+pub(crate) struct Acceptor {
+    pub by: String,
+    /// The checkout's `git config user.name`; empty when unset.
+    pub recorded_by: String,
+    /// `claude-code`, `terminal` or `other`.
+    pub via: &'static str,
+    /// When, RFC 3339.
+    pub at: String,
+}
+
+impl Acceptor {
+    /// The record's fields as the spec file and the verbs' JSON carry them.
+    pub fn to_json(&self) -> Value {
+        json!({ "by": self.by, "recorded_by": self.recorded_by, "via": self.via, "at": self.at })
+    }
+
+    /// The record in words, for an ADR's status note: `by Ana via terminal,
+    /// recorded by datum lead`.
+    pub fn words(&self) -> String {
+        let recorded = if self.recorded_by.is_empty() { "no git user.name" } else { self.recorded_by.as_str() };
+        format!("by {} via {}, recorded by {}", self.by, self.via, recorded)
+    }
+}
+
+/// The person accepting: `--by` when given (a blank one is refused, never
+/// replaced), else `HEXA_PERSON`, else `git config hexa.person`, each only
+/// when it is not blank. `None` when no person is named: `git config
+/// user.name` and `$USER` name the checkout, not a person (ADR-2612011643 §4).
+fn person(by: Option<&str>, env_person: Option<String>, git_person: impl FnOnce() -> Option<String>) -> anyhow::Result<Option<String>> {
+    let named = |s: &String| !s.trim().is_empty();
+    match by {
+        Some(b) if b.trim().is_empty() => anyhow::bail!("--by is blank: name who is accepting"),
+        Some(b) => Ok(Some(b.trim().to_string())),
+        None => Ok(env_person
+            .filter(named)
+            .or_else(|| git_person().filter(named))
+            .map(|p| p.trim().to_string())),
+    }
+}
+
+/// The channel an acceptance came through: `claude-code` when a Claude Code
+/// or hexa session id is in the environment, `terminal` when stdin is a TTY,
+/// otherwise `other` (ADR-2612011643 §4).
+fn via(claude_session: Option<String>, hexa_session: Option<String>, stdin_tty: bool) -> &'static str {
+    let set = |s: &Option<String>| s.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if set(&claude_session) || set(&hexa_session) {
+        "claude-code"
+    } else if stdin_tty {
+        "terminal"
+    } else {
+        "other"
+    }
+}
+
+/// `git config <key>` in `root`, trimmed; `None` when unset or blank.
+fn git_config(root: &Path, key: &str) -> Option<String> {
+    let out = std::process::Command::new("git").args(["config", key]).current_dir(root).output().ok()?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !v.is_empty()).then_some(v)
+}
+
+/// Who is accepting in `root`, from `--by`, `HEXA_PERSON` or `git config
+/// hexa.person`, with the checkout's user and the channel. `Ok(None)` when no
+/// person is named, which the caller refuses with [`refuse_person_unknown`].
+pub(crate) fn acceptance_by(root: &Path, by: Option<&str>) -> anyhow::Result<Option<Acceptor>> {
+    let Some(by) = person(by, std::env::var("HEXA_PERSON").ok(), || git_config(root, "hexa.person"))? else {
+        return Ok(None);
+    };
+    Ok(Some(Acceptor {
+        by,
+        recorded_by: git_config(root, "user.name").unwrap_or_default(),
+        via: via(
+            std::env::var("CLAUDE_CODE_SESSION_ID").ok(),
+            std::env::var("HEXA_SESSION_ID").ok(),
+            std::io::stdin().is_terminal(),
+        ),
+        at: chrono::Utc::now().to_rfc3339(),
+    }))
+}
+
+/// Refuse an acceptance that names no person: `person_unknown`, a hint naming
+/// HEXA_PERSON and `git config hexa.person`, `field: "by"`, not retryable as
+/// it stands (ADR-2612011643 §4). `rerun` is the command to run once one is set.
+pub(crate) fn refuse_person_unknown(rerun: &str) -> ! {
+    refuse(
+        "person_unknown",
+        "no person is named to accept: an acceptance records who made it, and neither HEXA_PERSON nor git config hexa.person is set",
+        &format!(
+            "The person accepting sets HEXA_PERSON=\"<name>\" for this command, or once per checkout \
+             `git config hexa.person \"<name>\"`, then reruns `{rerun}`. git user.name names the checkout, not a person"
+        ),
+        "by",
+        false,
+    )
+}
+
+/// `hexa spec accept <ADR>` — a person approves the behaviour (§4), and the
+/// record names them (ADR-2612011643 §4).
 pub fn accept(adr: &str, by: Option<&str>) -> anyhow::Result<()> {
     let root = std::env::current_dir()?;
     let a = find(&root, adr)?;
     let (text, mut spec) = load_text(&root, &a.id)?.ok_or_else(|| anyhow::anyhow!("{} has no spec to accept", a.id))?;
+    // Who accepts is settled before anything else is checked or written.
+    let Some(who) = acceptance_by(&root, by)? else {
+        refuse_person_unknown(&format!("hexa spec accept {}", a.id))
+    };
     // A spec accepted here could never be sealed (ADR-2611161600 §2).
     require_a_rust_project(&root, &a.id, "`hexa spec accept`")?;
     require_committed(&root, &a.id)?;
@@ -306,16 +529,8 @@ pub fn accept(adr: &str, by: Option<&str>) -> anyhow::Result<()> {
     if !print_coverage(&a, &spec, is_alt(&text)) {
         anyhow::bail!("{}: the spec does not cover the decision; accept a complete one", a.id);
     }
-    let by = acceptor(
-        by,
-        || {
-            let out = std::process::Command::new("git").args(["config", "user.name"]).output().ok()?;
-            Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-        },
-        || std::env::var("USER").ok(),
-    )?;
     let previous = last_accepted(&root, &a.id);
-    if record_acceptance(&mut spec, by.clone(), previous.as_ref()) {
+    if record_acceptance(&mut spec, who.by.clone(), previous.as_ref()) {
         let unbound: Vec<&str> = spec.specs.iter().filter(|s| s.test.is_none()).map(|s| s.id.as_str()).collect();
         if previous.is_some() && !unbound.is_empty() {
             println!(
@@ -339,8 +554,15 @@ pub fn accept(adr: &str, by: Option<&str>) -> anyhow::Result<()> {
         }
     }
     let sha256 = content_hash(&spec);
-    println!("  {} {} accepted by {} at {}", "\u{2713}".green(), a.id, by, &sha256[..12]);
-    save(&root, &spec)
+    println!("  {} {} accepted {} at {}", "\u{2713}".green(), a.id, who.words(), &sha256[..12]);
+    let record = who.to_json();
+    write_spec_with(&root, &spec, None, Some(&record))?;
+    if want_json() {
+        let mut accepted = record;
+        accepted["sha256"] = json!(sha256);
+        println!("{}", json!({ "ok": true, "adr": a.id, "accepted": accepted, "spec": spec_rel(&root, &a.id) }));
+    }
+    Ok(())
 }
 
 /// Record `by`'s acceptance of `spec` as it stands. Tests, red commits and
@@ -499,38 +721,264 @@ fn completion_path_open(found: &[hexa_infer::ports::Found], model: &str) -> bool
     found.iter().any(|f| f.open() && (f.kind != "frontier" || text))
 }
 
-/// `hexa spec draft <ADR>` (§2).
-pub async fn draft(adr: &str, model: Option<&str>, force: bool) -> anyhow::Result<()> {
+/// The environment variable that names a file holding the author's answer,
+/// in place of a model: a JSON list of scenarios or a whole spec. Tests use
+/// it so a draft needs no model; nothing else is changed by it.
+const DRAFT_FIXTURE: &str = "HEXA_DRAFT_FIXTURE";
+
+/// The author's answer read from a fixture file: a list of scenarios, or a
+/// spec object with `specs` or `scenarios`.
+fn read_draft_fixture(path: &Path, adr_id: &str) -> anyhow::Result<Spec> {
+    let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("{DRAFT_FIXTURE}={}: {e}", path.display()))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{DRAFT_FIXTURE}={}: not JSON: {e}", path.display()))?;
+    let v = match v {
+        Value::Array(specs) => json!({ "adr": adr_id, "feature": adr_id, "specs": specs }),
+        Value::Object(mut o) => {
+            if !o.contains_key("specs") {
+                if let Some(sc) = o.remove("scenarios") {
+                    o.insert("specs".into(), sc);
+                }
+            }
+            o.entry("adr").or_insert_with(|| json!(adr_id));
+            o.entry("feature").or_insert_with(|| json!(adr_id));
+            Value::Object(o)
+        }
+        _ => anyhow::bail!("{DRAFT_FIXTURE}={}: a list of scenarios or a spec object", path.display()),
+    };
+    serde_json::from_value(v).map_err(|e| anyhow::anyhow!("{DRAFT_FIXTURE}={}: not a spec: {e}", path.display()))
+}
+
+/// `hexa spec draft <ADR>` (§2). Only the behaviour decisions are drafted,
+/// and a scenario whose `when` names nothing the ADR names is warned on
+/// (ADR-2612011643 §1). `dry_run` drafts and reports, and writes nothing.
+pub async fn draft(adr: &str, model: Option<&str>, force: bool, dry_run: bool) -> anyhow::Result<()> {
     let root = std::env::current_dir()?;
     let a = find(&root, adr)?;
     if let Some(existing) = load(&root, &a.id)? {
         if existing.accepted.is_some() {
             anyhow::bail!("{} has an accepted spec; a requirement changes through the ADR, then a new draft", a.id);
         }
-        if !force {
+        if !force && !dry_run {
             anyhow::bail!("{} already has a draft; --force replaces it", a.id);
         }
     }
-    let model = model_for(model, "t2.5")?;
-    require_a_completion_path(&root, "`hexa spec draft`", &model)?;
-    // Free checks first, then this one, then the paid call: a spec drafted
-    // here could never be sealed.
-    require_a_rust_project(&root, &a.id, "`hexa spec draft`")?;
-    println!("{} {} from the ADR and its ports, on {}", "\u{2b21} spec draft".cyan().bold(), a.id, model);
-    let d = hexa_exec::draft_spec(&model, &root, &a.id).await.map_err(|e| anyhow::anyhow!(e))?;
-    for g in &d.given {
-        println!("  {} given {}", "\u{25b8}".cyan(), g);
+    let adr_text = std::fs::read_to_string(&a.path)?;
+    let decisions = decisions_of("", "", &adr_text);
+    let behaviour: Vec<String> = decisions.iter().filter(|d| d.is_behaviour()).map(|d| d.section.clone()).collect();
+    let prose: Vec<(String, &'static str)> =
+        decisions.iter().filter_map(|d| d.kind_tag().map(|t| (d.section.clone(), t))).collect();
+    let fixture = std::env::var_os(DRAFT_FIXTURE).filter(|f| !f.is_empty()).map(PathBuf::from);
+    let (drafted, given) = match &fixture {
+        Some(f) => {
+            println!("{} {} from {} ({DRAFT_FIXTURE}); no model is called", "\u{2b21} spec draft".cyan().bold(), a.id, f.display());
+            (read_draft_fixture(f, &a.id)?, Vec::new())
+        }
+        None => {
+            let model = model_for(model, "t2.5")?;
+            require_a_completion_path(&root, "`hexa spec draft`", &model)?;
+            // Free checks first, then this one, then the paid call: a spec drafted
+            // here could never be sealed.
+            require_a_rust_project(&root, &a.id, "`hexa spec draft`")?;
+            println!("{} {} from the ADR and its ports, on {}", "\u{2b21} spec draft".cyan().bold(), a.id, model);
+            let d = hexa_exec::draft_spec(&model, &root, &a.id).await.map_err(|e| anyhow::anyhow!(e))?;
+            for g in &d.given {
+                println!("  {} given {}", "\u{25b8}".cyan(), g);
+            }
+            if d.given.is_empty() {
+                println!("  {} the ADR names no port or domain file in backquotes; the author saw the ADR alone", "!".yellow());
+            }
+            (d.spec, d.given)
+        }
+    };
+    println!("  {} behaviour decisions given to the author: {}", "\u{25b8}".cyan(), if behaviour.is_empty() { "none".to_string() } else { behaviour.join(", ") });
+    for (d, kind) in &prose {
+        println!("  {} {} ({kind}) is prose: no scenario is drafted for it", "\u{25cb}".dimmed(), d);
     }
-    if d.given.is_empty() {
-        println!("  {} the ADR names no port or domain file in backquotes; the author saw the ADR alone", "!".yellow());
+    // A draft claims nothing that only happens after it: no acceptance, no
+    // seal, no tests, no red commit.
+    let mut spec = drafted;
+    spec.adr = a.id.clone();
+    spec = spec.accepted_content();
+    let mut warnings: Vec<Value> = Vec::new();
+    // A scenario citing a tagged decision states prose as behaviour: it is
+    // left out of the draft, and said.
+    let tagged: Vec<&str> = prose.iter().map(|(d, _)| d.as_str()).collect();
+    let (kept, cut): (Vec<_>, Vec<_>) =
+        spec.specs.into_iter().partition(|s| !s.decision.iter().any(|d| tagged.contains(&d.as_str())));
+    spec.specs = kept;
+    for s in &cut {
+        let message = format!(
+            "{} cites {}, a (process) or (constraint) decision, which is prose and not behaviour; it is left out of the draft",
+            s.id,
+            s.decision.join(", ")
+        );
+        println!("  {} warn: {message}", "!".yellow());
+        warnings.push(json!({ "scenario": s.id, "code": "cites_prose", "message": message }));
     }
-    std::fs::create_dir_all(root.join(SPECS))?;
-    save(&root, &d.spec)?;
-    println!("  {} {} scenarios → {}/{}.json", "\u{2713}".green(), d.spec.specs.len(), SPECS, a.id);
-    for f in &d.findings {
-        println!("  {} {}", "\u{2717}".red(), f.message());
+    for id in spec.unanchored(&adr_text) {
+        let when = spec.specs.iter().find(|s| s.id == id).map(|s| s.when.clone()).unwrap_or_default();
+        let message = format!(
+            "{id}: its `when` (\"{when}\") names none of the routes, verbs, tools or ports the ADR names in backquotes. \
+             Name one, or `hexa spec drop {} {id} --reason \"<why>\"`",
+            a.id
+        );
+        println!("  {} warn: {message}", "!".yellow());
+        warnings.push(json!({ "scenario": id, "code": "when_names_nothing", "message": message }));
     }
-    println!("\n  Read every scenario. It is what \"correct\" will mean. Then `hexa spec accept {}`.", a.id);
+    let findings: Vec<String> = spec.against(&a.id, &adr_text).findings.iter().map(Finding::message).collect();
+    let mut written: Option<String> = None;
+    if dry_run {
+        println!("  {} dry run: {} scenarios drafted, nothing written", "\u{25cb}".dimmed(), spec.specs.len());
+    } else {
+        if fixture.is_some() {
+            require_a_rust_project(&root, &a.id, "`hexa spec draft`")?;
+        }
+        if !spec_path(&root, &a.id).exists() {
+            std::fs::create_dir_all(root.join(SPECS))?;
+        }
+        save(&root, &spec)?;
+        let rel = spec_rel(&root, &a.id);
+        println!("  {} {} scenarios → {}", "\u{2713}".green(), spec.specs.len(), rel);
+        written = Some(rel);
+    }
+    for f in &findings {
+        println!("  {} {}", "\u{2717}".red(), f);
+    }
+    if !dry_run {
+        println!("\n  Read every scenario. It is what \"correct\" will mean. Then `hexa spec accept {}`.", a.id);
+    }
+    if want_json() {
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "adr": a.id,
+                "dry_run": dry_run,
+                "decisions": behaviour,
+                "prose": prose.iter().map(|(d, k)| json!({ "decision": d, "kind": k })).collect::<Vec<_>>(),
+                "given": given,
+                "scenarios": spec.specs,
+                "warnings": warnings,
+                "findings": findings,
+                "written": written,
+            })
+        );
+    }
+    Ok(())
+}
+
+/// `hexa spec drop <ADR> <scenario> --reason <text>` (ADR-2612011643 §1):
+/// remove a scenario from an unaccepted draft, and record it with the reason
+/// under the spec's `dropped`. An accepted spec is refused: it changes only
+/// through its ADR (ADR-2610221540 §7). Every refusal is structured, and
+/// `dry_run` checks and reports without writing.
+pub fn drop_scenario(adr: &str, scenario: &str, reason: Option<&str>, dry_run: bool) -> anyhow::Result<()> {
+    let root = std::env::current_dir()?;
+    let reason = match reason.map(str::trim) {
+        Some(r) if !r.is_empty() => r.to_string(),
+        _ => refuse(
+            "reason_missing",
+            "a scenario is dropped only for a stated reason, and none was given",
+            &format!("Give it: `hexa spec drop {adr} {scenario} --reason \"<why this is not behaviour a test can check>\"`"),
+            "reason",
+            false,
+        ),
+    };
+    let a = match find(&root, adr) {
+        Ok(a) => a,
+        Err(e) => refuse(
+            "adr_unknown",
+            &e.to_string(),
+            "Name an ADR under docs/adrs/ by its id (ADR-<10 digits> or the digits); `hexa adr list` lists them",
+            "adr",
+            false,
+        ),
+    };
+    let p = spec_path(&root, &a.id);
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        refuse(
+            "spec_missing",
+            &format!("{} has no spec to drop a scenario from", a.id),
+            &format!("Draft one first: `hexa spec draft {}`", a.id),
+            "adr",
+            false,
+        )
+    };
+    let mut raw: Value = match serde_json::from_str(&text) {
+        Ok(v @ Value::Object(_)) => v,
+        Ok(_) => refuse("spec_unreadable", &format!("{}: a spec is a JSON object", p.display()), "Fix the spec file, or redraft it with `hexa spec draft --force`", "adr", false),
+        Err(e) => refuse("spec_unreadable", &format!("{}: not JSON: {e}", p.display()), "Fix the spec file, or redraft it with `hexa spec draft --force`", "adr", false),
+    };
+    let accepted = raw.get("accepted").is_some_and(|v| !v.is_null()) || raw.get("status").and_then(Value::as_str) == Some("accepted");
+    if accepted {
+        refuse(
+            "spec_accepted",
+            &format!("{}'s spec is accepted, and an accepted spec is not edited by dropping scenarios", a.id),
+            &format!(
+                "An accepted spec changes only through the ADR (ADR-2610221540 §7): change the decision in {}, \
+                 and the spec follows it. To drop a scenario, do it before `hexa spec accept`",
+                a.id
+            ),
+            "adr",
+            false,
+        );
+    }
+    let key = if raw.get("specs").is_some_and(Value::is_array) { "specs" } else { "scenarios" };
+    let ids: Vec<String> = raw
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|s| s.get("id").and_then(Value::as_str).map(str::to_string)).collect())
+        .unwrap_or_default();
+    let Some(at) = ids.iter().position(|id| id == scenario) else {
+        refuse(
+            "scenario_unknown",
+            &format!("{}'s spec has no scenario {scenario}", a.id),
+            &format!(
+                "Name one of its scenarios: {}",
+                if ids.is_empty() { "it has none".to_string() } else { ids.join(", ") }
+            ),
+            "scenario",
+            false,
+        )
+    };
+    let Some(obj) = raw.as_object_mut() else { unreachable!("checked to be an object above") };
+    let removed = match obj.get_mut(key) {
+        Some(Value::Array(list)) => list.remove(at),
+        _ => unreachable!("the scenario was found in this list"),
+    };
+    let remaining = ids.len() - 1;
+    let record = json!({
+        "id": scenario,
+        "reason": reason,
+        "at": chrono::Utc::now().to_rfc3339(),
+        "scenario": removed,
+    });
+    match obj.entry("dropped").or_insert_with(|| Value::Array(Vec::new())) {
+        Value::Array(list) => list.push(record),
+        other => *other = Value::Array(vec![record]),
+    }
+    let rel = spec_rel(&root, &a.id);
+    if !dry_run {
+        std::fs::write(&p, serde_json::to_string_pretty(&raw)? + "\n")?;
+    }
+    if want_json() {
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "adr": a.id,
+                "dry_run": dry_run,
+                "dropped": { "id": scenario, "reason": reason },
+                "remaining": remaining,
+                "spec": rel,
+            })
+        );
+    } else if dry_run {
+        println!("{} {} {scenario} would be dropped ({reason}); {remaining} scenarios would remain. Nothing written", "\u{25cb}".dimmed(), a.id);
+    } else {
+        println!("{} {} {scenario} dropped: {reason}", "\u{2713}".green(), a.id);
+        println!("  recorded under `dropped` in {rel}; {remaining} scenarios remain. Commit it, then `hexa spec check {}`", a.id);
+    }
     Ok(())
 }
 
@@ -824,6 +1272,50 @@ pub fn seal(adr: &str) -> anyhow::Result<()> {
     save(&root, &spec)
 }
 
+/// A superseded or retired ADR's spec stops guarding its files
+/// (ADR-2611051850 §6): the record gains `retired`, its seals stay as
+/// history, and `spec verify` says "retired". A decision that still binds
+/// keeps its seal, so its status must say it no longer does.
+pub fn retire(adr: &str) -> anyhow::Result<()> {
+    let root = std::env::current_dir()?;
+    let a = find(&root, adr)?;
+    if !matches!(a.status.as_str(), "superseded" | "retired") {
+        anyhow::bail!(
+            "{} is {}: only a superseded or retired ADR's spec is retired, and a decision that still binds keeps its seal. \
+             Supersede it with the ADR that replaces it first",
+            a.id,
+            if a.status.is_empty() { "without a status" } else { a.status.as_str() }
+        );
+    }
+    let p = spec_path(&root, &a.id);
+    let text = std::fs::read_to_string(&p).map_err(|e| anyhow::anyhow!("{} has no spec to retire ({}: {e})", a.id, p.display()))?;
+    let mut raw: Value = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
+    let Some(obj) = raw.as_object_mut() else { anyhow::bail!("{}: a spec is an object", p.display()) };
+    if obj.contains_key("retired") {
+        println!("{} {} is already retired; nothing changed", "\u{25cb}".dimmed(), a.id);
+        return Ok(());
+    }
+    let files: Vec<String> = obj.get("sealed").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    obj.insert(
+        "retired".into(),
+        serde_json::json!({ "at": chrono::Utc::now().format("%Y-%m-%d").to_string(), "status": a.status }),
+    );
+    std::fs::write(&p, serde_json::to_string_pretty(&raw)? + "\n")?;
+    println!("{} {} retired: its spec no longer guards its tests", "\u{2713}".green(), a.id);
+    if files.is_empty() {
+        println!("  it sealed no files");
+    } else {
+        println!("  no longer guarded once this is committed: {}", files.join(", "));
+    }
+    println!("  commit it: git add {} && git commit -m '{}: retire its spec'", p.strip_prefix(&root).unwrap_or(&p).display(), a.id);
+    Ok(())
+}
+
+/// Whether a spec record is retired (ADR-2611051850 §6).
+fn is_retired(raw: Option<&Value>) -> bool {
+    raw.is_some_and(|r| r.get("retired").is_some())
+}
+
 /// The test files the scenarios name. In the `scenarios` shape a test may be a
 /// bare function name: its file is the scenario's `file`, else the one file
 /// under a `tests/` directory that declares it.
@@ -1054,6 +1546,10 @@ pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, loc
         // otherwise parse still guards its tests (ADR-2611081151 §1).
         let raw: Option<Value> =
             std::fs::read_to_string(spec_path(&root, &a.id)).ok().and_then(|t| serde_json::from_str(&t).ok());
+        if is_retired(raw.as_ref()) {
+            println!("  {} {} retired: its spec no longer guards its tests (ADR-2611051850 §6)", "\u{25cb}".dimmed(), a.id);
+            continue;
+        }
         let (text, spec) = match load_text(&root, &a.id) {
             Ok(Some(loaded)) => loaded,
             Ok(None) => {
@@ -1076,6 +1572,18 @@ pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, loc
         }
         if let Err(why) = acceptance_holds(&spec) {
             println!("  {} {} {}", "\u{2717}".red(), a.id, why);
+            fatal += 1;
+        }
+        // An acceptance that names no person cannot show a person accepted
+        // (ADR-2612011643 §4).
+        if spec.accepted.as_ref().is_some_and(Acceptance::unattributed) {
+            println!(
+                "  {} {} acceptance-unattributed: the acceptance has no `by`, so it names no person. The person accepting \
+                 sets HEXA_PERSON or `git config hexa.person` and runs `hexa spec accept {}`",
+                "\u{2717}".red(),
+                a.id,
+                a.id
+            );
             fatal += 1;
         }
         let amended = amendments_of(&text);
@@ -1885,5 +2393,52 @@ mod tests {
         assert_ne!(a, target.join("wt-f4268d3"));
         assert!(a.starts_with(target) && b.starts_with(target));
         assert!(a.file_name().unwrap().to_string_lossy().contains(std::process::id().to_string().as_str()));
+    }
+
+    #[test]
+    fn the_person_is_by_then_hexa_person_then_git_config_and_never_the_checkout() {
+        let none = || None;
+        assert_eq!(person(None, Some("Ana".into()), || Some("Ben".into())).unwrap().as_deref(), Some("Ana"), "HEXA_PERSON wins over git config");
+        assert_eq!(person(None, None, || Some("Ben".into())).unwrap().as_deref(), Some("Ben"));
+        assert_eq!(person(None, Some("  ".into()), || Some("Ben".into())).unwrap().as_deref(), Some("Ben"), "a blank HEXA_PERSON is unset");
+        assert_eq!(person(Some("Cy"), Some("Ana".into()), none).unwrap().as_deref(), Some("Cy"), "--by names the person");
+        assert!(person(Some(" "), Some("Ana".into()), none).is_err(), "a blank --by is refused, not replaced");
+        assert_eq!(person(None, None, none).unwrap(), None, "no person: refused by the caller");
+        assert_eq!(person(None, None, || Some(String::new())).unwrap(), None);
+    }
+
+    #[test]
+    fn via_is_claude_code_then_terminal_then_other() {
+        assert_eq!(via(Some("cc".into()), None, true), "claude-code");
+        assert_eq!(via(None, Some("hs".into()), false), "claude-code");
+        assert_eq!(via(Some(" ".into()), None, true), "terminal", "a blank session id is unset");
+        assert_eq!(via(None, None, false), "other");
+    }
+
+    #[test]
+    fn an_acceptance_record_survives_later_writes_of_the_same_acceptance() {
+        let old = json!({ "by": "Ana", "sha256": "h", "recorded_by": "lead", "via": "terminal", "at": "t" });
+        let mut out = json!({ "accepted": { "by": "Ana", "sha256": "h" } });
+        carry_acceptance(&mut out, Some(&old), None);
+        assert_eq!(out["accepted"]["via"], "terminal");
+        let mut other = json!({ "accepted": { "by": "Ana", "sha256": "new" } });
+        carry_acceptance(&mut other, Some(&old), None);
+        assert!(other["accepted"].get("via").is_none(), "a new acceptance does not inherit the old one's record");
+        let fresh = json!({ "by": "Ana", "recorded_by": "lead", "via": "claude-code", "at": "t2" });
+        carry_acceptance(&mut other, Some(&old), Some(&fresh));
+        assert_eq!(other["accepted"]["via"], "claude-code");
+    }
+
+    #[test]
+    fn a_draft_fixture_is_a_list_of_scenarios_or_a_spec() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.json");
+        std::fs::write(&p, r#"[{"id":"S01","decision":["§1"],"kind":"example","description":"d","when":"`x y` runs"}]"#).unwrap();
+        let s = read_draft_fixture(&p, "ADR-1").unwrap();
+        assert_eq!((s.adr.as_str(), s.specs.len()), ("ADR-1", 1));
+        std::fs::write(&p, r#"{"scenarios":[{"id":"S01","decision":["§1"],"kind":"negative","description":"d"}]}"#).unwrap();
+        assert_eq!(read_draft_fixture(&p, "ADR-1").unwrap().specs[0].kind, Kind::Negative);
+        std::fs::write(&p, "3").unwrap();
+        assert!(read_draft_fixture(&p, "ADR-1").is_err());
     }
 }

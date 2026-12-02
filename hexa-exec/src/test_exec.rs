@@ -320,10 +320,31 @@ fn with_context(reason: &str, out: &str, line: &str) -> String {
     }
 }
 
+/// Why a failed cargo test failed: its panic line and the message under it,
+/// up to eight lines of 300 characters. The last lines of the output are
+/// cargo's summary and its build lines on stderr, and say only that it failed.
+fn panic_excerpt(out: &str) -> Option<String> {
+    let mut lines = out.lines().skip_while(|l| !(l.starts_with("thread '") && l.contains("panicked at")));
+    let first = lines.next()?;
+    let rest = lines
+        .take_while(|l| {
+            !l.starts_with("stack backtrace:")
+                && !l.starts_with("note: run with `RUST_BACKTRACE")
+                && !l.starts_with("failures:")
+                && !l.starts_with("---- ")
+        })
+        .filter(|l| !l.trim().is_empty());
+    let shown: Vec<String> = std::iter::once(first).chain(rest).take(8).map(|l| l.chars().take(300).collect()).collect();
+    Some(shown.join("\n"))
+}
+
 fn judge_cargo(module: bool, ok: bool, out: &str) -> TestRun {
     if !ok {
         if out.contains("test result: FAILED") {
-            return TestRun::Failed(tail(out, 10));
+            return TestRun::Failed(match panic_excerpt(out) {
+                Some(why) => format!("{why}\n{}", tail(out, 10)),
+                None => tail(out, 10),
+            });
         }
         let compile = out.contains("could not compile") || out.contains("error[E");
         return TestRun::Broken { compile, tail: tail(out, 10) };
@@ -381,6 +402,17 @@ async fn run_remote(dir: &Path, template: &str, commit: &str, cmds: Vec<String>)
     run_remote_full(dir, template, commit, cmds).await.map(|(v, _)| v)
 }
 
+/// One gate for `commit` through `template`, from `dir`, in the same protocol as every remote run
+/// (ADR-2611191120 §3–§5): (exit 0, output), or why the runner proved nothing. For `hexa agent
+/// report --outcome passed` under `test.remote` (ADR-2612011643 decision 5); never runs it here.
+pub async fn run_remote_gate(dir: &Path, template: &str, commit: &str, gate: &str) -> Result<(bool, String), String> {
+    let mut segments = run_remote(dir, template, commit, vec![gate.to_string()]).await?;
+    if segments.is_empty() {
+        return Err("runner failure: the remote run returned no result for the gate".into());
+    }
+    Ok(segments.remove(0))
+}
+
 /// [`run_remote`], with the runner's whole output too: what it printed around
 /// the commands (which commit it checked out) is evidence as well.
 async fn run_remote_full(
@@ -392,7 +424,7 @@ async fn run_remote_full(
     let n = run_tag();
     let full = remote_command(template, commit, &batch_script_for(&n, commit, &cmds))?;
     let (_, out) = crate::direct_exec::run_runner_template(&full, dir).await;
-    if !runner_ran(&out, commit) {
+    if !runner_ran(&out, &n, commit) {
         return Err(format!(
             "runner failure: the remote runner's output does not name commit {commit}, so it is not known to have run it \
              (unreachable, or it checked out something else). Nothing was run here instead. Its last lines:\n{}",
@@ -847,6 +879,26 @@ pub async fn gate_patch_remote(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failed_cargo_test_says_why_it_failed() {
+        let out = "running 1 test\ntest s01 ... FAILED\n\nfailures:\n\n---- s01 stdout ----\n\nthread 's01' (7) panicked at tests/x.rs:9:5:\nthe first candidate stops after 4 failed calls:\n  left: 5\n right: 4\nstack backtrace:\n   0: x\n\nfailures:\n    s01\n\ntest result: FAILED. 0 passed; 1 failed\n   Compiling a\nerror: test failed\n";
+        let why = match super::judge_cargo(false, false, out) {
+            super::TestRun::Failed(why) => why,
+            _ => panic!("a failed test is Failed"),
+        };
+        assert!(why.starts_with("thread 's01' (7) panicked at tests/x.rs:9:5:"), "{why}");
+        assert!(why.contains("4 failed calls") && why.contains("left: 5"), "{why}");
+        let excerpt: Vec<&str> = why.lines().take(4).collect();
+        assert_eq!(
+            excerpt,
+            ["thread 's01' (7) panicked at tests/x.rs:9:5:", "the first candidate stops after 4 failed calls:", "  left: 5", " right: 4"],
+            "the panic and its message, then the last lines: {why}"
+        );
+        assert!(why.contains("test result: FAILED"), "the summary still follows: {why}");
+        let plain = "test result: FAILED. 0 passed; 1 failed\n";
+        assert!(matches!(super::judge_cargo(false, false, plain), super::TestRun::Failed(w) if w == super::tail(plain, 10)));
+    }
+
 
     /// A plan its owner marked unconfined runs outside the confinement: it
     /// may write beyond its checkout, which a confined run may not

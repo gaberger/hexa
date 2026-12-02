@@ -6,7 +6,7 @@
 > [`ARCHITECTURE.md`](../../ARCHITECTURE.md); for *why* a decision was made,
 > read the ADR itself.
 
-**92 ADRs** across 1 epochs.
+**101 ADRs** across 1 epochs.
 
 ## Epoch: `single-agent` — **current**
 
@@ -14,10 +14,19 @@ _One gateway-mediated agent loop; code-graph context as the differentiator_
 
 | ADR | Status | Title | Superseded-By |
 |-----|--------|-------|---------------|
+| ADR-2612011643 | accepted | ADR-2612011643: hexa states the work precisely enough for a runner to drive it: decisions with kinds, state that follows the session, a person on acceptance, tasks that close, and a plan built from the ADR |  |
 | ADR-2611300030 | proposed | ADR-2611300030: An efficacy eval compares hexa with the bare agent |  |
 | ADR-2611300700 | accepted | ADR-2611300700: An agent run is measured by its turns and its cache, capped, and kept cache-safe where hexa runs the loop |  |
+| ADR-2611302215 | accepted | ADR-2611302215: A passing gate holds the board to it, and `hexa adr gates --record-built` writes the line |  |
+| ADR-2611290029 | proposed | ADR-2611290029: A supervisor service drives every ADR to its end |  |
 | ADR-2611291345 | accepted | ADR-2611291345: Repeated evals measure a change against its noise floor |  |
 | ADR-2611291346 | accepted | ADR-2611291346: A gate runs model-written code inside a confinement |  |
+| ADR-2611291404 | accepted | ADR-2611291404: The do-loop hands a failed attempt forward, and samples cheap candidates in parallel |  |
+| ADR-2611291405 | accepted | ADR-2611291405: Every hook decision is recorded, and real sessions' compliance is reported |  |
+| ADR-2611291406 | accepted | ADR-2611291406: The do-loop reads a symbol from the code graph |  |
+| ADR-2611291407 | accepted | ADR-2611291407: Each numbered ADR decision is a node in the code graph |  |
+| ADR-2611291408 | accepted | ADR-2611291408: An opt-in canary tells whether an inference endpoint leaks prompts |  |
+| ADR-2611291409 | accepted | ADR-2611291409: `hexa hey` and the prompt hook say when they are unsure |  |
 | ADR-2611250845 | accepted | ADR-2611250845: `hexa adr features` lists every feature the decisions name, with where each stands |  |
 | ADR-2611240900 | accepted | ADR-2611240900: The lifecycle runs its gates where the project says tests run |  |
 | ADR-2611231400 | accepted | ADR-2611231400: A remote gate commits red or green, tries itself first, and says what it did in one object |  |
@@ -46,7 +55,7 @@ _One gateway-mediated agent loop; code-graph context as the differentiator_
 | ADR-2610301500 | accepted | ADR-2610301500: A dead end gives a guide, and the guide records the gap |  |
 | ADR-2610281011 | accepted | ADR-2610281011: design is the first stage of the hexa loop |  |
 | ADR-2610281442 | accepted | ADR-2610281442: a sealed test can pass, and its writer sees the API it tests |  |
-| ADR-2610281500 | accepted | ADR-2610281500: managed mode, hexa driven by a harness that owns every model call |  |
+| ADR-2610281500 | completed | ADR-2610281500: managed mode, hexa driven by a harness that owns every model call |  |
 | ADR-2610281516 | accepted | ADR-2610281516: inference is measured, cached, and repaired rather than repeated |  |
 | ADR-2610281552 | accepted | ADR-2610281552: a new project is consistent on day one |  |
 | ADR-2610281628 | accepted | ADR-2610281628: an amended decision is re-proved where it changed |  |

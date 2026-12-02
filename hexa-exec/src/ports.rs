@@ -129,6 +129,20 @@ impl std::fmt::Display for FrontierError {
     }
 }
 
+/// What one frontier call may do (ADR-2610161730 §1). Every call names one;
+/// none runs with permissions skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// A completion: no tools at all.
+    Complete,
+    /// A reviewer: it reads the tree and changes nothing.
+    Review,
+    /// An edit: `target` (a path, or a glob such as `src/lib/**`) and each
+    /// `extra` path may be written, and `evidence` is the one shell command
+    /// it may run.
+    Edit { target: String, extra: Vec<String>, evidence: String },
+}
+
 /// The frontier agent (`claude -p`): given a prompt and a working tree, it
 /// works and answers. The budget, the process, and recording what it cost are
 /// the adapter's; the loops only ask.
@@ -156,6 +170,21 @@ pub trait Frontier: Send + Sync {
     ) -> Result<String, FrontierError> {
         let _ = task_turns;
         self.run(prompt, cwd, timeout, source).await
+    }
+
+    /// [`Frontier::run_capped`] held to `scope` (ADR-2610161730 §1). An
+    /// adapter with no permission model of its own runs as `run_capped` does.
+    async fn run_scoped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: std::time::Duration,
+        source: &str,
+        task_turns: Option<u32>,
+        scope: &Scope,
+    ) -> Result<String, FrontierError> {
+        let _ = scope;
+        self.run_capped(prompt, cwd, timeout, source, task_turns).await
     }
 
     /// The same agent, pinned to `model`. An adapter that cannot choose a model
@@ -277,6 +306,27 @@ pub trait Forge: Send + Sync {
     /// The open pull request from branch `head`, if any (§5).
     fn find_pr(&self, head: &str) -> Result<Option<hexa_core::ports::forge::PrRef>, hexa_core::ports::forge::ForgeError>;
     fn open_pr(&self, d: &hexa_core::ports::forge::PrDraft) -> Result<hexa_core::ports::forge::PrRef, hexa_core::ports::forge::ForgeError>;
+    /// One pull request's state: open, merged, checks, reviews, head
+    /// (ADR-2611290029). A forge that cannot say refuses.
+    fn pr_state(
+        &self,
+        number: u64,
+    ) -> Result<hexa_core::ports::forge::PrState, hexa_core::ports::forge::ForgeError> {
+        Err(hexa_core::ports::forge::ForgeError::Refused(format!(
+            "this forge cannot read pull request #{number}"
+        )))
+    }
+    /// Merge pull request `number` only if its head is still `head_sha`.
+    fn merge_pr(
+        &self,
+        number: u64,
+        head_sha: &str,
+    ) -> Result<(), hexa_core::ports::forge::ForgeError> {
+        let _ = head_sha;
+        Err(hexa_core::ports::forge::ForgeError::Refused(format!(
+            "this forge cannot merge pull request #{number}"
+        )))
+    }
 }
 
 /// What `hexa forge status` asks a forge, and nothing else: whether it

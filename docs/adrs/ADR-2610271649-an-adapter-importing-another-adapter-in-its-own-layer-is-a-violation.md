@@ -7,6 +7,7 @@ date: 2026-10-27
 
 **Status:** Accepted
 **Date:** 2026-10-27
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** The 2026-10-27 drift report (`docs/analysis/2026-10-27_DRIFT_REPORT.md`) found eight tools in `hexa-exec/src/tools` calling `crate::local_store::…` and `crate::telegram_notifier::…`, two other secondary adapters, while `hexa analyze` reported 0 violations. `is_allowed_import` (`hexa-analysis/src/layer_classifier.rs`) returns true for any import whose two ends are in the same layer, so rule 5, "adapters never import other adapters", is checked only between primary and secondary. A probe of hexa with the rule applied within a layer found 48 import edges, about 20 adapter pairs. hexa has graded itself A+ through this.
 
 ## Context

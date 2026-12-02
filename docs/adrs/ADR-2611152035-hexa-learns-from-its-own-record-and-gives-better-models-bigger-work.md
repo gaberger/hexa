@@ -83,3 +83,47 @@ hexa keeps what each run teaches, uses it on the next run, and sizes the work it
 - ADR-2611151645: harden checks its gate before it hunts
 - ADR-2610301500: a dead end gives a guide and records the gap
 - Gaps recorded in harness on 2026-11-15: `harden-does-not-generalize`, `harden-focus`, `harden-resets-others-commits`, `do-run-commits-whole-tree`, `doctor-skills`
+
+## Addendum, 2026-12-01: P5 is built
+
+`hexa harden --focus "<what to look for>" <target>` runs that one check in place of the four default lenses. `--focus lesson:<key>` takes the check from a lesson stored in project memory, and a key that is not stored is refused before anything is recorded or asked. Verify, the fix loop and the gates are unchanged. Harden takes one target, so "across all targets" is that one. Red at `7b901bc`, green at `dde89fb`.
+
+Still open: P1 (ADR-2610221834), P2, P3 and P6.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus`
+
+## Addendum, 2026-12-01: P2 is built
+
+After verify, one call groups the confirmed findings by root cause. A group of two or more is fixed as one unit: the fix prompt names the cause and every member, asks for one shared change, and asks for a regression test per member; the unit is gated and committed once. A singleton is fixed as before. A grouping that leaves a finding out, names one twice or does not answer is not used, and every finding is fixed on its own, so grouping can save fixes but never drop one. One confirmed finding asks no grouping call. The report lists each group's cause and members, and counts a group's members, not its unit, as fixed or deferred. Red at `7d57d3f`, green at `f83d93a`.
+
+Still open: P1 (ADR-2610221834), P3 and P6.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause`
+
+## Addendum, 2026-12-01: P3 is built, without the class test
+
+After a group is fixed and committed, one call asks what should outlive the run. A proposed rule, in the `[[adr_rules]]` form, is checked on the files the fix changed: it is kept only when it fires on the code before the fix commit and not on the code after it, and is dropped otherwise, with the reason. A kept rule goes to `.hexa/harden/proposed-rules.toml`, named for its fix commit, for a person to review and move into `.hexa/ADR-rules.toml`, since a rule is policy (Consequences). Without a kept rule, the lesson is stored in project memory under its `lesson:` key, and the line for CLAUDE.md is printed as a proposal. A group that leaves neither is reported as having left nothing behind. Red at `6f97f61`, green at `5b01a7d`.
+
+The class test (§3's third item) is not built: the fix prompt already asks for a regression test per member, and a test over every call site needs a way to name the sites that this ADR does not give.
+
+Still open: P1 (ADR-2610221834), P6, and §3's class test.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause && cargo test -p hexa-cli --test harden_leaves_something_behind`
+
+## Addendum, 2026-12-01: P6's batch size is built
+
+`hexa harden` keeps a record per model and verb in `.hexa/harden/record.jsonl`: one line per run, with the fix units whose gate passed first time and the ones whose gate failed on the first try (the fast gate under `--fast-gate`, the full gate otherwise; a retry is not counted). A run with no `--model` is recorded under `default`. The record is the last 20 runs. Under `--fast-gate` with no `--batch`, the batch is the pool of fix units scaled by the share that passed first time, rounded up, at least one: a record of passes is one batch of the whole pool, and a record of failures is batches of one. No record keeps one batch, and `--batch` wins. The record and the batch it decided are printed in the run's first lines. A record line that cannot be read is said and not counted. Red at `a66a5d8`, green at `7e2f3c5`.
+
+Lens choice and the size of a `do run` unit (§6's second and third items) are not built: dropping a lens needs a record of which lens found what, kept per run, and a wider `do run` unit changes what one evidence command proves.
+
+Still open: P1 (ADR-2610221834), §3's class test, and §6's lens choice and unit size.
+
+## Gate
+
+`cargo test -p hexa-exec --test harden_reads_lessons && cargo test -p hexa-cli --test harden_takes_a_focus && cargo test -p hexa-cli --test harden_clusters_by_cause && cargo test -p hexa-cli --test harden_leaves_something_behind && cargo test -p hexa-cli --test harden_sizes_batches_from_record`

@@ -38,7 +38,11 @@ pub struct RunRecord {
     pub started: String,
     /// `None` while the run is in progress.
     pub ended: Option<String>,
-    /// `running|passed|failed|killed|abandoned|unknown`
+    /// `running|passed|failed|killed|abandoned|unknown`; a registered task's
+    /// record closes with the task's own outcome label (`passed (<n> passed)`,
+    /// `done (uncounted)`, `failed`, `killed`) or `released` (ADR-2612011643
+    /// §5). `abandoned` is never written for a task: it is what a reader says
+    /// of a record whose process died without an outcome.
     pub outcome: String,
     pub commit: Option<String>,
     pub worktree: Option<String>,
@@ -51,6 +55,35 @@ pub struct RunRecord {
     /// next session can say why a pass failed without running the gate again.
     #[serde(default)]
     pub gate_result: Option<GateResult>,
+    /// A `hexa do run`'s candidates (ADR-2611291404 §7): the signal that
+    /// stopped one early, by name, and the size of the handoff given on.
+    #[serde(default)]
+    pub escalated: Option<String>,
+    #[serde(default)]
+    pub handoff_bytes: Option<u64>,
+    /// Samples run of the first model; 1 for every run without `--samples`,
+    /// a record from before this field included.
+    #[serde(default = "one_sample")]
+    pub samples: u32,
+    #[serde(default)]
+    pub passing_samples: Option<u32>,
+    /// The sample whose patch was picked.
+    #[serde(default)]
+    pub picked: Option<u32>,
+}
+
+fn one_sample() -> u32 {
+    1
+}
+
+/// What a `hexa do run`'s candidates did, kept on its record (ADR-2611291404 §7).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Candidates {
+    pub escalated: Option<String>,
+    pub handoff_bytes: Option<u64>,
+    pub samples: u32,
+    pub passing_samples: Option<u32>,
+    pub picked: Option<u32>,
 }
 
 /// The last gate run of a pass: whether it passed, how long it took, and the
@@ -123,6 +156,11 @@ fn this_process(
         log,
         task: None,
         gate_result: None,
+        escalated: None,
+        handoff_bytes: None,
+        samples: 1,
+        passing_samples: None,
+        picked: None,
     }
 }
 
@@ -193,6 +231,17 @@ impl RunGuard {
     pub fn set_gate_result(&mut self, passed: bool, secs: u64, tail: &str) {
         if let Some(r) = self.rec.as_mut() {
             r.gate_result = Some(GateResult { passed, secs, tail: tail.to_string() });
+        }
+    }
+
+    /// Keep what the run's candidates did (ADR-2611291404 §7).
+    pub fn set_candidates(&mut self, c: &Candidates) {
+        if let Some(r) = self.rec.as_mut() {
+            r.escalated = c.escalated.clone();
+            r.handoff_bytes = c.handoff_bytes;
+            r.samples = c.samples.max(1);
+            r.passing_samples = c.passing_samples;
+            r.picked = c.picked;
         }
     }
 
@@ -288,6 +337,18 @@ pub fn begin_for_task_in(
     }
     write(dir, &rec)?;
     Ok(rec.id)
+}
+
+/// The outcome a task's run record closes with (ADR-2612011643 §5): the
+/// task's own outcome when it has one; `released` for a task freed by
+/// `hexa agent release`, so `hexa status` lists it as released and never as
+/// abandoned; `abandoned` only for a task closed with neither.
+pub fn task_run_outcome(outcome: Option<&str>, released: bool) -> &str {
+    match outcome {
+        Some(o) => o,
+        None if released => "released",
+        None => "abandoned",
+    }
 }
 
 /// Close the record of a task with its outcome and commit. Errs when the record
@@ -485,6 +546,20 @@ mod tests {
         let all = read_all(d.path()).unwrap();
         assert_eq!(all.records.len(), 1, "one run, one record");
         assert_eq!(all.records[0].outcome, "passed");
+    }
+
+    #[test]
+    fn a_released_task_record_closes_released_and_reads_released_not_abandoned() {
+        assert_eq!(task_run_outcome(None, true), "released");
+        assert_eq!(task_run_outcome(Some("done (uncounted)"), false), "done (uncounted)");
+        assert_eq!(task_run_outcome(None, false), "abandoned");
+        let d = tmp();
+        let id = begin_for_task_in(d.path(), "task-1", "T-rel", Some("true"), None).unwrap();
+        close_task_run_in(d.path(), &id, task_run_outcome(None, true), None).unwrap();
+        let r = read_one(d.path(), &id).unwrap();
+        assert!(r.ended.is_some());
+        // Its process is long gone; an ended record is read by its own outcome.
+        assert_eq!(effective_state(&r, &|_, _| false), "released");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-11-16
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** The audit behind ADR-2611160730 found that agents used about 8% of hexa, and that guidance alone (CLAUDE.md, skills) changed nothing. ADR-2611160730 changes the hooks, the verbs and the guidance. Nothing measures whether those changes move a model's behaviour, so every claim that they do is a guess.
 **Supersedes:** none. Measures ADR-2611160730.
 

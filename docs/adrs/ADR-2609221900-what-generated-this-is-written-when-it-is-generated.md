@@ -7,6 +7,7 @@ date: 2026-09-22
 
 **Status:** Accepted
 **Date:** 2026-09-22
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** The six example projects record their test counts and nothing about what produced them — no model, no provider, no date, no version of hexa. That is not in the repository or in its git history, so the question "which model wrote these?" has no answer on file. An article citing them as evidence of what the tool produces cannot answer the first follow-up question it will get.
 
 ## Context

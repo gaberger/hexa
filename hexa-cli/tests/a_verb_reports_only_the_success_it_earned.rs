@@ -443,6 +443,8 @@ fn adr_repo() -> (tempfile::TempDir, String, String) {
         (&format!("docs/adrs/{a}-first.md"), &adr_body(&a, "Proposed")),
         (&format!("docs/adrs/{b}-second.md"), &adr_body(&b, "Proposed")),
     ]);
+    // An acceptance records the person who accepts (ADR-2612011643 decision 4).
+    git(d.path(), &["config", "hexa.person", "Test Person"]);
     (d, a, b)
 }
 

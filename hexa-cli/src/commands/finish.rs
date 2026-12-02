@@ -371,6 +371,36 @@ pub fn session_open(dir: &Path, session: &str) -> SessionOpen {
     SessionOpen { blocking, reported }
 }
 
+/// What a subagent left open in its worktree (ADR-2611161800 §5, slice 5):
+/// tracked changes not committed, and its branch when it holds commits on no
+/// base. A branch pushed as it stands waits on its pull request and is
+/// reported, as are commits not pushed: a hook says those, never forces them.
+/// A worktree that is the main checkout is the session's, held by the Stop
+/// hook, and has nothing open here.
+pub fn worktree_open(dir: &Path, worktree: &Path) -> SessionOpen {
+    let mut open = SessionOpen { blocking: Vec::new(), reported: Vec::new() };
+    let Some(main) = worktrees(dir).into_iter().next().map(|(p, _)| p) else { return open };
+    if same_dir(&main, worktree) || !worktree.is_dir() {
+        return open;
+    }
+    open.blocking.extend(uncommitted_item(worktree, &uncommitted_files(worktree)));
+    open.reported.extend(unpushed_item(worktree));
+    let base = base_branch(dir);
+    let in_review = pushed_as_it_stands(worktree, &base);
+    for item in branch_items(dir, &base, Some(worktree)) {
+        match (&in_review, item.kind) {
+            (Some(upstream), "unlanded") => open.reported.push(Item {
+                kind: "in-review",
+                what: format!("{}, pushed to {upstream}", item.what),
+                fix: format!("it lands through its pull request into {base}"),
+            }),
+            (_, "unlanded") => open.blocking.push(item),
+            _ => {}
+        }
+    }
+    open
+}
+
 fn render(project: &str, items: &[Item]) -> String {
     if items.is_empty() {
         return format!("\u{2b21} nothing open in {project}: the work is on main");

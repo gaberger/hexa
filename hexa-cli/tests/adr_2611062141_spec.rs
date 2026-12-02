@@ -67,6 +67,7 @@ mod part_1 {
                 .args(args)
                 .current_dir(self.path())
                 .env("HOME", self.path())
+                .env("HEXA_PERSON", "Test Person")
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("NO_COLOR", "1")
                 .env("CLICOLOR", "0")
@@ -834,6 +835,7 @@ mod part_2 {
             .current_dir(dir)
             .stdin(Stdio::null())
             .env("NO_COLOR", "1")
+            .env("HEXA_PERSON", "Test Person")
             .output()
             .expect("hexa runs")
     }
@@ -1332,6 +1334,7 @@ mod part_3 {
             .args(args)
             .current_dir(dir)
             .env("HOME", home)
+            .env("HEXA_PERSON", "Test Person")
             .env("NO_COLOR", "1")
             .env("CLICOLOR", "0")
             .env("GIT_AUTHOR_NAME", "Test Reviewer")

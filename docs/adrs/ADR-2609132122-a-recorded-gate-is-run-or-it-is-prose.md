@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** Eighteen of this repository's twenty-two ADRs record a gate. Running all eighteen for the first time, seventeen passed and one could not run at all: `cargo test -p hexa-infer serves -p hexa-cli tier_coverage` is not valid cargo — a test filter cannot follow two `-p` flags. That gate was written into an accepted ADR and has never once been executed.
 
 ## Context

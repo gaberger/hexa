@@ -32,6 +32,13 @@ fn log_path() -> PathBuf {
     home().join("inference-log.jsonl")
 }
 
+/// The source a call is logged under: `HEXA_SPEND_SOURCE` when a caller set it
+/// for its children (the supervisor sets `supervise`, ADR-2611290029 §9), else
+/// the call's own.
+fn tagged(source: &str) -> String {
+    std::env::var("HEXA_SPEND_SOURCE").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| source.to_string())
+}
+
 /// Append one call's usage with no dollar figure. Local and API completions.
 pub fn record(model: &str, input_tokens: u64, output_tokens: u64) {
     record_with(model, input_tokens, output_tokens, None, "complete");
@@ -40,6 +47,7 @@ pub fn record(model: &str, input_tokens: u64, output_tokens: u64) {
 /// Append one call's usage. `cost_usd` is recorded only when the provider
 /// reported it; a made-up number would be worse than none.
 pub fn record_with(model: &str, input_tokens: u64, output_tokens: u64, cost_usd: Option<f64>, source: &str) {
+    let source = tagged(source);
     let path = log_path();
     if let Some(dir) = path.parent() {
         if create_dir_all(dir).is_err() {
@@ -52,6 +60,7 @@ pub fn record_with(model: &str, input_tokens: u64, output_tokens: u64, cost_usd:
         "output_tokens": output_tokens,
         "source": source,
         "ts": chrono::Utc::now().to_rfc3339(),
+        "pid": std::process::id(),
     });
     if let Some(c) = cost_usd {
         row["cost_usd"] = serde_json::json!(c);
@@ -75,8 +84,9 @@ pub fn record_usage(model: &str, input_tokens: u64, output_tokens: u64, cache_re
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cache_read_tokens": cache_read_tokens,
-        "source": "complete",
+        "source": tagged("complete"),
         "ts": chrono::Utc::now().to_rfc3339(),
+        "pid": std::process::id(),
     });
     if let Some(c) = cost_usd {
         row["cost_usd"] = serde_json::json!(c);
@@ -148,6 +158,7 @@ pub fn record_call_in(path: &Path, model: &str, usage: &crate::ports::Usage, run
         "cache_write_tokens": usage.cache_write_tokens,
         "source": source,
         "ts": chrono::Utc::now().to_rfc3339(),
+        "pid": std::process::id(),
     });
     if let Some(c) = usage.cost_usd {
         row["cost_usd"] = serde_json::json!(c);

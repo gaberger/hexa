@@ -51,10 +51,15 @@ impl RunDirs {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
+        // Short: a run nested in another puts its directory under the outer
+        // one's `TMPDIR`, and a Unix socket a test makes in a tempdir there
+        // must stay under the 104-byte address limit. The low 32 bits of the
+        // clock keep a recycled pid from meeting a stale directory.
         let base = std::env::temp_dir().join(format!(
-            "hexa-gate-{}-{}-{nanos}",
+            "hg-{:x}-{:x}{:08x}",
             std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
+            N.fetch_add(1, Ordering::Relaxed),
+            nanos as u32
         ));
         let made = std::fs::create_dir_all(base.join("tmp"))
             .and_then(|_| std::fs::create_dir_all(base.join("ctl")));
@@ -395,6 +400,24 @@ pub(crate) fn managed_child_env_removals() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A gate run inside another puts its run directory under the outer
+    /// run's `TMPDIR`, and a test in it makes its own temporary directory
+    /// there. A Unix socket made in that directory must still be addressable
+    /// (at most 104 bytes on macOS, 108 on Linux), or a test that binds one
+    /// fails only when it runs nested, as under `hexa adr gates`.
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_in_a_tempdir_of_a_nested_run_is_addressable() {
+        let outer = RunDirs::new().unwrap();
+        let name = outer.base.file_name().unwrap().to_owned();
+        // The inner run's directory has the same shape of name as the outer's.
+        let dir = outer.tmp().join(&name).join("tmp").join(".tmpAbCdEf");
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("n.sock");
+        assert!(sock.as_os_str().len() < 104, "{} is {} bytes", sock.display(), sock.as_os_str().len());
+        std::os::unix::net::UnixDatagram::bind(&sock).unwrap_or_else(|e| panic!("bind {}: {e}", sock.display()));
+    }
 
     #[test]
     fn under_unconfined_by_a_gate_runs_under_none_and_says_why() {

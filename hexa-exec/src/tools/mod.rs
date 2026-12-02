@@ -20,6 +20,7 @@ pub mod escalate_to_operator;
 pub mod memory_search;
 pub mod repo_grep;
 pub mod repo_read;
+pub mod repo_read_symbol;
 pub mod secret_scan;
 pub mod spec_draft;
 pub mod typescript_check;

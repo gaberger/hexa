@@ -77,6 +77,13 @@ Write an ADR in `docs/adrs/` with numbered decisions (`1.`, `2.` …) under
 `## Decision`. Name the port and domain files it decides in backquotes, and
 write new signatures into them now — they are what the spec author is shown.
 
+A numbered decision is **behaviour**: the spec turns it into sealed tests. A
+decision about measurement or process (a model run, a threshold applied to
+results, a review) ends its bold lead with `(process)`; a rule on later
+decisions ends it with `(constraint)`. `spec check` lists those as prose and
+needs no scenario for them; `spec draft` does not give them to the author
+(ADR-2612011643).
+
 ```bash
 hexa adr doctor              # every cited ADR id resolves to a file
 hexa loop adr ADR-<id>       # record the decision this work is under
@@ -92,13 +99,21 @@ hexa spec show ADR-<id>      # what "correct" will mean
 
 `spec draft` refuses an agent model, because an agent can read the code. Use
 a completion model; `--model claude-text` is the logged-in `claude` CLI with no
-tools.
+tools. It warns on a scenario whose `when` names nothing the ADR names: read
+those first. A scenario that cannot run comes out of an unaccepted draft with
+`hexa spec drop ADR-<id> <S> --reason "<why>"`, recorded in the spec.
 
-**A person accepts the spec. An agent never does.** Stop and ask:
+**A person accepts the spec. An agent never does,** except the supervisor
+(`hexa supervise`) where the project turns on `supervise.delegate.accept_spec`.
+Any other agent stops and asks:
 
 ```bash
 hexa spec accept ADR-<id>
 ```
+
+The acceptance records the person: `--by`, else `HEXA_PERSON`, else
+`git config hexa.person`, and refuses with `person_unknown` when none is set.
+Set `git config hexa.person "<your name>"` once.
 
 ## 3. Seal the tests, red
 
@@ -247,6 +262,31 @@ moments.
    then points at them. A list that exists only in the conversation is lost
    with it. Then close your claim:
    `hexa agent report --id <id> --outcome <passed|failed|killed> --commit <sha>`.
+
+A task with no gate (docs, an ADR, a plan) closes with
+`--outcome done --commit <pushed sha>`, recorded as `done (uncounted)`. When
+the project sets `test.remote`, `--outcome passed --commit <pushed sha>` sends
+the gate to the remote runner and never runs it here. `hexa agent release`
+records `released`, never `abandoned`.
+
+## Driving the work from a plan
+
+hexa states the work; a runner (a lead session, a supervisor, a person) starts
+it. hexa never spawns or schedules an agent (ADR-2611051850).
+
+```bash
+hexa plan add <plan> --adr ADR-<id> --phase P1 --task T1 --name "<step>" --files <paths> --gate '<cmd>'   # a task from an accepted ADR
+hexa plan ready <plan>                  # the pool: tasks that may start now, and why the rest wait
+hexa agent register --plan <plan> --task T1   # claim it: its files become leases, it leaves the pool
+hexa agent report --task T1 --outcome passed --commit <sha>
+hexa describe                           # every verb above, its output and its error codes, as JSON
+```
+
+`plan ready` holds a task back for `deps`, `leased-by <task>`,
+`adr-not-accepted` or `spec-not-accepted`, and changes nothing. `hexa status`
+lists every loop in the repository, with its worktree, and its `next` is your
+session's step wherever your worktree is. Lessons you store follow your
+session to its work checkout.
 
 Do not end a turn with a menu, or a question about work you were already asked
 to do: take the next item. If the next item needs a decision that is not yours,

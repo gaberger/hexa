@@ -1,7 +1,8 @@
 ## hexa — how to work in this project
 
-hexa is one binary. There is no daemon, no database, and no dashboard. Nothing
-needs to be started. Every verb below runs in this process and exits.
+hexa is one binary. There is no database, no dashboard,
+and no daemon that any verb depends on. Nothing needs to be started. Every verb below runs in this
+process and exits, except the opt-in supervisor, `hexa supervise serve`.
 
 `hexa --help` lists the verbs. `hexa status` says where the work stands: the
 loop (ADR, gate, stage, checklist), what is in flight in this repo, and the
@@ -36,7 +37,14 @@ own edit to project source with
 not `git add` and `git commit`. The hooks refuse a `git commit` that would
 commit project source, and print the `do gate` command that does it, filled in
 with the files and the gate. A `git commit` of docs, ADRs, specs or markdown
-only, or one that finishes a merge, is never refused.
+only, or one that finishes a merge, is never refused. Tests written before the
+code are committed while they fail, with the same command and `--expect-red`.
+It commits only a red of failed test assertions, never a compile error or zero
+tests, and prints the `hexa spec red` to run next. Under `test.remote` both
+kinds run on the remote runner, for a pushed candidate commit, never here.
+`--dry-run` shows what would be pushed and run. The last line of stdout is one
+JSON object: `ok`, `commit`, `remote_head`, `tests`, and on failure `code`,
+`hint`, `field`, `retryable`.
 
 **A new session picks up where the last one stopped.** When this session has
 recorded nothing, `hexa status`, `hexa loop` and the session-start banner show
@@ -117,7 +125,9 @@ step.
   an ADR decides it:
   1. An ADR in `docs/adrs/` (`hexa loop adr ADR-<id>`).
   2. `hexa spec draft ADR-<id>`: scenarios from the decision, never the code.
-  3. **Stop. A person runs `hexa spec accept ADR-<id>`. An agent never does.**
+  3. **Stop. A person runs `hexa spec accept ADR-<id>`.**
+     **An agent other than the supervisor never does; the supervisor may**
+     **where `supervise.delegate.accept_spec` is on.**
   4. `hexa spec tests ADR-<id> --crate <dir>`: sealed tests that fail now.
   5. `hexa loop gate "hexa spec verify ADR-<id>"`, build to it, then
      `hexa harden` and `hexa analyze .`.
@@ -127,7 +137,8 @@ step.
 
 List the steps with `hexa loop task add "<step>"` and check each off with
 `hexa loop task done N`; `hexa loop` shows where the work stands. The hooks
-stop a feature-sized edit that has no gate recorded.
+stop every edit to project source, of any size and whether an edit tool or a
+shell command makes it, while no gate is recorded for the current task.
 
 A project declares its full gate, the command that proves the whole project,
 as `gate.full` in `.hexa/project.json`: `"gate": {"full": "cargo test"}`. With

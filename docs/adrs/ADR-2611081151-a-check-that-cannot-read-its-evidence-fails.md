@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-11-08
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** the workflow value assessment of 2026-11-08 (six agents, 39 workflows, planted defects). Its two highest-ranked fixes share one cause. Four groups found independently that a gate check passes output it cannot read. Two found that a sealed test can be loosened without a trace. The owner asked for both to be fixed together (2026-11-08).
 
 ## Context
