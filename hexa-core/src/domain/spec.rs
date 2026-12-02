@@ -291,7 +291,7 @@ impl Spec {
 /// one-line span, and for a span with placeholders or flags
 /// (`hexa plan ready <plan> [--json]`) the words before them
 /// (`hexa plan ready`). Spans shorter than two characters name nothing.
-pub fn adr_names(adr_markdown: &str) -> Vec<String> {
+pub(crate) fn adr_names(adr_markdown: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let pieces: Vec<&str> = adr_markdown.split('`').collect();
     for &span in pieces.iter().take(pieces.len().saturating_sub(1)).skip(1) {
@@ -318,7 +318,7 @@ pub fn coverage(adr_id: &str, decisions: &[String], spec: &Spec) -> Vec<Finding>
 /// [`coverage`], where the decisions in `prose` (tagged `(process)` or
 /// `(constraint)`, ADR-2612011643 §1) need no scenario. A scenario may still
 /// cite one without being told the ADR does not decide it.
-pub fn coverage_with_prose(adr_id: &str, decisions: &[String], prose: &[String], spec: &Spec) -> Vec<Finding> {
+pub(crate) fn coverage_with_prose(adr_id: &str, decisions: &[String], prose: &[String], spec: &Spec) -> Vec<Finding> {
     let mut out = Vec::new();
     if spec.adr != adr_id {
         out.push(Finding::WrongAdr { expected: adr_id.to_string(), found: spec.adr.clone() });
