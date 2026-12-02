@@ -659,12 +659,35 @@ pub fn without_tests(source: &str, names: &[String]) -> String {
     }
     let mask = code_mask(source);
     let mut cut: Vec<(usize, usize)> = Vec::new();
-    for it in items(source, &mask, 0, source.len()) {
+    test_cuts(source, &mask, 0, source.len(), names, &mut cut);
+    cut.sort();
+    let mut out = String::with_capacity(source.len());
+    let mut at = 0;
+    for (a, b) in cut {
+        out.push_str(&source[at..a]);
+        at = b;
+    }
+    out.push_str(&source[at..]);
+    out
+}
+
+/// The spans of the test fns named in `names` within `source[from..to]`,
+/// at any depth of `mod { … }`: a generated file nests its tests in
+/// `mod part_N`, and a guard there must be cut like one at the top.
+fn test_cuts(source: &str, mask: &[bool], from: usize, to: usize, names: &[String], cut: &mut Vec<(usize, usize)>) {
+    for it in items(source, mask, from, to) {
+        let kind = kind_of(&it.header);
+        if kind == "mod" {
+            if let Some((open, close)) = it.body {
+                test_cuts(source, mask, open + 1, close - 1, names, cut);
+            }
+            continue;
+        }
         let is_test = it.lead.iter().any(|a| {
             let c: String = a.chars().filter(|c| !c.is_whitespace()).collect();
             c == "#[test]" || (c.starts_with("#[") && c.ends_with("::test]"))
         });
-        if !is_test || kind_of(&it.header) != "fn" {
+        if !is_test || kind != "fn" {
             continue;
         }
         let words = header_words(&it.header);
@@ -675,14 +698,6 @@ pub fn without_tests(source: &str, names: &[String]) -> String {
             cut.push((it.span.0, end));
         }
     }
-    let mut out = String::with_capacity(source.len());
-    let mut at = 0;
-    for (a, b) in cut {
-        out.push_str(&source[at..a]);
-        at = b;
-    }
-    out.push_str(&source[at..]);
-    out
 }
 
 #[cfg(test)]
@@ -756,5 +771,53 @@ mod tests {
         assert_eq!(test_ref("tests/a.rs"), None);
         assert_eq!(test_ref(".rs::f"), None);
         assert_eq!(test_ref("tests/a.rs::"), None);
+    }
+
+    /// A generated file splits its tests into `mod part_N { … }`; a guard
+    /// inside one must be cut like a top-level one, or `spec tests` cannot
+    /// set it aside and rejects the whole generation.
+    #[test]
+    fn without_tests_cuts_a_test_nested_in_a_module() {
+        let src = "\
+use x::y;
+
+#[test]
+fn top_guard() { assert!(true); }
+
+#[test]
+fn top_kept() { assert!(false); }
+
+mod part_1 {
+    use super::*;
+
+    /// S04: a guard
+    #[test]
+    fn nested_guard() { assert!(true); }
+
+    mod deeper {
+        #[tokio::test]
+        async fn deep_guard() { assert!(true); }
+
+        #[test]
+        fn deep_kept() { assert!(false); }
+    }
+
+    /// S05: kept
+    #[test]
+    fn nested_kept() { assert!(false); }
+
+    fn nested_guard_helper() {}
+}
+";
+        let names: Vec<String> = ["top_guard", "nested_guard", "deep_guard"].iter().map(|s| s.to_string()).collect();
+        let out = without_tests(src, &names);
+        for gone in ["fn top_guard(", "fn nested_guard(", "fn deep_guard(", "S04: a guard"] {
+            assert!(!out.contains(gone), "{gone} should be cut:\n{out}");
+        }
+        for kept in ["fn top_kept(", "fn nested_kept(", "fn deep_kept(", "S05: kept", "mod part_1 {", "mod deeper {", "fn nested_guard_helper()", "use super::*;"] {
+            assert!(out.contains(kept), "{kept} should stay:\n{out}");
+        }
+        // Same name, not a test: never cut.
+        assert_eq!(without_tests("fn nested_guard() {}\n", &names), "fn nested_guard() {}\n");
     }
 }
