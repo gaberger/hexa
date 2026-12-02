@@ -8,6 +8,10 @@
     "§4",
     "§5"
   ],
+  "accepted": {
+    "by": "Gary",
+    "sha256": "b3558263fcad3ffe09a3eb5d910b4805b2f7a646fad22f14f4ec3cca4f0a5791"
+  },
   "specs": [
     {
       "id": "S01",
