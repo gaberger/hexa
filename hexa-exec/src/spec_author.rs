@@ -184,6 +184,53 @@ fn refuse_an_agent(model: &str) -> Result<(), String> {
 /// The largest fenced block in a reply, or the reply when it has none. The
 /// largest, not the first: a short note in its own fence before the code was
 /// taken for the code.
+/// The answer without a module it wrapped itself in. Each part is put in its
+/// own `mod part_N` here; a model told so often wraps its answer the same way,
+/// and the tests then sit at `part_N::part_N::<fn>`, which no ref names, so
+/// every one "ran 0 tests". Only an answer that is one `mod <name> { … }`
+/// from its first line to its last is unwrapped.
+fn own_module_unwrapped(body: &str) -> String {
+    let t = body.trim();
+    let Some(rest) = t.strip_prefix("mod ") else { return body.to_string() };
+    let name_len = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(0);
+    if name_len == 0 || !rest[name_len..].trim_start().starts_with('{') {
+        return body.to_string();
+    }
+    let open = t.find('{').unwrap_or(0);
+    // Find the brace that closes the module, skipping strings, chars and
+    // line comments; it must be the answer's last character.
+    let b = t.as_bytes();
+    let (mut depth, mut i) = (0usize, open);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'\'' if i + 2 < b.len() && (b[i + 2] == b'\'' || b[i + 1] == b'\\') => {
+                i += if b[i + 1] == b'\\' { 3 } else { 2 };
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return if i == b.len() - 1 { t[open + 1..i].to_string() } else { body.to_string() };
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    body.to_string()
+}
+
 fn block(reply: &str) -> String {
     let t = reply.trim();
     // Fences are lines: one opens on its own line and the next line that is
@@ -892,7 +939,7 @@ pub async fn generate_tests_with(
             (String::new(), body, names, None)
         } else {
             let reply = hexa_infer::complete::complete_text_fresh_with(backends, model, WRITER, &ask, 8000).await?;
-            let body = block(&reply) + "\n";
+            let body = own_module_unwrapped(&block(&reply)) + "\n";
             let names = tests_by_scenario(&body, &ids);
             let mendable = unmendable_reason(&body, &ids, &names);
             (reply, body, names, mendable)
@@ -1154,7 +1201,7 @@ async fn write_batches(
         let (body, found) = loop {
             let reply = hexa_infer::complete::complete_text_fresh_with(backends, model, WRITER, &ask, 8000).await?;
             let kept = keep_answer(adr, n, &reply).map(|p| format!("\n  raw answer: {}", p.display())).unwrap_or_default();
-            let body = block(&reply) + "\n";
+            let body = own_module_unwrapped(&block(&reply)) + "\n";
             let found = tests_by_scenario(&body, &ids);
             match unmendable_reason(&body, &ids, &found) {
                 None => break (body, found),
@@ -1293,6 +1340,19 @@ async fn seal(unsealed: Unsealed, body: &str, msg: &str, removed: Option<&str>) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_answer_that_wraps_itself_in_a_module_is_unwrapped_once() {
+        let wrapped = "mod part_1 {\n    /// S01\n    #[test]\n    fn s01() { let s = \"}\"; assert_eq!(s, \"{\"); }\n}";
+        let got = super::own_module_unwrapped(wrapped);
+        assert!(!got.contains("mod part_1"), "{got}");
+        assert!(got.contains("fn s01()"), "{got}");
+        assert_eq!(super::tests_by_scenario(&got, &["S01"]).get("S01").map(String::as_str), Some("s01"));
+        // Two modules, or a module with code after it, are the answer's own.
+        for keep in ["mod a {\n}\nmod b {\n}", "mod a {\n}\n#[test]\nfn x() {}", "use x;\nmod a {}"] {
+            assert_eq!(super::own_module_unwrapped(keep), keep);
+        }
+    }
+
     use super::*;
 
     /// An inherited edition is read from the workspace root's
