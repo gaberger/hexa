@@ -1,6 +1,7 @@
 # ADR-2612031508: The supervisor writes and seals an accepted spec's tests
 
-**Status:** Accepted
+**Status:** Completed
+> 2026-12-03 Completed: spec verifies 8 of 8, 0 pending
 > 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-03
 **Drivers:** On 2026-12-03 the supervisor listed 31 items as needing the operator. Most were "its spec is accepted and has no sealed tests", each naming `hexa spec tests <ADR> --crate <dir>`. The operator asked "these all say accepted why does it need me", then: "have the supervisor write and seal spec tests".
