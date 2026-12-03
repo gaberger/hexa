@@ -704,14 +704,56 @@ pub fn guard_accept_adr(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
 
 /// Accept a spec: drafted, complete by `hexa spec check`, and committed as it stands.
 /// Whether the supervisor may write and seal `a`'s accepted spec's tests, and
-/// in which crate (ADR-2612031508 §2). The signature, decided with the ADR;
-/// it refuses everything until the decision is built.
-pub fn guard_seal_spec(_cfg: &Config, a: &AdrReading) -> Result<String, Refusal> {
-    Err(refusal(
-        "seal_spec",
-        "sealing specs is not built yet (ADR-2612031508)",
-        format!("hexa spec tests {} --crate <dir>", a.id),
-    ))
+/// the crate they go in: the first `cargo test -p <crate>` in its gate
+/// (ADR-2612031508 §2). The budget is `guard_dispatch`'s, checked beside it.
+pub fn guard_seal_spec(cfg: &Config, a: &AdrReading) -> Result<String, Refusal> {
+    let cmd = format!("hexa spec tests {} --crate <dir>", a.id);
+    if !cfg.delegate.seal_spec {
+        return Err(refusal("seal_spec", "sealing specs is switched off (supervise.delegate.seal_spec)", cmd));
+    }
+    if a.spec != SpecState::Accepted {
+        return Err(refusal("seal_spec", "its spec is not accepted and unsealed", cmd));
+    }
+    if let Some(h) = &a.held_by {
+        return Err(refusal("seal_spec", format!("{h} holds it"), cmd));
+    }
+    let Some(gate) = a.gate.as_deref() else {
+        return Err(refusal("seal_spec", "it records no gate, so no crate to put the tests in", cmd));
+    };
+    crate_in_gate(gate).ok_or_else(|| {
+        refusal(
+            "seal_spec",
+            "its gate names no crate (`cargo test -p <crate>`) to put the tests in",
+            cmd,
+        )
+    })
+}
+
+/// The first crate a `cargo test` in `gate` names with `-p`/`--package`.
+fn crate_in_gate(gate: &str) -> Option<String> {
+    let words: Vec<&str> = gate.split_whitespace().collect();
+    let mut in_test = false;
+    for (i, w) in words.iter().enumerate() {
+        if matches!(*w, "&&" | "||" | ";" | "|") {
+            in_test = false;
+            continue;
+        }
+        if *w == "test" && i > 0 && words[i - 1] == "cargo" {
+            in_test = true;
+            continue;
+        }
+        if !in_test {
+            continue;
+        }
+        let named = match *w {
+            "-p" | "--package" => words.get(i + 1).copied(),
+            _ => w.strip_prefix("--package=").or_else(|| w.strip_prefix("-p").filter(|n| !n.is_empty())),
+        };
+        if let Some(n) = named.map(|n| n.trim_matches(|c| c == '\'' || c == '"')).filter(|n| !n.is_empty() && !n.starts_with('-')) {
+            return Some(n.to_string());
+        }
+    }
+    None
 }
 
 pub fn guard_accept_spec(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
@@ -1007,15 +1049,22 @@ fn classify_adr(cfg: &Config, r: &Readings, a: &AdrReading) -> Vec<Item> {
                 return out;
             }
             SpecState::Accepted => {
-                out.push(person(
-                    format!("{id}:seal"),
-                    Some(id),
-                    refusal(
-                        "seal",
+                // The supervisor writes and seals the tests where its guard and
+                // the budget allow (ADR-2612031508 §1, §5); else the person does.
+                let key = format!("{id}:seal");
+                match guard_seal_spec(cfg, a).and_then(|krate| guard_dispatch(cfg, r).map(|()| krate)) {
+                    Ok(krate) => out.push(item(
+                        key,
+                        id,
+                        Class::Agent,
+                        Action::SealSpec {
+                            adr: id.into(),
+                            krate,
+                        },
                         "its spec is accepted and has no sealed tests",
-                        format!("hexa spec tests {id} --crate <dir>"),
-                    ),
-                ));
+                    )),
+                    Err(e) => out.push(person(key, Some(id), e)),
+                }
                 return out;
             }
             SpecState::Sealed => {}
