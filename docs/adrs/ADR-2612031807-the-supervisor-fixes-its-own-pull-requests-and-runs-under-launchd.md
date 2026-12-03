@@ -1,6 +1,7 @@
 # ADR-2612031807: The supervisor fixes its own pull requests, and runs under launchd
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-03
 **Drivers:** On 2026-12-03 the operator chose to close out ADR-2611290029 by splitting it ("Split and close", in the hexa panel). Phases S1 to S4 of that ADR are built. This ADR takes over the two phases that are not: S5 (driving its pull requests) and S6 (managed mode and launchd).
 **Splits from:** ADR-2611290029 (its phases S5 and S6, as written there on 2026-12-03).
