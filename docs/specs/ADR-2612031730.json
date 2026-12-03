@@ -9,6 +9,9 @@
   "adr": "ADR-2612031730",
   "description": "The supervisor removes stale worktrees and asks the person about the rest",
   "feature": "worktree cleanup",
+  "sealed": {
+    "hexa-cli/tests/adr_2612031730_spec.rs": "cc5e49c6899da18a8abc0e5d6e65fbf5bd9a7fc92ac71c089396cf044b9e33ef"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +21,8 @@
       "given": "A worktree with branch 'supervise/ADR-1' that is merged and has no uncommitted changes",
       "id": "S01",
       "kind": "example",
+      "red": "cfaa5ee",
+      "test": "hexa-cli/tests/adr_2612031730_spec.rs::s01_a_merged_clean_worktree_is_removed",
       "then": "Staleness::Remove { why: \"branch merged and worktree clean\" }",
       "when": "classify(WorktreeFacts { branch: Some('supervise/ADR-1'.into()), branch_exists: true, head_on_main: true, ahead_of_main: 0, dirty: 0, ..Default::default() }, now_days, grace_days)"
     },
@@ -29,6 +34,8 @@
       "given": "A worktree with branch 'supervise/ADR-1' that is merged but has uncommitted changes",
       "id": "S02",
       "kind": "negative",
+      "red": "cfaa5ee",
+      "test": "hexa-cli/tests/adr_2612031730_spec.rs::s02_a_worktree_with_uncommitted_changes_is_kept",
       "then": "Staleness::Keep { why: \"uncommitted changes\" }",
       "when": "classify(WorktreeFacts { branch: Some('supervise/ADR-1'.into()), branch_exists: true, head_on_main: true, ahead_of_main: 0, dirty: 1, ..Default::default() }, now_days, grace_days)"
     },
@@ -40,6 +47,8 @@
       "given": "Any WorktreeFacts that is not the main checkout and whose directory exists",
       "id": "S03",
       "kind": "property",
+      "red": "cfaa5ee",
+      "test": "hexa-cli/tests/adr_2612031730_spec.rs::s03_remove_exactly_when_clean_and_nothing_is_lost",
       "then": "It returns Remove exactly when dirty == 0 and (head_on_main, or a branch exists with ahead_of_main == 0 and merged, or owner is Supervisor and branch_exists is false); a worktree with dirty > 0 is never Remove or Prune",
       "when": "`classify` is called with any now and grace days"
     },
@@ -84,6 +93,8 @@
       "given": "Config with delegate.prune_worktrees: true",
       "id": "S07",
       "kind": "example",
+      "red": "cfaa5ee",
+      "test": "hexa-cli/tests/adr_2612031730_spec.rs::s07_with_the_switch_on_a_pass_prunes_worktrees",
       "then": "Runs `hexa dev worktree cleanup --force`",
       "when": "Action::PruneWorktrees"
     },
@@ -95,6 +106,8 @@
       "given": "Config with delegate.prune_worktrees: false",
       "id": "S08",
       "kind": "negative",
+      "red": "cfaa5ee",
+      "test": "hexa-cli/tests/adr_2612031730_spec.rs::s08_with_the_switch_off_no_pass_prunes_worktrees",
       "then": "Does not run cleanup",
       "when": "Action::PruneWorktrees"
     },
