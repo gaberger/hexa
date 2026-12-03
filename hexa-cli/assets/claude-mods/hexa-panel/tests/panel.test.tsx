@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, acceptTarget, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -928,4 +928,11 @@ test('a spec that changed since it was accepted is pending again, naming who acc
   ])
   expect(got).toEqual([{ kind: 'spec', id: 'ADR-3', title: 'f3 (changed since Gary accepted it)', scenarios: 8, again: true }])
   expect(staleSpecs(null)).toEqual([])
+})
+
+test('an answer that accepts a spec or an ADR opens it for the person; it is never handed to Claude', () => {
+  expect(acceptTarget('hexa spec accept ADR-2612031730')).toEqual({ kind: 'spec', id: 'ADR-2612031730' })
+  expect(acceptTarget('hexa adr accept ADR-7 --rationale x')).toEqual({ kind: 'adr', id: 'ADR-7' })
+  expect(acceptTarget('git push github main')).toBeNull()
+  expect(acceptTarget('')).toBeNull()
 })

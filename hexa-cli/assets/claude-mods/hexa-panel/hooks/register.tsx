@@ -271,6 +271,13 @@ export function parseCi(sha: string, runs: J, jobs: Record<string, J>): Ci | nul
 
 /** What `hexa supervise status --json` says: the service, and its last pass. `null` when it gave nothing. */
 /** The open asks from `hexa ask list --json`; anything malformed is left out. */
+/** The spec or ADR an answer's command accepts, if it is an acceptance: the
+ *  panel opens it for the person to confirm, never hands it to Claude. */
+export function acceptTarget(command: string): { kind: 'spec' | 'adr'; id: string } | null {
+  const m = /^hexa (spec|adr) accept (ADR-[0-9A-Za-z-]+)\b/.exec(command.trim())
+  return m ? { kind: m[1] as 'spec' | 'adr', id: m[2]! } : null
+}
+
 /** Specs `hexa spec list --json` reports as changed since they were accepted: each pending again. */
 export function staleSpecs(j: J): Pending[] {
   if (!Array.isArray(j)) return []
@@ -1265,6 +1272,14 @@ export function fillInText(argv: string[]): string {
 
 /** The person answers an ask: hexa records it, and Claude is told, to carry it out. */
 async function answerAsk($: J, a: Ask, o: AskOption) {
+  // An acceptance is the person's alone and never goes through Claude: the
+  // answer opens the spec or ADR where the panel's own Accept is, to read
+  // and confirm. The ask stays open until the acceptance is recorded.
+  const acc = acceptTarget(o.command)
+  if (acc) {
+    await (acc.kind === 'spec' ? openSpec($, acc.id) : openAdr($, acc.id))
+    return
+  }
   const r = await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
   if (r?.exitCode !== 0) {
     $.ui.toast(`hexa did not take the answer${r?.stderr ? `: ${r.stderr.trim().split('\n')[0]}` : ''}`)
