@@ -626,18 +626,22 @@ async function adrFile($: J, project: string, id: string): Promise<string | null
   }
 }
 
-async function openAdr($: J, id: string) {
+async function openAdr($: J, id: string, from?: Feature) {
   typedReason = ''
   const s = await read($, snapshot)
   if (!s) return
   const path = await adrFile($, s.project, id)
   const body = path ? await $.fs.read(path).catch(() => '') : ''
   const pending = s.pending.find(p => p.kind === 'adr' && p.id === id)
-  const feature = s.features.find(f => f.adr === id)
+  const feature = from ?? s.features.find(f => f.adr === id)
+  // Opened from a feature, the heading says where that feature stands.
+  const about = from
+    ? `${from.feature} · ${from.state}${from.total ? ` · built ${from.done} of ${from.total}` : ''}${from.released ? ` · first in ${from.released}` : ' · not in a release yet'}`
+    : null
   const detail: Detail = {
     kind: 'adr',
     id,
-    title: pending?.title ?? feature?.feature ?? id,
+    title: about ?? pending?.title ?? feature?.feature ?? id,
     body: body || `No file for ${id} in docs/adrs.`,
     canAccept: !!pending,
     rationale: '',
@@ -2102,7 +2106,7 @@ export const register: Register = on => {
     // ── features
     const featuresTab = () => {
       const list = filterFeatures(s.features, v.featureFilter)
-      const pg = pageOf(list, v.featurePage ?? 0, rows - 14)
+      const pg = pageOf(list, v.featurePage ?? 0, Math.max(3, Math.floor((rows - 14) / 2)))
       const counts: Record<string, number> = {}
       for (const f of s.features) counts[f.state] = (counts[f.state] ?? 0) + 1
       const done = counts.completed ?? 0
@@ -2137,12 +2141,21 @@ export const register: Register = on => {
             {list.length === 0 && <Text dimColor>No features in this view.</Text>}
             {list.length > 0 && (
               <Box flexDirection="column">
-                <Select
-                  key={`features-${v.featureFilter}-${pg.page}`}
-                  label={`${pg.from + 1}–${pg.from + pg.items.length} of ${list.length} · Enter opens the ADR`}
-                  options={featureOptions(pg.items, pg.from)}
-                  onSelect={(value: string) => openAdr($, adrOf(value))}
-                />
+                <Text dimColor>{`${pg.from + 1}–${pg.from + pg.items.length} of ${list.length} · press one to read its ADR`}</Text>
+                {/* Buttons, not a Select: a press reaches the pane on every surface. */}
+                {pg.items.map((f, i) => (
+                  <Box flexDirection="column">
+                    <Button
+                      key={`feat-${pg.from + i}`}
+                      label={`${FEATURE_MARK[f.state] ?? '?'} ${f.feature}`}
+                      plain
+                      onPress={() => openAdr($, f.adr, f)}
+                    />
+                    <Text dimColor wrap="truncate-end">
+                      {`    ${f.adr} · ${f.state}${f.total ? ` · built ${f.done} of ${f.total}` : ''}${f.released ? ` · in ${f.released}` : ''}`}
+                    </Text>
+                  </Box>
+                ))}
                 {pg.pages > 1 && (
                   <Box flexDirection="row" gap={1} marginTop={1}>
                     {pg.page > 0 && (

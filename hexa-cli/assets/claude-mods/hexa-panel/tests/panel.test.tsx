@@ -197,11 +197,15 @@ test('the features tab filters and lists features', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-features' })
   expect((await ui.find({ type: 'Text', text: /of 3 completed/ }))).toBeDefined()
-  const sel: any = await ui.find({ type: 'Select' })
-  expect(sel?.props.options.length).toBe(2)
-  expect(sel?.props.options[1].label).toBe('◐ hexa two works  · ADR-2')
+  const feats = async () => (await ui.findAll({ type: 'Button' })).filter((b: any) => /^feat-\d+$/.test(String(b.key)))
+  expect((await feats()).length).toBe(2)
+  expect(((await ui.find({ type: 'Button', key: 'feat-1' } as any)) as any)?.props.label).toBe('◐ hexa two works')
   await ui.press({ key: 'filter-all' })
-  expect(((await ui.find({ type: 'Select' })) as any)?.props.options.length).toBe(3)
+  expect((await feats()).length).toBe(3)
+  // Pressing a feature opens its ADR, headed by where the feature stands.
+  await ui.press({ key: 'feat-1' })
+  expect(await ui.find({ type: 'Button', key: 'back' } as any)).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /hexa two works · accepted/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -270,8 +274,8 @@ test('the features tab draws when one ADR names several features', async ($, on)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-features' })
-  const sel: any = await ui.find({ type: 'Select' })
-  expect(sel?.props.options.length).toBe(3)
+  const feats = (await ui.findAll({ type: 'Button' })).filter((b: any) => /^feat-\d+$/.test(String(b.key)))
+  expect(feats.length).toBe(3)
   FEATURES.features.pop()
   await ui.unmount()
 })
@@ -291,7 +295,7 @@ test('paths are shown beside the project, not from the root', () => {
   expect(splitPath('5 commits not on github/main', p)).toEqual({ what: '5 commits not on github/main', path: null })
 })
 
-test('a long feature list is paged, every page within what a Select holds', async ($, on) => {
+test('a long feature list is paged, every feature on some page', async ($, on) => {
   engine(on)
   const saved = FEATURES.features.slice()
   for (let i = 0; i < 130; i++)
@@ -300,14 +304,16 @@ test('a long feature list is paged, every page within what a Select holds', asyn
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 200 } }, surface: 'terminal' })
   await ui.press({ key: 'tab-features' })
   await ui.press({ key: 'filter-completed' })
-  let sel: any = await ui.find({ type: 'Select' })
-  expect(sel.props.options.length).toBe(SELECT_MAX)
-  let seen = sel.props.options.length
+  const feats = async () => (await ui.findAll({ type: 'Button' })).filter((b: any) => /^feat-\d+$/.test(String(b.key))).length
+  let shown = await feats()
+  expect(shown).toBeGreaterThan(0)
+  expect(shown).toBeLessThanOrEqual(SELECT_MAX)
+  let seen = shown
   while (await ui.find({ type: 'Button', key: 'feat-next' } as any)) {
     await ui.press({ key: 'feat-next' })
-    sel = await ui.find({ type: 'Select' })
-    expect(sel.props.options.length).toBeLessThanOrEqual(SELECT_MAX)
-    seen += sel.props.options.length
+    shown = await feats()
+    expect(shown).toBeLessThanOrEqual(SELECT_MAX)
+    seen += shown
   }
   expect(seen).toBe(131)
   FEATURES.features.length = 0
