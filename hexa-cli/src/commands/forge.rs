@@ -1,9 +1,9 @@
 //! `hexa forge add|status`: the hosts hexa knows a forge on, and whether this
 //! repository's forge answers (ADR-2611031914 §2). Also the front every forge
-//! verb shares: the target from `origin`, the `gh` on PATH, the secret scan,
-//! and running a verb off the async runtime.
+//! verb shares: the target from the remote main tracks (else `origin`), the
+//! `gh` on PATH, the secret scan, and running a verb off the async runtime.
 //!
-//! The target is read from the RAW `remote.origin.url`: `git remote get-url`
+//! The target is read from the RAW `remote.<name>.url`: `git remote get-url`
 //! applies `insteadOf`, which can turn the forge's URL into a local path.
 
 use std::path::{Path, PathBuf};
@@ -187,9 +187,16 @@ pub(crate) fn front() -> anyhow::Result<Front> {
     let root = git(&cwd, &["rev-parse", "--show-toplevel"])
         .map(PathBuf::from)
         .ok_or_else(|| anyhow::anyhow!("not in a git repository"))?;
-    let remote = git(&root, &["config", "--get", "remote.origin.url"])
+    // The remote the default branch tracks, else `origin`: the supervisor pushes
+    // where main is tracked, and its pull requests must open on the same forge.
+    let tracked = ["main", "master"]
+        .iter()
+        .filter_map(|b| git(&root, &["config", "--get", &format!("branch.{b}.remote")]))
+        .find(|r| !r.is_empty() && r != ".")
+        .unwrap_or_else(|| "origin".to_string());
+    let remote = git(&root, &["config", "--get", &format!("remote.{tracked}.url")])
         .filter(|r| !r.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("this repository has no `origin` remote; the forge follows it"))?;
+        .ok_or_else(|| anyhow::anyhow!("this repository has no `{tracked}` remote; the forge follows the remote main tracks"))?;
     let hosts = hexa_exec::forge_hosts().list().map_err(|e| anyhow::anyhow!(e))?;
     match forge_for_remote(&remote, &hosts) {
         Some(target) => Ok(Front { root, remote, target }),
