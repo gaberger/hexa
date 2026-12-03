@@ -26,6 +26,7 @@ pub mod insight;
 pub mod inference;
 pub mod init;
 pub mod memory;
+pub mod ask;
 pub mod gap;
 pub mod forge;
 pub mod issue;

@@ -245,6 +245,11 @@ enum Commands {
         #[command(subcommand)]
         action: commands::api::ApiAction,
     },
+    /// Questions for the person, shown in the hexa panel with an answer button each (add, list, answer)
+    Ask {
+        #[command(subcommand)]
+        action: commands::ask::AskAction,
+    },
     /// The dead ends hexa knows: how often each is hit, and the pull request that closes one
     Gap {
         #[command(subcommand)]
@@ -599,6 +604,7 @@ async fn run() -> anyhow::Result<()> {
             commands::memory::run(action, scope).await
         }
         Commands::Api { action } => commands::api::run(action).await,
+        Commands::Ask { action } => commands::ask::run(action),
         Commands::Gap { action } => commands::gap::run(action).await,
         Commands::Forge { action } => commands::forge::run(action).await,
         Commands::Issue { action } => commands::issue::run(action).await,
