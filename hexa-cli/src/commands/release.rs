@@ -190,7 +190,24 @@ struct Read {
 }
 
 fn read_all() -> anyhow::Result<Read> {
-    let root = root();
+    read_at(root())
+}
+
+/// The open release's scope, for `hexa go`, `hexa status` and `hexa finish`
+/// (§7). `None` when no ADR names a version above the newest tag, or the
+/// ADRs cannot be read.
+pub(crate) fn open_scope(dir: &Path) -> Option<ReleaseScope> {
+    let r = read_at(dir.to_path_buf()).ok()?;
+    let v = open_release(&named(&r), r.tag.as_ref())?;
+    Some(scope(&v, &r.scoped, &r.plans))
+}
+
+/// `<v>: <done>/<total> done`.
+pub(crate) fn count_line(s: &ReleaseScope) -> String {
+    format!("{}: {}/{} done", s.release, s.done.len(), s.done.len() + s.open.len())
+}
+
+fn read_at(root: PathBuf) -> anyhow::Result<Read> {
     let adrs = adr_files(&root)?;
     let board = board(&root);
     let built = board.iter().flatten().filter(|(_, (s, _, _))| s == "built").map(|(id, _)| id.clone()).collect();

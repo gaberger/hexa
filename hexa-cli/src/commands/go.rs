@@ -17,7 +17,32 @@ use colored::Colorize;
 
 pub async fn run() -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
+    let root = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&cwd)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+        .unwrap_or_else(|| cwd.clone());
     println!("{} hexa go\n", "\u{2b21}".cyan());
-    print!("{}", super::status::next_text(&cwd));
+    let next = super::status::next_value(&cwd);
+    let release = super::release::open_scope(&root);
+    match release.as_ref().filter(|s| !s.open.is_empty()) {
+        // The open release comes first (ADR-2612031602 §7): its next open
+        // item, unless the loop is already on one of them.
+        Some(s) if !s.open.iter().any(|o| next["adr"].as_str() == Some(o.adr.as_str())) => {
+            let o = &s.open[0];
+            println!("  {} release {}: {} {}: {}", "\u{2192}".yellow(), super::release::count_line(s), o.adr, o.title, o.missing.join("; "));
+            println!("    {}", o.command.bold());
+            println!("  then, for the loop:");
+            print!("{}", super::status::render_next_value(&next));
+        }
+        Some(s) => {
+            print!("{}", super::status::render_next_value(&next));
+            println!("  release {}", super::release::count_line(s));
+        }
+        None => print!("{}", super::status::render_next_value(&next)),
+    }
     Ok(())
 }

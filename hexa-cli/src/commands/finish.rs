@@ -423,11 +423,18 @@ pub async fn run(args: FinishArgs) -> anyhow::Result<()> {
     content.insert("project".into(), json!(project));
     content.insert("base".into(), json!(base_branch(&dir)));
     content.insert("open".into(), json!(list));
+    let release = crate::commands::release::open_scope(&dir);
+    if let Some(s) = &release {
+        content.insert("release".into(), json!({"version": s.release.to_string(), "line": crate::commands::release::count_line(s)}));
+    }
     crate::commands::events::activity("hexa-open-work", "hexa.open_work", content.clone());
     // with `--events` on stdout, fd 1 is stderr by now (events::init), so this is the person's text either way
     if args.json {
         println!("{}", serde_json::to_string_pretty(&Value::Object(content.clone()))?);
     } else {
+        if let Some(s) = &release {
+            println!("\u{2b21} release {} (hexa release status)", crate::commands::release::count_line(s));
+        }
         println!("{}", render(&project, &items));
     }
     crate::commands::events::finish(Some(Value::Object(content)));

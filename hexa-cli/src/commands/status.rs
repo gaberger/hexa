@@ -70,7 +70,12 @@ pub async fn run_text() -> anyhow::Result<()> {
 
 fn emit(args: &StatusArgs, as_json: bool) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let report = gather(&cwd, args.remote, args.all);
+    let mut report = gather(&cwd, args.remote, args.all);
+    // The open release, counted (ADR-2612031602 §7).
+    let root = git(&cwd, &["rev-parse", "--show-toplevel"]).map(std::path::PathBuf::from).unwrap_or_else(|_| cwd.clone());
+    if let Some(s) = crate::commands::release::open_scope(&root) {
+        report["release"] = json!({"version": s.release.to_string(), "line": crate::commands::release::count_line(&s), "open": s.open.iter().map(|o| &o.adr).collect::<Vec<_>>()});
+    }
     if as_json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -112,6 +117,16 @@ fn gather_core(cwd: &Path, all: bool) -> Value {
 /// The next step alone, as text lines: `hexa go`.
 pub fn next_text(cwd: &Path) -> String {
     render_next(&gather_core(cwd, false)["next"])
+}
+
+/// The loop's next step as `hexa status --json` gives it.
+pub fn next_value(cwd: &Path) -> Value {
+    gather_core(cwd, false)["next"].clone()
+}
+
+/// [`next_value`] as `hexa go` prints it.
+pub fn render_next_value(n: &Value) -> String {
+    render_next(n)
 }
 
 /// The design step the loop records, if a draft is recorded and has one
@@ -692,6 +707,9 @@ pub fn render_text(r: &Value) -> String {
     use std::fmt::Write;
     let mut o = String::new();
     let _ = writeln!(o, "{} hexa status  {}\n", "\u{2b21}".cyan(), show(&r["project"]).dimmed());
+    if let Some(line) = r["release"]["line"].as_str() {
+        let _ = writeln!(o, "release {line} (hexa release status)\n");
+    }
     let g = &r["git"];
     if g["repo"] == true {
         let mut line = format!("{} on {}", show(&g["head"]), show(&g["branch"]));
