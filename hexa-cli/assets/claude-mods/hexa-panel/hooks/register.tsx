@@ -4,6 +4,9 @@ import type { Register } from 'claude-code'
 import type {
   Ask,
   AskOption,
+  Release,
+  ReleaseItem,
+  ReleaseUi,
   HexaVersion,
   Supervisor,
   Ci,
@@ -306,6 +309,33 @@ export function parseAsks(j: J): Ask[] {
       .map((o: J) => ({ label: o.label, command: typeof o.command === 'string' ? o.command : '' }))
     return options.length ? [{ id: a.id, question: a.question, options }] : []
   })
+}
+
+export function parseRelease(j: J): Release | null {
+  if (!j || typeof j !== 'object' || typeof j.version !== 'string' || !j.is_open) return null
+  const items = (xs: J, open = false): ReleaseItem[] =>
+    (Array.isArray(xs) ? xs : []).flatMap((x: J) =>
+      x && typeof x.adr === 'string'
+        ? [{
+            adr: x.adr,
+            title: str(x.title),
+            missing: open && Array.isArray(x.missing) ? x.missing.map(str) : [],
+            command: open ? str(x.command) : '',
+            ...(x.to !== undefined ? { to: typeof x.to === 'string' ? x.to : null } : {}),
+          }]
+        : [],
+    )
+  return {
+    version: j.version,
+    latestTag: typeof j.latest_tag === 'string' ? j.latest_tag : null,
+    nextVersion: str(j.next_version),
+    done: items(j.done_items),
+    open: items(j.open, true),
+    deferred: items(j.deferred_items),
+    later: Array.isArray(j.later) ? j.later.map(str) : [],
+    unscheduled: (Array.isArray(j.unscheduled_adrs) ? j.unscheduled_adrs : []).filter((x: J) => x && typeof x.adr === 'string').map((x: J) => ({ adr: x.adr, title: str(x.title) })),
+    unscheduledPlans: Array.isArray(j.unscheduled_workplans) ? j.unscheduled_workplans.map(str) : [],
+  }
 }
 
 /** What Claude is told when the person answers an ask: the answer, and the command it chose, to run. */
@@ -715,6 +745,8 @@ async function gather($: J): Promise<Snapshot> {
   const supervisor = supR?.exitCode === 0 ? parseSupervisor(json(supR)) : null
   const askR = await run($, ['hexa', 'ask', 'list', '--json'])
   const asks = askR?.exitCode === 0 ? parseAsks(json(askR)) : []
+  const relR = await run($, ['hexa', 'release', 'status', '--json'])
+  const release = relR?.exitCode === 0 ? parseRelease(json(relR)) : null
   const verR = await run($, ['hexa', '--version'])
   const hexa = verR?.exitCode === 0 ? parseVersion(verR.stdout) : null
 
@@ -727,6 +759,7 @@ async function gather($: J): Promise<Snapshot> {
     supervisor,
     hexa,
     asks,
+    release,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1066,6 +1099,28 @@ export function blockedReason(argv: readonly string[], s: Snapshot | null, refus
   if (r) return `hexa refused it ${ago(Math.max(0, Math.floor((now - r.at) / 1000)))} ago and nothing has changed since: ${r.why}`
   return null
 }
+const releaseUi = atom({ plugin: 'hexa-panel', key: 'releaseUi' } as const, { deferring: null, choosing: false } as ReleaseUi, { shape: 'release-ui-1' })
+
+/** The ADR file a `hexa release scope|defer` line names, as `(docs/adrs/….md)`. */
+export function releasedPath(stdout: string): string | null {
+  return stdout.match(/\((docs\/adrs\/[^)]+\.md)\)/)?.[1] ?? null
+}
+
+/** The person scopes or defers from the pane: hexa writes the line, and the ADR file alone is committed. */
+async function releaseStep($: J, argv: string[], message: string) {
+  const s = await read($, snapshot)
+  const r = await run($, argv, s?.project || undefined, 60_000)
+  if (r?.exitCode !== 0) {
+    $.ui.toast(`hexa refused: ${(r?.stderr || r?.stdout || 'no answer').trim().split('\n').pop()}`)
+    return
+  }
+  const path = releasedPath(r.stdout)
+  const failed = path ? await commitRecord($, path, message) : 'hexa named no file'
+  $.ui.toast(failed ? `Written, not committed: ${failed}` : message)
+  await update($, releaseUi, () => ({ deferring: null, choosing: false }))
+  await refresh($)
+}
+
 const catalog = atom({ plugin: 'hexa-panel', key: 'catalog' } as const, [] as Verb[], { shape: 'catalog-1' })
 
 const MAX_LINES = 500
@@ -1846,6 +1901,7 @@ export const register: Register = on => {
     const v = await read($, view)
     const notes = await read($, inbox)
     const rn = await read($, runner)
+    const ru = (await read($, releaseUi)) ?? { deferring: null, choosing: false }
     const verbs = await read($, catalog)
     if (!s) return <Text dimColor>Reading hexa state…</Text>
 
@@ -2045,6 +2101,93 @@ export const register: Register = on => {
       const asks = s.asks ?? []
       return (
         <Box flexDirection="column">
+          {s.release && (() => {
+            const r = s.release
+            const total = r.done.length + r.open.length
+            const who = s.person || ''
+            return (
+              <Box flexDirection="column" borderStyle="round" borderColor={r.open.length ? 'suggestion' : 'success'} paddingX={1} marginBottom={1}>
+                <Text wrap="truncate-end">
+                  <Text bold color={r.open.length ? 'suggestion' : 'success'}>{`Release ${r.version}`}</Text>
+                  <Text>{` · ${r.done.length} of ${total} done`}</Text>
+                  <Text dimColor>{r.latestTag ? ` · after v${r.latestTag}` : ''}</Text>
+                </Text>
+                {r.open.map(o => (
+                  <Box key={`rel-o-${o.adr}`} flexDirection="column">
+                    <Text wrap="truncate-end">
+                      <Text color="suggestion">{'○ '}</Text>
+                      <Text bold>{o.adr}</Text>
+                      <Text>{` ${o.title}`}</Text>
+                    </Text>
+                    <Box flexDirection="column" paddingLeft={2}>
+                      <Text dimColor wrap="wrap">{o.missing.join('; ')}</Text>
+                      {ru.deferring === o.adr ? (
+                        <Box flexDirection="column">
+                          <Input
+                            key={`rel-defer-${o.adr}`}
+                            label={`Defer to ${r.nextVersion}, because`}
+                            placeholder="why it waits"
+                            submitLabel="defer"
+                            autoFocus
+                            onSubmit={(text: string) =>
+                              text.trim()
+                                ? releaseStep($, ['hexa', 'release', 'defer', o.adr, r.nextVersion, '--reason', text.trim(), ...(who ? ['--by', who] : [])], `release: ${o.adr} deferred from ${r.version} to ${r.nextVersion} (${who || 'the person'}, in the hexa panel): ${text.trim()}`)
+                                : $.ui.toast('Type why it waits, then press Enter')
+                            }
+                          />
+                          <Button key={`rel-defer-x-${o.adr}`} label="Cancel" plain onPress={() => update($, releaseUi, u => ({ ...u, deferring: null }))} />
+                        </Box>
+                      ) : (
+                        <Box flexDirection="row" gap={1} flexWrap="wrap">
+                          {o.command ? <RunAction k={`rel-run-${o.adr}`} label={o.command.replace(/^hexa /, '')} argv={splitArgs(o.command)} plain /> : null}
+                          <Button key={`rel-defer-${o.adr}`} label={`Defer to ${r.nextVersion}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, deferring: o.adr }))} />
+                        </Box>
+                      )}
+                    </Box>
+                  </Box>
+                ))}
+                {r.done.map(o => (
+                  <Text key={`rel-d-${o.adr}`} wrap="truncate-end">
+                    <Text color="success">{'✓ '}</Text>
+                    <Text>{`${o.adr} ${o.title}`}</Text>
+                  </Text>
+                ))}
+                {r.deferred.map(o => (
+                  <Text key={`rel-f-${o.adr}`} dimColor wrap="truncate-end">{`↷ ${o.adr} ${o.title} (deferred to ${o.to ?? 'no release'})`}</Text>
+                ))}
+                {r.open.length === 0 ? (
+                  <Text color="success" wrap="wrap">{`Everything in ${r.version} is done. Tag it: scripts/release.sh ${r.version}`}</Text>
+                ) : (
+                  <Box flexDirection="row" gap={1}>
+                    <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />
+                  </Box>
+                )}
+                <Text dimColor wrap="wrap">
+                  {[
+                    r.later.length ? `after it: ${r.later.join(', ')}` : '',
+                    `${r.unscheduled.length} unbuilt ADR(s) and ${r.unscheduledPlans.length} workplan(s) in no release`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+                {r.unscheduled.length > 0 && (
+                  <Button key="rel-choose" label={ru.choosing ? 'Hide' : `Add an ADR to ${r.version}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, choosing: !u.choosing }))} />
+                )}
+                {ru.choosing &&
+                  r.unscheduled.map(u => (
+                    <Box key={`rel-u-${u.adr}`} flexDirection="row" gap={1}>
+                      <Button
+                        key={`rel-scope-${u.adr}`}
+                        label={`+ ${u.adr}`}
+                        plain
+                        onPress={() => releaseStep($, ['hexa', 'release', 'scope', u.adr, r.version], `release: ${u.adr} scoped to ${r.version} (${who || 'the person'}, in the hexa panel)`)}
+                      />
+                      <Text dimColor wrap="truncate-end">{u.title}</Text>
+                    </Box>
+                  ))}
+              </Box>
+            )
+          })()}
           {asks.length > 0 && (
             <Box flexDirection="column" borderStyle="round" borderColor="permission" paddingX={1} marginBottom={1}>
               <Text bold color="permission">{`Waiting on you (${asks.length})`}</Text>

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, homePath, acceptTarget, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, parseRelease, releasedPath, homePath, acceptTarget, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -955,4 +955,31 @@ test('an ADR the board found only on another branch or worktree is not offered f
     ],
   })
   expect(proposed.map(p => p.id)).toEqual(['ADR-1', 'ADR-3'])
+})
+
+test('the open release is read with its items; a release that is not open is none', () => {
+  const j = {
+    version: '26.12.2', is_open: true, latest_tag: '26.12.1', next_version: '26.12.3',
+    done_items: [{ adr: 'ADR-1', title: 'One' }],
+    open: [{ adr: 'ADR-2', title: 'Two', missing: ['no spec'], command: 'hexa spec draft ADR-2' }],
+    deferred_items: [{ adr: 'ADR-3', title: 'Three', to: '26.12.3' }],
+    later: ['26.12.3'],
+    unscheduled_adrs: [{ adr: 'ADR-4', title: 'Four' }],
+    unscheduled_workplans: ['wp-a'],
+  }
+  const r = parseRelease(j)!
+  expect(r.version).toBe('26.12.2')
+  expect(r.done.map(x => x.adr)).toEqual(['ADR-1'])
+  expect(r.open[0]).toEqual({ adr: 'ADR-2', title: 'Two', missing: ['no spec'], command: 'hexa spec draft ADR-2' })
+  expect(r.deferred[0]?.to).toBe('26.12.3')
+  expect(r.unscheduled).toEqual([{ adr: 'ADR-4', title: 'Four' }])
+  expect(r.unscheduledPlans).toEqual(['wp-a'])
+  expect(parseRelease({ ...j, is_open: false })).toBeNull()
+  expect(parseRelease({ version: null, done: [], open: [] })).toBeNull()
+})
+
+test('the ADR file a scope or defer wrote is read from what hexa printed', () => {
+  expect(releasedPath('✓ ADR-1 is in release 26.12.2 (docs/adrs/ADR-1-x.md)\n')).toBe('docs/adrs/ADR-1-x.md')
+  expect(releasedPath('✓ ADR-1 moved from release 26.12.2 to 26.12.3 (docs/adrs/ADR-1-x.md)')).toBe('docs/adrs/ADR-1-x.md')
+  expect(releasedPath('nothing')).toBeNull()
 })

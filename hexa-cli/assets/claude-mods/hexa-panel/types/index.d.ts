@@ -105,6 +105,41 @@ export type Snapshot = {
   hexa?: HexaVersion | null
   /** Questions an agent put to the person (`hexa ask list --json`), oldest first. */
   asks?: Ask[]
+  /** The release target (`hexa release status --json`, ADR-2612031602); null when none is open. */
+  release?: Release | null
+}
+
+/** One ADR in a release, open or not. */
+export interface ReleaseItem {
+  adr: string
+  title: string
+  /** What is missing (open items only). */
+  missing: string[]
+  /** The command that closes the first missing thing ('' when done). */
+  command: string
+  /** The release it was deferred to (deferred items only). */
+  to?: string | null
+}
+
+/** Where the open release stands. */
+export interface Release {
+  version: string
+  latestTag: string | null
+  nextVersion: string
+  done: ReleaseItem[]
+  open: ReleaseItem[]
+  deferred: ReleaseItem[]
+  /** Later named releases. */
+  later: string[]
+  /** Accepted, unbuilt ADRs no release holds. */
+  unscheduled: { adr: string; title: string }[]
+  unscheduledPlans: string[]
+}
+
+/** The Release section's own controls: which ADR is being deferred, whether the unscheduled list is open. */
+export interface ReleaseUi {
+  deferring: string | null
+  choosing: boolean
 }
 
 /** One answer to an ask: its label, and the command that carries it out ('' runs nothing). */
@@ -275,6 +310,7 @@ declare module 'claude-code' {
       inbox: Shaped<Note[]>
       runner: Shaped<Runner>
       catalog: Shaped<Verb[]>
+      releaseUi: Shaped<ReleaseUi>
     }
   }
 }
