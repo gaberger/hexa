@@ -860,3 +860,15 @@ test('Run it on the overview hands the command to Claude in the chat, not to the
     await ui.unmount()
   }
 })
+
+test('a branch not on main can be dropped from the pane, and a copied command handed to Claude', async () => {
+  const s: any = { ...SNAP, finish: [
+    { kind: 'unlanded', what: 'supervise/ADR-9: 1 commit not on main (/w)', fix: 'land it: hexa dev worktree merge supervise/ADR-9 --force' },
+  ] }
+  const b = blockers(s)[0]!
+  expect(b.action).toMatchObject({ kind: 'copy', cmd: 'hexa dev worktree merge supervise/ADR-9 --force' })
+  expect(b.more).toEqual([{ kind: 'run', label: 'Drop the branch', argv: ['hexa', 'dev', 'worktree', 'remove', 'supervise/ADR-9', '--discard'] }])
+  // Dropping commits is confirmed first, and says it reaches the remote.
+  const r = risk(['dev', 'worktree', 'remove', 'supervise/ADR-9', '--discard'], [])
+  expect(r).toMatchObject({ level: 'outward', confirm: true })
+})

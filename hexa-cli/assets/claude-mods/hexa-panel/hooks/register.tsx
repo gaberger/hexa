@@ -1142,6 +1142,8 @@ export function risk(argvIn: readonly string[], verbs: readonly Verb[] = []): Ri
   if (v2 === 'supervise install')
     return { level: 'local', why: 'installs and starts a systemd service in your account that drives every ADR; it can push, open pull requests and spend up to its daily budget', confirm: true }
   if (v2 === 'supervise uninstall') return { level: 'local', why: 'stops the supervisor and takes its systemd service out; its record of past passes is kept', confirm: true }
+  if (argv.slice(0, 3).join(' ') === 'dev worktree remove' && argv.includes('--discard'))
+    return { level: 'outward', why: `drops ${argv[3] ?? 'that branch'} and its commits that are not on main, here and on the remote main tracks; it prints the commit, so it can be restored. Use it on a superseded branch`, confirm: true }
   if (argv.slice(0, 3).join(' ') === 'dev worktree remove')
     return { level: 'git', why: `removes the worktree on ${argv[3] ?? 'that branch'} and its branch; hexa refuses, removing nothing, if it holds uncommitted files or commits not on main`, confirm: true }
   const git = GIT[v2] ?? GIT[v1]
@@ -1381,9 +1383,10 @@ export function blockers(s: Snapshot): Blocker[] {
         return {
           text: f.what.replace(/\s*\(.*\)$/, ''),
           who: 'you',
-          why: 'Land it on main, or delete the branch if it is superseded. Run the merge yourself and watch it: when it stops partway it leaves the branch\'s files staged in main, which the Working tree section then shows.',
-          // Not a button: a merge that stops partway stages files in main for the person to sort out.
+          why: 'Land it on main (ask Claude: when a merge stops partway it leaves the branch\'s files staged in main to sort out), or drop the branch if it is superseded.',
+          // Not a pane run: a merge that stops partway stages files in main, so Claude runs it and sorts that out.
           action: cmd ? { kind: 'copy', label: 'Copy the merge command', cmd } : null,
+          more: [{ kind: 'run', label: 'Drop the branch', argv: ['hexa', 'dev', 'worktree', 'remove', (f.what.split(':')[0] ?? '').trim(), '--discard'] }],
         }
       case 'task':
         if (mine.has(title)) return { text: `Your loop: ${title}`, who: 'you', why: f.fix, action: null }
@@ -1995,10 +1998,21 @@ export const register: Register = on => {
                               {b.action.kind === 'run' ? (
                                 <RunAction k={`blk-${i}`} label={b.action.label} plain argv={b.action.argv} />
                               ) : b.action.kind === 'copy' ? (
-                                <Button key={`blk-${i}`} label={b.action.label} plain onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
+                                <Box flexDirection="row" gap={1}>
+                                  <Button key={`blk-ask-${i}`} label="ask Claude" plain onPress={() => askClaude($, splitArgs((b.action as { cmd: string }).cmd))} />
+                                  <Button key={`blk-${i}`} label={b.action.label} plain dimColor onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
+                                </Box>
                               ) : null}
                               <Text dimColor wrap="truncate-end">{b.action.kind === 'run' ? joinArgs(b.action.argv) : b.action.kind === 'copy' ? b.action.cmd : ''}</Text>
                             </Box>
+                          )}
+                          {(b.more ?? []).map((m, j) =>
+                            m.kind === 'run' ? (
+                              <Box flexDirection="row" gap={1} marginLeft={2}>
+                                <RunAction k={`blk-${i}-more-${j}`} label={m.label} plain argv={m.argv} />
+                                <Text dimColor wrap="truncate-end">{joinArgs(m.argv)}</Text>
+                              </Box>
+                            ) : null,
                           )}
                         </Box>
                       )
@@ -2015,7 +2029,8 @@ export const register: Register = on => {
                       <Button key="guide-act" label={a.label} variant="primary" onPress={() => openTab($, a.tab)} />
                     ) : (
                       <Box flexDirection="row" gap={1}>
-                        <Button key="guide-act" label={a.label} variant="primary" onPress={(p: J) => copy($, a.cmd, p.surface)} />
+                        <Button key="guide-ask" label="Ask Claude to run it" variant="primary" onPress={() => askClaude($, splitArgs(a.cmd))} />
+                        <Button key="guide-act" label={a.label} plain dimColor onPress={(p: J) => copy($, a.cmd, p.surface)} />
                         <Text dimColor wrap="truncate-end">{a.cmd}</Text>
                       </Box>
                     )}
