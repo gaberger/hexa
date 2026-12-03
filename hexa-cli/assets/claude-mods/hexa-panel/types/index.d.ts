@@ -39,6 +39,8 @@ export type Worktree = {
 
 export type Board = {
   percent: number
+  /** How many ADRs the board lists. */
+  adrs: number
   built: number
   units: number
   drift: number
@@ -171,6 +173,8 @@ export type View = {
   tab: Tab
   showDone: boolean
   showPaths: boolean
+  /** Each section's one-line description, shown on request (?). */
+  showHelp?: boolean
   featureFilter: FeatureFilter
   featurePage: number
   detail: Detail | null

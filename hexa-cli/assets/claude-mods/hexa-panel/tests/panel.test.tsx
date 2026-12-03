@@ -668,7 +668,9 @@ test('the overview draws the grouped list of what is open, each item with its bu
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   try {
     expect(await ui.find({ type: 'Text', text: /Nothing here needs you/ })).toBeDefined()
-    // Each section says what it shows: Running now is the moment, Loop is the recorded work.
+    // Each section says what it shows on request (?): Running now is the moment, Loop is the recorded work.
+    expect(await ui.find({ type: 'Text', text: /executing on this machine this moment/ })).toBeUndefined()
+    await ui.press({ key: 'help' })
     expect(await ui.find({ type: 'Text', text: /executing on this machine this moment/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /kept between commands/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Housekeeping/ })).toBeDefined()

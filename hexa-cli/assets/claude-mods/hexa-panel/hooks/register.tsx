@@ -42,6 +42,7 @@ const VIEW0: View = {
   tab: 'overview',
   showDone: false,
   showPaths: false,
+  showHelp: false,
   featureFilter: 'open',
   featurePage: 0,
   detail: null,
@@ -129,6 +130,7 @@ export function parseBoard(b: J): { board: Board | null; proposed: Pending[] } {
   return {
     board: {
       percent: num(sum.percent) ?? 0,
+      adrs: adrs.length,
       built: num(sum.built) ?? 0,
       units: num(sum.units) ?? 0,
       drift: num(sum.drift) ?? 0,
@@ -1509,16 +1511,20 @@ export const register: Register = on => {
     const Section = ({ title, note, about, children }: { title: string; note?: string; about?: string; children?: J }) => (
       <Box flexDirection="column" marginTop={1}>
         <Text>
-          <Text bold color="claude">{title.toUpperCase()}</Text>
+          <Text bold>{title.toUpperCase()}</Text>
           {note ? <Text dimColor>{`  ${note}`}</Text> : null}
         </Text>
-        {about ? <Text dimColor italic wrap="wrap">{` ${about}`}</Text> : null}
+        {about && v.showHelp ? <Text dimColor italic wrap="wrap">{` ${about}`}</Text> : null}
         <Box flexDirection="column" paddingLeft={1}>{children}</Box>
       </Box>
     )
 
     // A button that runs one command, or, when hexa would refuse it now, the reason in its place.
     const nowMs = now * 1000
+    // The guide, once per draw; the Next step card is left out when the guide already offers that command.
+    const topGuide = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
+    const guideOffersNext =
+      !!s.next?.command && topGuide.now.action?.kind === 'run' && joinArgs(topGuide.now.action.argv) === joinArgs(splitArgs(s.next.command))
     const RunAction = (p: { k: string; label: string; argv: string[]; hotkey?: string; variant?: 'primary' | 'secondary'; plain?: boolean; dimColor?: boolean }) => {
       const why = blockedReason(p.argv, s, rn.refusals ?? [], nowMs)
       return why ? (
@@ -1684,7 +1690,7 @@ export const register: Register = on => {
           {s.error && <Text color="error">{s.error}</Text>}
 
           {(() => {
-            const gd = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
+            const gd = topGuide
             const n = gd.now
             const WHO = { you: 'your step', agent: 'an agent\'s step: ask Claude', hexa: 'hexa is on it' } as const
             const a = n.action
@@ -1854,12 +1860,14 @@ export const register: Register = on => {
             )}
             {s.otherLoops.map(o => (
               <Text wrap="truncate-middle" dimColor>
-                {`another session (${o.session.slice(0, 8)}) is on ${o.adr} at ${o.stage}, in ${short(o.worktree, s.project)}`}
+                {o.adr && o.adr !== 'none'
+                  ? `another session (${o.session.slice(0, 8)}) is working on ${o.adr} (${o.stage}) in ${short(o.worktree, s.project)}`
+                  : `another session (${o.session.slice(0, 8)}) left a small change open here, at ${o.stage}`}
               </Text>
             ))}
           </Section>
 
-          {s.next && (
+          {s.next && !guideOffersNext && (
             <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="suggestion" paddingX={1}>
               <Text bold color="suggestion">Next step</Text>
               <Text bold wrap="truncate-end">{s.next.command}</Text>
@@ -1950,12 +1958,13 @@ export const register: Register = on => {
             />
           </Section>
 
-          <Section title="Decisions (ADRs)" about={"how much of what the ADRs decided is built, from evidence."} note={b ? `${b.percent}% built` : 'unavailable'}>
+          <Section title="Decisions (ADRs)" about={"how much of what the ADRs decided is built, from evidence."} note={b ? `${b.adrs} ADRs` : 'unavailable'}>
             {!b && <Text dimColor>hexa adr board gave nothing.</Text>}
             {b && (
               <Box flexDirection="column">
-                <Progress label="ADRs built" value={b.built} max={b.units} valueText={`${b.built} of ${b.units} parts`} color="success" />
+                <Progress label="ADRs built" value={b.built} max={b.units} valueText={`${b.built} of ${b.units} parts built`} color="success" />
                 <Text wrap="truncate-end">
+                  <Text dimColor>{'ADRs: '}</Text>
                   {['built', 'building', 'accepted', 'proposed']
                     .filter(k => b.byState[k])
                     .map((k, i) => (
@@ -2249,6 +2258,7 @@ export const register: Register = on => {
         {v.tab === 'finish' && finishTab()}
         <Box flexDirection="row" gap={1} marginTop={1}>
           <Button key="refresh" label="Refresh" hotkey="r" plain dimColor onPress={() => refresh($)} />
+          <Button key="help" label={v.showHelp ? 'hide what each section is' : 'what is each section?'} hotkey="?" plain dimColor onPress={() => setView($, { showHelp: !v.showHelp })} />
         </Box>
         {footer}
       </Box>
