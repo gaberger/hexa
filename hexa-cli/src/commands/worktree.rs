@@ -41,6 +41,13 @@ pub enum WorktreeAction {
         #[arg(long)]
         json: bool,
     },
+    /// Remove one worktree and its branch, only when nothing would be lost: no uncommitted
+    /// files and no commits that are not on main
+    Remove {
+        /// The worktree's branch, as `hexa dev worktree list` shows it
+        #[arg(value_name = "BRANCH")]
+        branch: String,
+    },
     /// Remove worktrees whose branches are already merged into main. A worktree with
     /// uncommitted changes is never removed
     Cleanup {
@@ -60,7 +67,49 @@ pub async fn run(action: WorktreeAction) -> anyhow::Result<()> {
         WorktreeAction::Merge { pattern, all, force } => merge(pattern, all, force).await,
         WorktreeAction::MergeOrder { json } => merge_order(json).await,
         WorktreeAction::Cleanup { force, stale } => cleanup(force, stale).await,
+        WorktreeAction::Remove { branch } => remove_one(&branch),
     }
+}
+
+/// Remove one worktree and its branch. Refused, with nothing changed, when the
+/// branch is main, has no worktree, has uncommitted files, or holds commits
+/// that are not on main: each would lose something or is not a worktree's.
+fn remove_one(branch: &str) -> anyhow::Result<()> {
+    let main = main_branch();
+    if branch == main {
+        anyhow::bail!("{branch} is the main branch, not a worktree to remove");
+    }
+    let Some((path, _)) = parse_worktrees()?.into_iter().find(|(_, b)| b == branch) else {
+        anyhow::bail!("no worktree is on branch {branch}: `hexa dev worktree list` shows them");
+    };
+    let git = |args: &[&str], dir: Option<&str>| -> anyhow::Result<std::process::Output> {
+        let mut c = Command::new("git");
+        if let Some(d) = dir {
+            c.args(["-C", d]);
+        }
+        Ok(c.args(args).output()?)
+    };
+    let status = git(&["status", "--porcelain"], Some(&path))?;
+    let dirty = String::from_utf8_lossy(&status.stdout).lines().filter(|l| !l.is_empty()).count();
+    if !status.status.success() || dirty > 0 {
+        anyhow::bail!("{branch} has {dirty} uncommitted file(s) in {path}: commit or discard them first; nothing was removed");
+    }
+    let ahead = git(&["rev-list", "--count", &format!("{main}..{branch}")], None)?;
+    let own: usize = String::from_utf8_lossy(&ahead.stdout).trim().parse().unwrap_or(usize::MAX);
+    if !ahead.status.success() || own > 0 {
+        anyhow::bail!("{branch} has {own} commit(s) not on {main}: land it or delete it by hand; nothing was removed");
+    }
+    let out = git(&["worktree", "remove", &path], None)?;
+    if !out.status.success() {
+        anyhow::bail!("git worktree remove {path}: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    // -d, never -D: git refuses a branch whose commits are not merged.
+    let out = git(&["branch", "-d", branch], None)?;
+    if !out.status.success() {
+        anyhow::bail!("removed {path}, but kept branch {branch}: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    println!("{} removed worktree {path} and branch {branch}; nothing of its own was lost", "\u{2713}".green());
+    Ok(())
 }
 
 // ── Helpers ────────────────────────────────────────────
