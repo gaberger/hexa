@@ -1162,7 +1162,7 @@ export function blockers(s: Snapshot): Blocker[] {
     const title = f.what.replace(/^\[.\]\s*\d+\s*/, '')
     switch (f.kind) {
       case 'unpushed':
-        return { text: f.what, who: 'you', why: 'Pushing publishes your work. Only you decide when.', action: run('Copy git push') }
+        return { text: f.what, who: 'you', optional: true, why: 'Optional, whenever you choose: pushing publishes your commits, so no agent does it for you.', action: cmd ? { kind: 'copy', label: 'Copy git push', cmd } : null }
       case 'unlanded':
         return {
           text: f.what.replace(/\s*\(.*\)$/, ''),
@@ -1184,11 +1184,24 @@ export function blockers(s: Snapshot): Blocker[] {
       case 'adr':
         return { text: f.what, who: others.length ? 'other' : 'agent', why: 'It closes last, once the work above is done.', action: null }
       case 'landed':
-        return { text: f.what.replace(/\s*\(.*\)$/, ''), who: 'agent', why: 'A chore: its work is on main, nothing is lost.', action: run('Remove it') }
+        return { text: f.what.replace(/\s*\(.*\)$/, ''), who: 'agent', why: 'Housekeeping: everything it holds is already on main, so removing it loses nothing.', action: run('Remove it') }
       case 'draft':
-        return { text: f.what.split(':')[0] ?? f.what, who: 'agent', why: 'A chore: drafts nobody turned into plans.', action: run('Clear them') }
+        // Discarding deletes notes someone wrote: the person decides, so it is copied, not run.
+        return {
+          text: f.what.split(':')[0] ?? f.what,
+          who: 'you',
+          why: 'Your call: turn one into a plan with hexa plan, or discard them all. Discarding deletes them.',
+          action: cmd ? { kind: 'copy', label: 'Copy the discard command', cmd } : null,
+        }
       case 'orientation':
-        return { text: f.what.split(':')[0] ?? f.what, who: 'agent', why: 'A chore: hexa graph answers about old code until it is rebuilt.', action: run('Rebuild it') }
+        return {
+          text: f.what.split(':')[0] ?? f.what,
+          who: 'agent',
+          why: /graph/.test(f.what)
+            ? 'Housekeeping: hexa graph context and consumers answer about old code until it is rebuilt. Safe to run.'
+            : 'Housekeeping: the hexa-written part of AGENTS.md is regenerated; your own notes in it are kept. Safe to run.',
+          action: run(/graph/.test(f.what) ? 'Rebuild the graph' : 'Refresh it'),
+        }
       default:
         return { text: f.what, who: 'agent', why: f.fix, action: run('Run the fix') }
     }
@@ -1308,16 +1321,27 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
         action: { kind: 'tab', label: 'Review them', tab: 'inbox' },
       }
     else if (s.next?.command && (blocked || /^hexa loop stage done\b/.test(s.next.command)) && s.finish.length) {
-      const bs = blockers(s)
-      // Push last: it publishes what the other items finish.
-      const order = (b: Blocker) => (b.who === 'other' || !b.action ? 9 : /push/i.test(b.text + b.why) && b.who === 'you' ? 5 : b.who === 'you' ? 0 : 1)
-      const first = [...bs].sort((x, y) => order(x) - order(y))[0]
-      now = {
-        text: `${s.next.command} waits on ${bs.length} open item${bs.length === 1 ? '' : 's'}; start with: ${first?.text}`,
-        why: `hexa closes a stage only when nothing is left open. ${first?.why ?? ''}`.trim(),
-        who: first?.who === 'other' ? 'hexa' : (first?.who ?? 'you'),
-        action: first?.action ?? { kind: 'tab', label: 'See them all', tab: 'finish' },
-      }
+      // Yours first, then housekeeping, then other sessions'; pushing, being optional, last of yours.
+      const rank = (b: Blocker) => (b.who === 'other' ? 3 : b.who === 'you' ? (b.optional ? 1 : 0) : 2)
+      const bs = [...blockers(s)].sort((x, y) => rank(x) - rank(y))
+      const needsYou = bs.filter(b => b.who === 'you' && !b.optional)
+      const chores = bs.filter(b => b.who === 'agent')
+      const allDone = steps.length > 0 && steps.every(st => st.state === 'done')
+      now = needsYou.length
+        ? {
+            text: needsYou[0]!.text,
+            why: needsYou[0]!.why,
+            who: 'you',
+            action: null,
+          }
+        : {
+            text: `${allDone ? 'This work is done. ' : ''}Nothing here needs you.`,
+            why: chores.length
+              ? `${chores.length} housekeeping item${chores.length === 1 ? ' is' : 's are'} left: press its button, or ask Claude to clear ${chores.length === 1 ? 'it' : 'them'}. hexa closes the stage once nothing is open.`
+              : 'Only optional steps are left.',
+            who: chores.length ? 'agent' : 'you',
+            action: null,
+          }
       return { title: guideTitle(s), steps, blockers: bs, now }
     } else if (s.next?.command)
       now = { text: s.next.text, why: 'hexa status picks this as the next step.', who: 'agent', action: { kind: 'run', label: 'Run it', argv: splitArgs(s.next.command) } }
@@ -1658,7 +1682,7 @@ export const register: Register = on => {
           {(() => {
             const gd = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
             const n = gd.now
-            const WHO = { you: 'your step', agent: 'an agent\'s step', hexa: 'hexa is on it' } as const
+            const WHO = { you: 'your step', agent: 'no action needed from you', hexa: 'hexa is on it' } as const
             const a = n.action
             return (
               <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={n.who === 'you' ? 'permission' : 'suggestion'} paddingX={1}>
@@ -1684,21 +1708,26 @@ export const register: Register = on => {
                 {gd.blockers.length > 0 && (
                   <Box flexDirection="column" marginTop={1}>
                     {gd.blockers.map((b, i) => {
-                      const tag = { you: 'you', agent: 'chore', other: 'other session', hexa: 'hexa' }[b.who]
+                      const group = b.who === 'you' ? (b.optional ? 'Yours, optional' : 'Yours') : b.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s'
+                      const prev = gd.blockers[i - 1]
+                      const prevGroup = prev && (prev.who === 'you' ? (prev.optional ? 'Yours, optional' : 'Yours') : prev.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s')
                       return (
                         <Box flexDirection="column">
-                          <Box flexDirection="row" gap={1}>
-                            <Text color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'}>{`${i + 1}. [${tag}]`}</Text>
-                            <Text wrap="wrap" dimColor={b.who === 'other'}>{b.text}</Text>
-                          </Box>
-                          <Box flexDirection="row" gap={1}>
-                            <Text dimColor wrap="wrap">{`     ${b.why}`}</Text>
-                            {b.action && b.action !== a && (b.action.kind === 'run' ? (
-                              <RunAction k={`blk-${i}`} label={b.action.label} plain argv={b.action.argv} />
-                            ) : b.action.kind === 'copy' ? (
-                              <Button key={`blk-${i}`} label={b.action.label} plain onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
-                            ) : null)}
-                          </Box>
+                          {group !== prevGroup && (
+                            <Text bold color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'} marginTop={i ? 1 : 0}>{group}</Text>
+                          )}
+                          <Text wrap="wrap" dimColor={b.who === 'other'}>{`• ${b.text}`}</Text>
+                          <Text dimColor wrap="wrap">{`  ${b.why}`}</Text>
+                          {b.action && b.action !== a && (
+                            <Box flexDirection="row" gap={1} marginLeft={2}>
+                              {b.action.kind === 'run' ? (
+                                <RunAction k={`blk-${i}`} label={b.action.label} plain argv={b.action.argv} />
+                              ) : b.action.kind === 'copy' ? (
+                                <Button key={`blk-${i}`} label={b.action.label} plain onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
+                              ) : null}
+                              <Text dimColor wrap="truncate-end">{b.action.kind === 'run' ? joinArgs(b.action.argv) : b.action.kind === 'copy' ? b.action.cmd : ''}</Text>
+                            </Box>
+                          )}
                         </Box>
                       )
                     })}

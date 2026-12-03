@@ -119,7 +119,8 @@ export type GuideAction =
 
 /** Where the work stands and the one thing to do now, in plain words. */
 /** One thing hexa says is open, with whose it is and what deals with it. */
-export type Blocker = { text: string; who: 'you' | 'agent' | 'other' | 'hexa'; why: string; action: GuideAction | null }
+/** `optional`: nothing waits on it, such as a push (the person's call, whenever they choose). */
+export type Blocker = { text: string; who: 'you' | 'agent' | 'other' | 'hexa'; why: string; action: GuideAction | null; optional?: boolean }
 
 export type Guide = {
   title: string

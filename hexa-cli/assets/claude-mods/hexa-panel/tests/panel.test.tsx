@@ -599,8 +599,17 @@ test('a refused next step becomes the list of what blocks it, each with whose it
   const g = guide(s, 'hexa refused it')
   expect(g.title).toBe('A small change (no ADR) · stage harden · gate x')
   expect(g.blockers.length).toBe(5)
-  expect(g.now.text).toBe('hexa loop stage done waits on 5 open items; start with: agent/c6b: 11 commits not on main')
+  // What needs the person comes first; the optional push after it, then housekeeping, then other sessions'.
+  expect(g.blockers.map(b => b.who)).toEqual(['you', 'you', 'agent', 'agent', 'other'])
+  expect(g.blockers[1]?.optional).toBe(true)
+  expect(g.now.text).toBe('agent/c6b: 11 commits not on main')
   expect(g.now.who).toBe('you')
+
+  // With only housekeeping and a push left, the guide says plainly that nothing needs the person.
+  const quiet = guide({ ...s, otherLoops: [], finish: [finish[0]!, finish[3]!, finish[4]!] }, 'hexa refused it')
+  expect(quiet.now).toMatchObject({ who: 'agent', text: 'Nothing here needs you.', action: null })
+  expect(quiet.now.why).toContain('2 housekeeping items')
+  expect(quiet.blockers.map(b => b.who)).toEqual(['you', 'agent', 'agent'])
   expect(fixCommand('finish it, then: hexa loop task done 3')).toBe('hexa loop task done 3')
   expect(fixCommand('close it out, once everything above is done: hexa loop stage done')).toBe('hexa loop stage done')
 })
