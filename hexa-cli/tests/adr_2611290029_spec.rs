@@ -1900,6 +1900,7 @@ mod part_4 {
                 accept_spec: false,
                 amend_sealed_test: false,
                 delete_own_branch: false,
+                seal_spec: false,
             },
             ..Config::default()
         }

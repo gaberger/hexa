@@ -49,7 +49,8 @@ pub enum Mode {
     Dispatch,
 }
 
-/// The six delegated steps, each its own switch.
+/// The delegated steps, each its own switch: six from ADR-2611290029 §6,
+/// and sealing an accepted spec from ADR-2612031508 §1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Delegation {
@@ -61,6 +62,8 @@ pub struct Delegation {
     pub accept_spec: bool,
     pub amend_sealed_test: bool,
     pub delete_own_branch: bool,
+    /// Write and seal an accepted spec's tests (ADR-2612031508 §1).
+    pub seal_spec: bool,
 }
 
 impl Default for Delegation {
@@ -72,6 +75,7 @@ impl Default for Delegation {
             accept_spec: true,
             amend_sealed_test: true,
             delete_own_branch: true,
+            seal_spec: true,
         }
     }
 }
@@ -131,10 +135,11 @@ impl Default for Config {
 // ── Readings ─────────────────────────────────────────────────────────────────
 
 /// Where an ADR's spec stands (ADR-2610221540).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum SpecState {
     /// No `docs/specs/<id>.json`.
+    #[default]
     None,
     /// Drafted, not accepted. `complete`: `hexa spec check` passes for it.
     /// `committed`: the spec file is committed as it stands.
@@ -156,7 +161,7 @@ pub struct SealDrift {
 }
 
 /// One ADR as the adapter read it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AdrReading {
     pub id: String,
     /// The status word, lower case: proposed, accepted, completed, superseded…
@@ -389,6 +394,11 @@ pub enum Action {
         adr: String,
         file: String,
         reason: String,
+    },
+    /// Run `hexa spec tests <adr> --crate <krate>` on its own branch (ADR-2612031508 §3).
+    SealSpec {
+        adr: String,
+        krate: String,
     },
     Merge {
         pr: u64,
@@ -693,6 +703,17 @@ pub fn guard_accept_adr(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
 }
 
 /// Accept a spec: drafted, complete by `hexa spec check`, and committed as it stands.
+/// Whether the supervisor may write and seal `a`'s accepted spec's tests, and
+/// in which crate (ADR-2612031508 §2). The signature, decided with the ADR;
+/// it refuses everything until the decision is built.
+pub fn guard_seal_spec(_cfg: &Config, a: &AdrReading) -> Result<String, Refusal> {
+    Err(refusal(
+        "seal_spec",
+        "sealing specs is not built yet (ADR-2612031508)",
+        format!("hexa spec tests {} --crate <dir>", a.id),
+    ))
+}
+
 pub fn guard_accept_spec(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
     let cmd = format!("hexa spec accept {}", a.id);
     if !cfg.delegate.accept_spec {
@@ -1450,6 +1471,7 @@ mod tests {
                 accept_spec: false,
                 amend_sealed_test: false,
                 delete_own_branch: false,
+                seal_spec: false,
             },
             ..Config::default()
         };

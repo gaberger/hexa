@@ -1712,6 +1712,9 @@ fn act(
             let _ = readings;
             Ok(format!("deleted {branch} (was {head}); restore with `git push {} {head}:refs/heads/{branch}`", ctx.rn()))
         }
+        sv::Action::SealSpec { adr, .. } => {
+            anyhow::bail!("sealing {adr}'s spec is not built yet (ADR-2612031508)")
+        }
         sv::Action::Report { .. } | sv::Action::None => Ok(String::new()),
     }
 }
