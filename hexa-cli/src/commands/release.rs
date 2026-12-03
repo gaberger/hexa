@@ -310,6 +310,16 @@ pub fn run(action: ReleaseAction) -> anyhow::Result<()> {
                 j["latest_tag"] = Value::from(r.tag.map(|t| t.to_string()));
                 j["unscheduled_adrs"] = serde_json::json!(un_adrs.iter().map(|a| serde_json::json!({"adr": a.id, "title": a.title})).collect::<Vec<_>>());
                 j["unscheduled_workplans"] = serde_json::json!(un_plans);
+                let title = |id: &str| r.scoped.iter().find(|a| a.id == id).map(|a| a.title.clone()).unwrap_or_default();
+                if let Some(sc) = &s {
+                    j["done_items"] = serde_json::json!(sc.done.iter().map(|id| serde_json::json!({"adr": id, "title": title(id)})).collect::<Vec<_>>());
+                    j["deferred_items"] = serde_json::json!(sc
+                        .deferred
+                        .iter()
+                        .map(|id| serde_json::json!({"adr": id, "title": title(id), "to": r.scoped.iter().find(|a| &a.id == id).and_then(|a| a.release).map(|v| v.to_string())}))
+                        .collect::<Vec<_>>());
+                    j["next_version"] = Value::from(next_after(&sc.release).to_string());
+                }
                 j["later"] = serde_json::json!(named(&r).into_iter().filter(|n| Some(*n) > v && r.tag.is_none_or(|t| *n > t)).map(|n| n.to_string()).collect::<Vec<_>>());
                 println!("{}", serde_json::to_string(&j)?);
                 return Ok(());
