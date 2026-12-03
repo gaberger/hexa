@@ -271,6 +271,20 @@ export function parseCi(sha: string, runs: J, jobs: Record<string, J>): Ci | nul
 
 /** What `hexa supervise status --json` says: the service, and its last pass. `null` when it gave nothing. */
 /** The open asks from `hexa ask list --json`; anything malformed is left out. */
+/** Specs `hexa spec list --json` reports as changed since they were accepted: each pending again. */
+export function staleSpecs(j: J): Pending[] {
+  if (!Array.isArray(j)) return []
+  return j
+    .filter((x: J) => x && x.acceptance === 'stale' && typeof x.adr === 'string')
+    .map((x: J) => ({
+      kind: 'spec' as const,
+      id: x.adr,
+      title: `${str(x.feature)} (changed since ${x.accepted_by ? `${x.accepted_by} accepted it` : 'it was accepted'})`,
+      scenarios: typeof x.scenarios === 'number' ? x.scenarios : null,
+      again: true,
+    }))
+}
+
 export function parseAsks(j: J): Ask[] {
   if (!Array.isArray(j)) return []
   return j.flatMap((a: J) => {
@@ -560,6 +574,12 @@ async function pendingSpecs($: J, project: string): Promise<Pending[]> {
     } catch {
       // A spec that does not parse is hexa spec check's to report, not the pane's.
     }
+  }
+  // A spec that changed since it was accepted needs accepting again; only
+  // hexa can tell (it hashes the accepted text), so ask it.
+  const listR = await run($, ['hexa', 'spec', 'list', '--json'])
+  for (const st of staleSpecs(listR?.exitCode === 0 ? json(listR) : null)) {
+    if (!out.some(p => p.id === st.id)) out.push(st)
   }
   return out
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -918,4 +918,14 @@ test('an ask is read from hexa ask list --json, and an answer tells Claude what 
   expect(answerText(a, a.options[0]!)).toBe('My answer to "Push the 5 commits?": Push. Run `git push github main` and tell me what it did.')
   expect(answerText(a, a.options[1]!)).toBe('My answer to "Push the 5 commits?": Not yet. Carry on with that.')
   expect(parseAsks(null)).toEqual([])
+})
+
+test('a spec that changed since it was accepted is pending again, naming who accepted it', () => {
+  const got = staleSpecs([
+    { adr: 'ADR-1', feature: 'f1', scenarios: 3, acceptance: 'none', accepted_by: null },
+    { adr: 'ADR-2', feature: 'f2', scenarios: 4, acceptance: 'holds', accepted_by: 'Gary' },
+    { adr: 'ADR-3', feature: 'f3', scenarios: 8, acceptance: 'stale', accepted_by: 'Gary' },
+  ])
+  expect(got).toEqual([{ kind: 'spec', id: 'ADR-3', title: 'f3 (changed since Gary accepted it)', scenarios: 8, again: true }])
+  expect(staleSpecs(null)).toEqual([])
 })

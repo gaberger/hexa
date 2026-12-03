@@ -61,7 +61,7 @@ export type Git = {
 }
 
 /** Something that waits on a person: an ADR or a spec to accept, or an edit to a sealed test to record. */
-export type Pending = { kind: 'adr' | 'spec' | 'amend'; id: string; title: string; scenarios: number | null; file?: string }
+export type Pending = { kind: 'adr' | 'spec' | 'amend'; id: string; title: string; scenarios: number | null; file?: string; /** A spec that changed since it was accepted: accepting it again. */ again?: boolean }
 
 export type Feature = {
   adr: string
