@@ -1,0 +1,247 @@
+{
+  "adr": "ADR-2612031602",
+  "description": "An ADR names its release in one header line, and a release is exactly the ADRs that name it.",
+  "feature": "Release scope",
+  "specs": [
+    {
+      "decision": [
+        "\u00a71"
+      ],
+      "description": "An ADR with a valid release header is correctly parsed.",
+      "given": "An ADR file with the header line `**Release:** 26.12.2`",
+      "id": "S01",
+      "kind": "example",
+      "then": "It returns `Some(Version { major: 26, minor: 12, patch: 2 })`",
+      "when": "`hexa-core/src/domain/release_scope.rs` reads the ADR"
+    },
+    {
+      "decision": [
+        "\u00a71"
+      ],
+      "description": "An ADR without a release header is unscheduled.",
+      "given": "An ADR file with no `**Release:**` line",
+      "id": "S02",
+      "kind": "negative",
+      "then": "It returns `None`",
+      "when": "`hexa-core/src/domain/release_scope.rs` reads the ADR"
+    },
+    {
+      "decision": [
+        "\u00a72"
+      ],
+      "description": "The open release is correctly calculated from named versions.",
+      "given": "ADRs naming versions [26.12.1, 26.12.2, 26.12.3] and the latest tag is 26.12.1",
+      "id": "S03",
+      "kind": "example",
+      "then": "It returns `Some(Version { major: 26, minor: 12, patch: 2 })`",
+      "when": "`hexa-core/src/ports/release_scope.rs` calls `open_release`"
+    },
+    {
+      "decision": [
+        "\u00a72"
+      ],
+      "description": "No open release if all named versions are at or below the latest tag.",
+      "given": "ADRs naming versions [26.12.1, 26.12.2] and the latest tag is 26.12.2",
+      "id": "S04",
+      "kind": "negative",
+      "then": "It returns `None`",
+      "when": "`hexa-core/src/ports/release_scope.rs` calls `open_release`"
+    },
+    {
+      "decision": [
+        "\u00a73"
+      ],
+      "description": "A person can scope an ADR to a future release.",
+      "given": "An unscheduled ADR and the latest tag is 26.12.1",
+      "id": "S05",
+      "kind": "example",
+      "then": "The ADR gains the header line `**Release:** 26.12.2`",
+      "when": "`hexa release scope ADR-2612031602 26.12.2`"
+    },
+    {
+      "decision": [
+        "\u00a73"
+      ],
+      "description": "Scoping to a past or current release is refused.",
+      "given": "An unscheduled ADR and the latest tag is 26.12.1",
+      "id": "S06",
+      "kind": "negative",
+      "then": "The command exits with an error",
+      "when": "`hexa release scope ADR-2612031602 26.12.1`"
+    },
+    {
+      "decision": [
+        "\u00a74"
+      ],
+      "description": "Release status lists done, open, and deferred items.",
+      "given": "A release with 2 done ADRs, 1 open ADR, and 1 deferred ADR",
+      "id": "S07",
+      "kind": "example",
+      "then": "It prints the counts and lists each item with its state",
+      "when": "`hexa release status 26.12.2`"
+    },
+    {
+      "decision": [
+        "\u00a74"
+      ],
+      "description": "Status refuses a non-existent release version.",
+      "given": "No ADR names version 26.12.99",
+      "id": "S08",
+      "kind": "negative",
+      "then": "The command exits with an error",
+      "when": "`hexa release status 26.12.99`"
+    },
+    {
+      "decision": [
+        "\u00a75"
+      ],
+      "description": "Release check passes when all scoped ADRs are done.",
+      "given": "A release with all ADRs marked as done",
+      "id": "S09",
+      "kind": "example",
+      "then": "It exits with code 0",
+      "when": "`hexa release check 26.12.2`"
+    },
+    {
+      "decision": [
+        "\u00a75"
+      ],
+      "description": "Release check fails when any scoped ADR is open.",
+      "given": "A release with one open ADR",
+      "id": "S10",
+      "kind": "negative",
+      "then": "It exits with code 1 and lists the open item",
+      "when": "`hexa release check 26.12.2`"
+    },
+    {
+      "decision": [
+        "\u00a76"
+      ],
+      "description": "The supervisor works only on the open release.",
+      "given": "ADRs scoped to 26.12.2 and 26.12.3, latest tag is 26.12.1",
+      "id": "S11",
+      "kind": "example",
+      "then": "It processes only ADRs in the 26.12.2 release",
+      "when": "The supervisor runs with `supervise.release_scoped` enabled"
+    },
+    {
+      "decision": [
+        "\u00a76"
+      ],
+      "description": "The supervisor ignores ADRs outside the open release.",
+      "given": "An ADR scoped to 26.12.3 and latest tag is 26.12.1",
+      "id": "S12",
+      "kind": "negative",
+      "then": "It does not process the ADR",
+      "when": "The supervisor runs with `supervise.release_scoped` enabled"
+    },
+    {
+      "decision": [
+        "\u00a77"
+      ],
+      "description": "`hexa go` suggests the next open item in the open release.",
+      "given": "The open release has one open ADR",
+      "id": "S13",
+      "kind": "example",
+      "then": "It lists the open item first",
+      "when": "`hexa go`"
+    },
+    {
+      "decision": [
+        "\u00a77"
+      ],
+      "description": "`hexa go` does not suggest ADRs outside the open release.",
+      "given": "An ADR scoped to 26.12.3 and latest tag is 26.12.1",
+      "id": "S14",
+      "kind": "negative",
+      "then": "It does not list the ADR",
+      "when": "`hexa go`"
+    },
+    {
+      "decision": [
+        "\u00a72"
+      ],
+      "description": "The open release is always the lowest version above the latest tag.",
+      "given": "Any set of named versions and a latest tag",
+      "id": "S15",
+      "kind": "property",
+      "then": "It returns the smallest version greater than the latest tag, or `None` if none exists",
+      "when": "`hexa-core/src/ports/release_scope.rs` calls `open_release`"
+    },
+    {
+      "decision": [
+        "\u00a73"
+      ],
+      "description": "A new ADR starts unscheduled.",
+      "given": "A newly created ADR via `hexa design adr`",
+      "id": "S16",
+      "kind": "property",
+      "then": "It has no `**Release:**` line",
+      "when": "The ADR is accepted with `hexa adr accept`"
+    },
+    {
+      "id": "S17",
+      "decision": [
+        "\u00a71"
+      ],
+      "kind": "property",
+      "description": "A release's scope is exactly the ADRs whose header names it: no more, no fewer.",
+      "given": "Any set of ADRs, each with a `**Release:**` line naming some version or with none, and any version V",
+      "when": "`scope(V, adrs)` is computed",
+      "then": "Every ADR whose `release_of` is V appears in exactly one of done, open or deferred-from, and no ADR whose `release_of` is not V appears in done or open"
+    },
+    {
+      "id": "S18",
+      "decision": [
+        "\u00a74"
+      ],
+      "kind": "property",
+      "description": "Release status partitions the scope: every scoped ADR is done or open, never both, never neither.",
+      "given": "Any release V and any ADRs naming it, in any status and with any evidence",
+      "when": "`hexa release status V --json` is run",
+      "then": "done and open are disjoint, their union is the set of ADRs naming V, and status writes no file"
+    },
+    {
+      "id": "S19",
+      "decision": [
+        "\u00a75"
+      ],
+      "kind": "property",
+      "description": "Release check passes if and only if the scope is non-empty and nothing in it is open.",
+      "given": "Any release V and any ADRs naming it",
+      "when": "`hexa release check V` is run",
+      "then": "It exits 0 if and only if at least one ADR names V and `scope(V, adrs).open` is empty; otherwise it exits non-zero and prints each open item with the command that closes or defers it"
+    },
+    {
+      "id": "S20",
+      "decision": [
+        "\u00a76"
+      ],
+      "kind": "property",
+      "description": "Once any ADR names a release, the supervisor takes no agent step on an ADR outside the open release.",
+      "given": "Any readings in which at least one ADR names a release, with `supervise.release_scoped` on",
+      "when": "The supervisor classifies them",
+      "then": "No item of class Agent names an ADR whose release is not the open release, and each such ADR's item is Record with why `scheduled for <v>` or `unscheduled`"
+    },
+    {
+      "id": "S21",
+      "decision": [
+        "\u00a77"
+      ],
+      "kind": "property",
+      "description": "`hexa go` suggests an item from the open release whenever the open release has an open item.",
+      "given": "Any project with an open release that has at least one open item",
+      "when": "`hexa go` is run",
+      "then": "The step it suggests is one of the open release's open items, whatever other ADRs are accepted and unbuilt"
+    }
+  ],
+  "universal": [
+    "\u00a71",
+    "\u00a72",
+    "\u00a73",
+    "\u00a74",
+    "\u00a75",
+    "\u00a76",
+    "\u00a77"
+  ]
+}
