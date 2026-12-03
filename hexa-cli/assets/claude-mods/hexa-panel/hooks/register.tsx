@@ -1199,12 +1199,12 @@ let stopped = false
 async function askClaude($: J, argv: string[]) {
   const cmd = joinArgs(argv)
   await setView($, { confirm: null, tab: 'overview' })
-  try {
-    await $.prompt.submit({ text: `Run \`${cmd}\` and tell me what it did.`, asUser: true })
-    $.ui.toast(`Sent to Claude: ${cmd}`)
-  } catch {
-    $.ui.toast(`Claude could not take it: ${cmd}`)
-  }
+  // Not awaited: while Claude is mid-turn the prompt waits for the turn to end,
+  // and a press may not hold the pane past its 10s budget.
+  void Promise.resolve()
+    .then(() => $.prompt.submit({ text: `Run \`${cmd}\` and tell me what it did.`, asUser: true }))
+    .catch(() => $.ui.toast(`Claude could not take it: ${cmd}`))
+  $.ui.toast(`Sent to Claude: ${cmd}`)
 }
 
 async function requestRun($: J, argv: string[], inClaude = false) {
