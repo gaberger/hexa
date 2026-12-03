@@ -933,6 +933,7 @@ test('a spec that changed since it was accepted is pending again, naming who acc
 test('an answer that accepts a spec or an ADR opens it for the person; it is never handed to Claude', () => {
   expect(acceptTarget('hexa spec accept ADR-2612031730')).toEqual({ kind: 'spec', id: 'ADR-2612031730' })
   expect(acceptTarget('hexa adr accept ADR-7 --rationale x')).toEqual({ kind: 'adr', id: 'ADR-7' })
+  expect(acceptTarget('hexa spec amend ADR-9 --file hexa-cli/tests/a.rs')).toEqual({ kind: 'amend', id: 'ADR-9', file: 'hexa-cli/tests/a.rs' })
   expect(acceptTarget('git push github main')).toBeNull()
   expect(acceptTarget('')).toBeNull()
 })

@@ -273,8 +273,11 @@ export function parseCi(sha: string, runs: J, jobs: Record<string, J>): Ci | nul
 /** The open asks from `hexa ask list --json`; anything malformed is left out. */
 /** The spec or ADR an answer's command accepts, if it is an acceptance: the
  *  panel opens it for the person to confirm, never hands it to Claude. */
-export function acceptTarget(command: string): { kind: 'spec' | 'adr'; id: string } | null {
-  const m = /^hexa (spec|adr) accept (ADR-[0-9A-Za-z-]+)\b/.exec(command.trim())
+export function acceptTarget(command: string): { kind: 'spec' | 'adr' | 'amend'; id: string; file?: string } | null {
+  const c = command.trim()
+  const am = /^hexa spec amend (ADR-[0-9A-Za-z-]+)\b.*--file\s+(\S+)/.exec(c)
+  if (am) return { kind: 'amend', id: am[1]!, file: am[2]! }
+  const m = /^hexa (spec|adr) accept (ADR-[0-9A-Za-z-]+)\b/.exec(c)
   return m ? { kind: m[1] as 'spec' | 'adr', id: m[2]! } : null
 }
 
@@ -1277,7 +1280,7 @@ async function answerAsk($: J, a: Ask, o: AskOption) {
   // and confirm. The ask stays open until the acceptance is recorded.
   const acc = acceptTarget(o.command)
   if (acc) {
-    await (acc.kind === 'spec' ? openSpec($, acc.id) : openAdr($, acc.id))
+    await (acc.kind === 'spec' ? openSpec($, acc.id) : acc.kind === 'amend' ? openAmend($, acc.id, acc.file ?? '') : openAdr($, acc.id))
     return
   }
   const r = await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
