@@ -89,6 +89,24 @@ export type Snapshot = {
   pending: Pending[]
   features: Feature[]
   finish: FinishItem[]
+  /** The main checkout's uncommitted state, read against hexa's commit rules. */
+  tree: TreeReport | null
+}
+
+/** One thing the working tree says, with the command that deals with it. */
+export type TreeFinding = {
+  tone: 'ok' | 'info' | 'warn' | 'error'
+  text: string
+  detail: string[]
+  /** Commands to copy, each with what it does. */
+  fixes: { cmd: string; does: string }[]
+}
+
+export type TreeReport = {
+  staged: string[]
+  unstaged: string[]
+  untracked: number
+  findings: TreeFinding[]
 }
 
 export type Tab = 'overview' | 'run' | 'inbox' | 'features' | 'finish'

@@ -13,6 +13,8 @@ import type {
   Pending,
   Refusal,
   Risk,
+  TreeFinding,
+  TreeReport,
   Runner,
   Verb,
   Proc,
@@ -30,7 +32,7 @@ const TITLE = 'hexa'
 const EVERY_MS = 10_000
 
 // Change a tag when that value's fields change: a reload keeps the old value.
-const snapshot = atom({ plugin: 'hexa-panel', key: 'snapshot' } as const, null, { shape: 'snapshot-2' })
+const snapshot = atom({ plugin: 'hexa-panel', key: 'snapshot' } as const, null, { shape: 'snapshot-3' })
 const VIEW0: View = {
   tab: 'overview',
   showDone: false,
@@ -188,6 +190,131 @@ export function parsePs(out: string): Proc[] {
   return procs
 }
 
+// ── the working tree, read against hexa's commit rules ──────────────────────
+
+/** Paths `git commit` may carry by hand: docs, ADRs, specs, markdown, hexa's own state. */
+export function isProse(path: string): boolean {
+  return /^docs\//.test(path) || /\.md$/i.test(path) || /^\.hexa\//.test(path) || /^\.claude\//.test(path)
+}
+
+/** `git status --porcelain` split into staged paths, unstaged paths and the untracked count. */
+export function parsePorcelain(out: string): { staged: string[]; unstaged: string[]; untracked: number } {
+  const staged: string[] = []
+  const unstaged: string[] = []
+  let untracked = 0
+  for (const line of out.split('\n')) {
+    if (line.length < 4) continue
+    const x = line[0]
+    const y = line[1]
+    const path = line.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, '')
+    if (x === '?' && y === '?') {
+      untracked++
+      continue
+    }
+    if (x !== ' ') staged.push(path)
+    if (y !== ' ') unstaged.push(path)
+  }
+  return { staged, unstaged, untracked }
+}
+
+/** ADR and spec ids whose uncommitted change records an acceptance, from `git diff -U0`. */
+export function parseAcceptances(diff: string): { id: string; file: string }[] {
+  const out: { id: string; file: string }[] = []
+  let file = ''
+  for (const line of diff.split('\n')) {
+    const f = line.match(/^\+\+\+ b\/(.+)$/)
+    if (f) {
+      file = f[1] ?? ''
+      continue
+    }
+    if (!file || out.some(o => o.file === file)) continue
+    if (/^\+\*\*Status:\*\*\s*Accepted/.test(line) || /^\+\s*"accepted":\s*\{/.test(line)) {
+      const id = file.match(/(ADR-[\w-]*?\d{6,})/)?.[1] ?? file
+      out.push({ id, file })
+    }
+  }
+  return out
+}
+
+const quote = (p: string) => (/^[\w./@+-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`)
+
+/**
+ * What the main checkout's uncommitted state means: source staged by hand,
+ * a merge that stopped partway, acceptances waiting to be committed. Each
+ * finding names the command that deals with it.
+ */
+export function diagnoseTree(
+  porcelain: string,
+  acceptDiff: string,
+  branchFiles: Record<string, string[]>,
+): TreeReport {
+  const { staged, unstaged, untracked } = parsePorcelain(porcelain)
+  const findings: TreeFinding[] = []
+  const stagedSource = staged.filter(p => !isProse(p))
+  const acceptances = parseAcceptances(acceptDiff)
+
+  if (stagedSource.length) {
+    // Which branch these came from: the one whose changes hold every staged source file.
+    let merge: { branch: string; have: number; total: number; missing: string[] } | null = null
+    for (const [branch, files] of Object.entries(branchFiles)) {
+      if (!files.length || !stagedSource.every(p => files.includes(p))) continue
+      const missing = files.filter(p => !staged.includes(p))
+      if (!merge || files.length < merge.total) merge = { branch, have: files.length - missing.length, total: files.length, missing }
+    }
+    const fixes = [
+      { cmd: `git restore --staged ${staged.map(quote).join(' ')}`, does: 'unstage them; the edits stay in the files' },
+    ]
+    if (merge) fixes.push({ cmd: `hexa dev worktree merge ${merge.branch} --force`, does: `land all of ${merge.branch} instead` })
+    findings.push({
+      tone: 'error',
+      text: merge
+        ? `${stagedSource.length} source file${stagedSource.length === 1 ? ' is' : 's are'} staged from ${merge.branch}: ${merge.have} of its ${merge.total} files${merge.missing.length ? ', so a merge stopped partway' : ''}`
+        : `${stagedSource.length} source file${stagedSource.length === 1 ? ' is' : 's are'} staged by hand`,
+      detail: [
+        ...(merge?.missing.length ? [`not staged from the branch: ${merge.missing.join(', ')}`] : []),
+        'hexa refuses a git commit while source is staged, and a verb that commits could carry them along.',
+        `staged: ${stagedSource.join(', ')}`,
+      ],
+      fixes,
+    })
+  }
+
+  if (acceptances.length) {
+    const files = acceptances.map(a => a.file)
+    findings.push({
+      tone: 'warn',
+      text: `${acceptances.length} acceptance${acceptances.length === 1 ? '' : 's'} not committed: ${acceptances.map(a => a.id).join(', ')}`,
+      detail: stagedSource.length
+        ? ['Commit them after the staged source above is dealt with; git commit is refused until then.']
+        : ['Recorded in the files; until committed, the history does not show them.'],
+      fixes: [
+        {
+          cmd: `git commit -m ${quote(`docs(adr): accepted ${acceptances.map(a => a.id).join(', ')}`)} -- ${files.map(quote).join(' ')}`,
+          does: 'commit only these files',
+        },
+      ],
+    })
+  }
+
+  const loose = unstaged.filter(p => !isProse(p) && !staged.includes(p))
+  if (loose.length)
+    findings.push({
+      tone: 'info',
+      text: `${loose.length} source file${loose.length === 1 ? '' : 's'} edited, not staged`,
+      detail: [loose.join(', '), 'Commit an edit through its gate: hexa do gate --files <files> -e <tests> -m <message>.'],
+      fixes: [],
+    })
+
+  const accepted = new Set(acceptances.map(a => a.file))
+  const prose = [...new Set([...staged, ...unstaged])].filter(p => isProse(p) && !accepted.has(p) && !/^\.hexa\/(loop|memory)/.test(p))
+  if (prose.length)
+    findings.push({ tone: 'info', text: `${prose.length} doc${prose.length === 1 ? '' : 's'} changed`, detail: [prose.join(', ')], fixes: [] })
+
+  if (!findings.length)
+    findings.push({ tone: 'ok', text: 'Nothing waits to be committed.', detail: untracked ? [`${untracked} untracked`] : [], fixes: [] })
+  return { staged, unstaged, untracked, findings }
+}
+
 // ── what changed between two reads: the inbox's notes ───────────────────────
 
 const waitText = (p: Pending) =>
@@ -320,9 +447,27 @@ async function gather($: J): Promise<Snapshot> {
     }),
   )
 
+  // The main checkout's tree, and, when source is staged, each branch's files to match it against.
+  let tree: TreeReport | null = null
+  const porc = await run($, ['git', '--no-optional-locks', 'status', '--porcelain'])
+  if (porc?.exitCode === 0) {
+    const { staged } = parsePorcelain(porc.stdout)
+    const acc = await run($, ['git', '--no-optional-locks', 'diff', 'HEAD', '-U0', '--', 'docs/adrs', 'docs/specs'])
+    const branchFiles: Record<string, string[]> = {}
+    if (staged.some(p => !isProse(p))) {
+      for (const w of detailed) {
+        if (w.isMain || !w.branch || !w.ahead) continue
+        const r = await run($, ['git', '--no-optional-locks', 'diff', '--name-only', `${base}...${w.branch}`])
+        if (r?.exitCode === 0) branchFiles[w.branch] = r.stdout.split('\n').filter(Boolean)
+      }
+    }
+    tree = diagnoseTree(porc.stdout, acc?.exitCode === 0 ? acc.stdout : '', branchFiles)
+  }
+
   return {
     at: await $.clock.now(),
     person,
+    tree,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1286,6 +1431,34 @@ export const register: Register = on => {
               </Box>
             ))}
           </Section>
+
+          {s.tree && (
+            <Section
+              title="Working tree"
+              note={s.tree.findings.some(f => f.tone === 'error') ? 'needs you' : s.tree.findings.some(f => f.tone === 'warn') ? 'to commit' : 'ok'}
+            >
+              {s.tree.findings.map((f, i) => (
+                <Box flexDirection="column" marginBottom={i < s.tree!.findings.length - 1 ? 1 : 0}>
+                  <Text
+                    wrap="wrap"
+                    bold={f.tone === 'error'}
+                    color={f.tone === 'error' ? 'error' : f.tone === 'warn' ? 'warning' : f.tone === 'ok' ? 'success' : undefined}
+                  >
+                    {`${f.tone === 'ok' ? '✓' : f.tone === 'info' ? '·' : '!'} ${f.text}`}
+                  </Text>
+                  {f.detail.map(d => (
+                    <Text dimColor wrap="wrap">{`   ${d}`}</Text>
+                  ))}
+                  {f.fixes.map((x, j) => (
+                    <Box flexDirection="row" gap={1}>
+                      <Button key={`tree-${i}-${j}`} label="copy" plain onPress={(p: J) => copy($, x.cmd, p.surface)} />
+                      <Text wrap="truncate-end">{`${x.does}: `}<Text dimColor>{x.cmd}</Text></Text>
+                    </Box>
+                  ))}
+                </Box>
+              ))}
+            </Section>
+          )}
 
           <Section title="Worktrees" note={`${s.worktrees.length}`}>
             {s.worktrees.map(w => {

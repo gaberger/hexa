@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, blockedReason, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, blockedReason, diagnoseTree, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -478,4 +478,43 @@ test('an ADR can be accepted with a pressed reason, no typing', async ($, on) =>
   for (let i = 0; i < 20 && !ran.some(c => c.startsWith('hexa adr accept')); i++) await settle()
   expect(ran).toContain(`hexa adr accept ADR-9 --rationale ${REASONS[0]} --by Gary`)
   await ui.unmount()
+})
+
+test('the working tree names a merge that stopped partway, and acceptances waiting to be committed', () => {
+  const porcelain = [
+    'M  hexa-cli/src/main.rs',
+    'A  hexa-cli/tests/new_spec.rs',
+    'M  docs/adrs/ADR-2610281500-managed-mode.md',
+    ' M docs/adrs/ADR-2612030826-setup.md',
+    ' M .hexa/loop.json',
+    '?? scratch.txt',
+  ].join('\n')
+  const diff = [
+    'diff --git a/docs/adrs/ADR-2612030826-setup.md b/docs/adrs/ADR-2612030826-setup.md',
+    '--- a/docs/adrs/ADR-2612030826-setup.md',
+    '+++ b/docs/adrs/ADR-2612030826-setup.md',
+    '-**Status:** Proposed',
+    '+**Status:** Accepted',
+    '+> 2026-12-03 Accepted: Reviewed and approved (by Gary)',
+  ].join('\n')
+  const branch = ['hexa-cli/src/main.rs', 'hexa-cli/tests/new_spec.rs', 'docs/adrs/ADR-2610281500-managed-mode.md', 'hexa-infer/tests/stub.rs']
+  const r = diagnoseTree(porcelain, diff, { 'agent/c6b': branch, 'agent/other': ['x.rs'] })
+  const [merge, accept] = r.findings
+  expect(merge?.tone).toBe('error')
+  expect(merge?.text).toBe('2 source files are staged from agent/c6b: 3 of its 4 files, so a merge stopped partway')
+  expect(merge?.detail[0]).toBe('not staged from the branch: hexa-infer/tests/stub.rs')
+  expect(merge?.fixes.map(f => f.cmd)).toEqual([
+    'git restore --staged hexa-cli/src/main.rs hexa-cli/tests/new_spec.rs docs/adrs/ADR-2610281500-managed-mode.md',
+    'hexa dev worktree merge agent/c6b --force',
+  ])
+  expect(accept?.text).toBe('1 acceptance not committed: ADR-2612030826')
+  expect(accept?.detail[0]).toMatch(/after the staged source/)
+  expect(accept?.fixes[0]?.cmd).toBe(`git commit -m 'docs(adr): accepted ADR-2612030826' -- docs/adrs/ADR-2612030826-setup.md`)
+})
+
+test('a clean tree says so, and a spec acceptance is found too', () => {
+  expect(diagnoseTree('', '', {}).findings).toEqual([{ tone: 'ok', text: 'Nothing waits to be committed.', detail: [], fixes: [] }])
+  expect(parseAcceptances('+++ b/docs/specs/ADR-2612030826.json\n+  "accepted": {\n')).toEqual([
+    { id: 'ADR-2612030826', file: 'docs/specs/ADR-2612030826.json' },
+  ])
 })
