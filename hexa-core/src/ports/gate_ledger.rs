@@ -5,7 +5,7 @@
 //! bound by it, so it is part of that adapter's contract, reached here.
 
 pub use crate::domain::gate_ledger::{
-    built_line, declaration_errors, hold_to_board, judge, partial_errors, with_built_line, Outcome, Partial, Unbuilt,
+    built_line, declaration_errors, hold_to_board, hold_to_status, judge, partial_errors, with_built_line, Outcome, Partial, Unbuilt,
     Verdict,
 };
 /// The board's state for an ADR, which `hold_to_board` takes (ADR-2611302215 §1).

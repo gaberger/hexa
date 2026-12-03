@@ -2568,7 +2568,8 @@ async fn run_gates(ci: bool, dry_run: bool, record_built: bool) -> anyhow::Resul
     }
     use hexa_core::ports::adr_board::analyze;
     use hexa_core::ports::gate_ledger::{
-        built_line, declaration_errors, hold_to_board, judge, partial_errors, with_built_line, Outcome, State, Verdict,
+        built_line, declaration_errors, hold_to_board, hold_to_status, judge, partial_errors, with_built_line, Outcome,
+        State, Verdict,
     };
     let unbuilt = read_unbuilt(&root);
     let partial = read_partial(&root);
@@ -2577,7 +2578,7 @@ async fn run_gates(ci: bool, dry_run: bool, record_built: bool) -> anyhow::Resul
     let mut gated = std::collections::BTreeMap::new();
     let mut built = std::collections::BTreeMap::new();
     let (mut passed, mut failed, mut unrunnable, mut here, mut none, mut unproven, mut declared) = (0, 0, 0, 0, 0, 0, 0);
-    let (mut partly, mut written) = (0, Vec::new());
+    let (mut partly, mut written, mut proposed) = (0, Vec::new(), 0);
     for f in &files {
         let name = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let id = adr_id(&name);
@@ -2636,7 +2637,7 @@ async fn run_gates(ci: bool, dry_run: bool, record_built: bool) -> anyhow::Resul
                 ),
             }
         }
-        match verdict {
+        match hold_to_status(verdict, &status, &outcome) {
             Verdict::Passed => {
                 passed += 1;
                 println!("  {} {}", "\u{2713}".green(), name);
@@ -2674,6 +2675,11 @@ async fn run_gates(ci: bool, dry_run: bool, record_built: bool) -> anyhow::Resul
                 partly += 1;
                 println!("  {} {} — partial (declared): {}", "\u{25d0}".yellow(), name, reason);
             }
+            Verdict::Proposed { why } => {
+                proposed += 1;
+                let line = if said.is_empty() { why } else { said };
+                println!("  {} {} — proposed, not yet required: {}", "\u{25cc}".dimmed(), name, line);
+            }
         }
     }
     let declaration = declaration_errors(&unbuilt, &gated);
@@ -2691,8 +2697,9 @@ async fn run_gates(ci: bool, dry_run: bool, record_built: bool) -> anyhow::Resul
     // Printed only when there is one, so a tree declaring nothing reads as it
     // did before (ADR-2611302215 §5).
     let partly_note = if partly > 0 { format!(" · {partly} partial (declared)") } else { String::new() };
+    let proposed_note = if proposed > 0 { format!(" · {proposed} proposed (not yet required)") } else { String::new() };
     println!(
-        "\n  {passed} passed · {failed} failed · {unrunnable} unrunnable · {here} cannot run here · {unproven} not proven here · {declared} unbuilt (declared){partly_note} · {none} without a gate"
+        "\n  {passed} passed · {failed} failed · {unrunnable} unrunnable · {here} cannot run here · {unproven} not proven here · {declared} unbuilt (declared){partly_note}{proposed_note} · {none} without a gate"
     );
     if !written.is_empty() {
         println!("  wrote {} **Built:** line(s), committed nothing:", written.len());

@@ -35,6 +35,9 @@ pub enum Verdict {
     /// Declared in `adr.partial`, its gate passes: reported with what is not
     /// built, never counted as a pass, not failing (ADR-2611302215 §2).
     Partial { reason: String },
+    /// A Proposed ADR whose gate does not pass: reported with why, not
+    /// failing. Proposed means not yet required; acceptance makes it count.
+    Proposed { why: String },
 }
 
 /// `adr.unbuilt` in `.hexa/project.json`: ADR id → why it is not built yet.
@@ -95,6 +98,16 @@ pub fn hold_to_board(adr: &str, verdict: Verdict, status: &str, state: State, pa
         None => Verdict::Fails(format!(
             "{adr}'s gate passes but the ADR reads as not built: add a **Built:** line (hexa adr gates --record-built), or declare what is not built in adr.partial"
         )),
+    }
+}
+
+/// The verdict once the ADR's status is applied: a `proposed` ADR's failing
+/// gate is reported, not failed. Only `Fails` is changed, and only for a
+/// proposed ADR whose gate itself did not pass; a passing gate stays a pass.
+pub fn hold_to_status(verdict: Verdict, status: &str, outcome: &Outcome) -> Verdict {
+    match verdict {
+        Verdict::Fails(why) if status == "proposed" && *outcome != Outcome::Passed => Verdict::Proposed { why },
+        v => v,
     }
 }
 
