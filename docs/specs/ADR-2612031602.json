@@ -1,9 +1,9 @@
 {
   "accepted": {
-    "at": "2026-12-03T21:07:22.539735792+00:00",
+    "at": "2026-12-03T22:25:20.577791410+00:00",
     "by": "Gary",
     "recorded_by": "Gary",
-    "sha256": "12eceece360c107f25307c3362e7f76a76e18501499960b860da3b030780f783",
+    "sha256": "83467e07353123e0f41ce1e9882a72b6c060f5dc4e88af875cd0a9a08743b6cc",
     "via": "claude-code"
   },
   "adr": "ADR-2612031602",
@@ -12,7 +12,7 @@
   "specs": [
     {
       "decision": [
-        "\u00a71"
+        "§1"
       ],
       "description": "An ADR with a valid release header is correctly parsed.",
       "given": "An ADR file with the header line `**Release:** 26.12.2`",
@@ -23,7 +23,7 @@
     },
     {
       "decision": [
-        "\u00a71"
+        "§1"
       ],
       "description": "An ADR without a release header is unscheduled.",
       "given": "An ADR file with no `**Release:**` line",
@@ -34,7 +34,7 @@
     },
     {
       "decision": [
-        "\u00a72"
+        "§2"
       ],
       "description": "The open release is correctly calculated from named versions.",
       "given": "ADRs naming versions [26.12.1, 26.12.2, 26.12.3] and the latest tag is 26.12.1",
@@ -45,7 +45,7 @@
     },
     {
       "decision": [
-        "\u00a72"
+        "§2"
       ],
       "description": "No open release if all named versions are at or below the latest tag.",
       "given": "ADRs naming versions [26.12.1, 26.12.2] and the latest tag is 26.12.2",
@@ -56,7 +56,7 @@
     },
     {
       "decision": [
-        "\u00a73"
+        "§3"
       ],
       "description": "A person can scope an ADR to a future release.",
       "given": "An unscheduled ADR and the latest tag is 26.12.1",
@@ -67,7 +67,7 @@
     },
     {
       "decision": [
-        "\u00a73"
+        "§3"
       ],
       "description": "Scoping to a past or current release is refused.",
       "given": "An unscheduled ADR and the latest tag is 26.12.1",
@@ -78,7 +78,7 @@
     },
     {
       "decision": [
-        "\u00a74"
+        "§4"
       ],
       "description": "Release status lists done, open, and deferred items.",
       "given": "A release with 2 done ADRs, 1 open ADR, and 1 deferred ADR",
@@ -89,7 +89,7 @@
     },
     {
       "decision": [
-        "\u00a74"
+        "§4"
       ],
       "description": "Status refuses a non-existent release version.",
       "given": "No ADR names version 26.12.99",
@@ -100,7 +100,7 @@
     },
     {
       "decision": [
-        "\u00a75"
+        "§5"
       ],
       "description": "Release check passes when all scoped ADRs are done.",
       "given": "A release with all ADRs marked as done",
@@ -111,7 +111,7 @@
     },
     {
       "decision": [
-        "\u00a75"
+        "§5"
       ],
       "description": "Release check fails when any scoped ADR is open.",
       "given": "A release with one open ADR",
@@ -122,7 +122,7 @@
     },
     {
       "decision": [
-        "\u00a76"
+        "§6"
       ],
       "description": "The supervisor works only on the open release.",
       "given": "ADRs scoped to 26.12.2 and 26.12.3, latest tag is 26.12.1",
@@ -133,7 +133,7 @@
     },
     {
       "decision": [
-        "\u00a76"
+        "§6"
       ],
       "description": "The supervisor ignores ADRs outside the open release.",
       "given": "An ADR scoped to 26.12.3 and latest tag is 26.12.1",
@@ -144,7 +144,7 @@
     },
     {
       "decision": [
-        "\u00a77"
+        "§7"
       ],
       "description": "`hexa go` suggests the next open item in the open release.",
       "given": "The open release has one open ADR",
@@ -155,7 +155,7 @@
     },
     {
       "decision": [
-        "\u00a77"
+        "§7"
       ],
       "description": "`hexa go` does not suggest ADRs outside the open release.",
       "given": "An ADR scoped to 26.12.3 and latest tag is 26.12.1",
@@ -166,7 +166,7 @@
     },
     {
       "decision": [
-        "\u00a72"
+        "§2"
       ],
       "description": "The open release is always the lowest version above the latest tag.",
       "given": "Any set of named versions and a latest tag",
@@ -177,7 +177,7 @@
     },
     {
       "decision": [
-        "\u00a73"
+        "§3"
       ],
       "description": "A new ADR starts unscheduled.",
       "given": "A newly created ADR via `hexa design adr`",
@@ -188,7 +188,7 @@
     },
     {
       "decision": [
-        "\u00a71"
+        "§1"
       ],
       "description": "A release's scope is exactly the ADRs whose header names it: no more, no fewer.",
       "given": "Any set of ADRs, each with a `**Release:**` line naming some version or with none, and any version V",
@@ -199,7 +199,7 @@
     },
     {
       "decision": [
-        "\u00a74"
+        "§4"
       ],
       "description": "Release status partitions the scope: every scoped ADR is done or open, never both, never neither.",
       "given": "Any release V and any ADRs naming it, in any status and with any evidence",
@@ -210,7 +210,7 @@
     },
     {
       "decision": [
-        "\u00a75"
+        "§5"
       ],
       "description": "Release check passes if and only if the scope is non-empty and nothing in it is open.",
       "given": "Any release V and any ADRs naming it",
@@ -221,7 +221,7 @@
     },
     {
       "decision": [
-        "\u00a76"
+        "§6"
       ],
       "description": "Once any ADR names a release, the supervisor takes no agent step on an ADR outside the open release.",
       "given": "Any readings in which at least one ADR names a release, with `supervise.release_scoped` on",
@@ -232,7 +232,7 @@
     },
     {
       "decision": [
-        "\u00a77"
+        "§7"
       ],
       "description": "`hexa go` suggests an item from the open release whenever the open release has an open item.",
       "given": "Any project with an open release that has at least one open item",
@@ -242,46 +242,46 @@
       "when": "`hexa go` is run"
     },
     {
-      "id": "S22",
       "decision": [
-        "\u00a78"
+        "§8"
       ],
-      "kind": "example",
       "description": "A workplan's open phase holds its ADR's release open.",
       "given": "An ADR naming `**Release:** 26.12.2`, Accepted and built, whose workplan in `docs/workplans/` has one phase not done",
-      "when": "`hexa release status 26.12.2 --json` is run",
-      "then": "The ADR is in `open`, and its item names the phase and `hexa plan reconcile`"
+      "id": "S22",
+      "kind": "example",
+      "then": "The ADR is in `open`, and its item names the phase and `hexa plan reconcile`",
+      "when": "`hexa release status 26.12.2 --json` is run"
     },
     {
-      "id": "S23",
       "decision": [
-        "\u00a78"
+        "§8"
       ],
-      "kind": "negative",
       "description": "A workplan whose ADR names no release holds no release open.",
       "given": "A release 26.12.2 whose ADRs are all done, and a workplan with open phases whose ADR has no `**Release:**` line",
-      "when": "`hexa release check 26.12.2` is run",
-      "then": "It exits 0, and `hexa release status 26.12.2 --unscheduled` lists the workplan as unscheduled"
+      "id": "S23",
+      "kind": "negative",
+      "then": "It exits 0, and `hexa release status 26.12.2 --unscheduled` lists the workplan as unscheduled",
+      "when": "`hexa release check 26.12.2` is run"
     },
     {
-      "id": "S24",
       "decision": [
-        "\u00a78"
+        "§8"
       ],
-      "kind": "property",
       "description": "A workplan is always in its ADR's release, and in no other.",
       "given": "Any ADRs, each with or without a `**Release:**` line, and any workplans, each naming one of them or none",
-      "when": "Each release's scope is computed",
-      "then": "A workplan's open phases count against exactly the release its ADR names, and against none when its ADR names none or it names no ADR"
+      "id": "S24",
+      "kind": "property",
+      "then": "A workplan's open phases count against exactly the release its ADR names, and against none when its ADR names none or it names no ADR",
+      "when": "Each release's scope is computed"
     }
   ],
   "universal": [
-    "\u00a71",
-    "\u00a72",
-    "\u00a73",
-    "\u00a74",
-    "\u00a75",
-    "\u00a76",
-    "\u00a77"
+    "§1",
+    "§2",
+    "§3",
+    "§4",
+    "§5",
+    "§6",
+    "§7"
   ]
 }
