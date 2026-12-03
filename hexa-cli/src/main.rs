@@ -250,6 +250,11 @@ enum Commands {
         #[command(subcommand)]
         action: commands::ask::AskAction,
     },
+    /// The release target: which ADRs and workplans are in it, what is open, and whether it may ship (status, check, scope, defer)
+    Release {
+        #[command(subcommand)]
+        action: commands::release::ReleaseAction,
+    },
     /// The dead ends hexa knows: how often each is hit, and the pull request that closes one
     Gap {
         #[command(subcommand)]
@@ -605,6 +610,7 @@ async fn run() -> anyhow::Result<()> {
         }
         Commands::Api { action } => commands::api::run(action).await,
         Commands::Ask { action } => commands::ask::run(action),
+        Commands::Release { action } => commands::release::run(action),
         Commands::Gap { action } => commands::gap::run(action).await,
         Commands::Forge { action } => commands::forge::run(action).await,
         Commands::Issue { action } => commands::issue::run(action).await,

@@ -40,6 +40,14 @@ if [[ "$VERSION_YY" != "$CURRENT_YY" || "$VERSION_MM" != "$CURRENT_MM" ]]; then
   exit 1
 fi
 
+# The release is the stopping point (ADR-2612031602 §5): every ADR that names
+# this version must be done before it is tagged, and a version no ADR names
+# is refused too. The rule is in the verb; this only obeys it.
+if ! hexa release check "$VERSION"; then
+  echo "Error: release $VERSION is not done; see above. Nothing was changed."
+  exit 1
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 

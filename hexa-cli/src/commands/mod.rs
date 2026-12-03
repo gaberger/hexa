@@ -27,6 +27,7 @@ pub mod inference;
 pub mod init;
 pub mod memory;
 pub mod ask;
+pub mod release;
 pub mod gap;
 pub mod forge;
 pub mod issue;
