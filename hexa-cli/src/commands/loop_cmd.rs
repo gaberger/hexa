@@ -2699,6 +2699,23 @@ mod run_gate {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A commit through the loop's own gate after the stage moved on (harden,
+    /// done) must not send the loop back to build: a closed ADR read as open
+    /// again after every `hexa do gate` (gap do-gate-reopens-done-loop).
+    #[test]
+    fn run_gate_the_same_gate_never_moves_the_stage_back() {
+        for later in ["harden", "done"] {
+            let dir = project(later);
+            update_entry(&dir, "aaaa", 1, serde_json::json!({"adr": "ADR-A", "gate": "cargo test a", "stage": later})).unwrap();
+            let r = record_run_gate_in(&dir, "aaaa", 1, "cargo test a", "build", None).unwrap();
+            assert_eq!(r, RunGate::Recorded, "{later}");
+            let e = read_entry(&dir, "aaaa").unwrap();
+            assert_eq!(e["stage"], later, "a run at build leaves a loop at {later} where it is: {e}");
+            assert_eq!(e["gate"], "cargo test a", "{later}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// The strata incident: side work's evidence must not become the spike's gate.
     #[test]
     fn run_gate_a_different_gate_is_kept_with_its_stage_and_the_run_is_noted() {
