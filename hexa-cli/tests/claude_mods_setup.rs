@@ -126,11 +126,11 @@ fn a_rerun_is_quiet_once_installed() {
     std::fs::create_dir_all(&home).unwrap();
     let (bin, _) = fake_claude(root.path());
     // The fake lists nothing installed, so to see "up to date" the listing
-    // has to say so.
+    // has to say so, for every mod setup installs (ADR-2612030826 §1).
     let script = bin.join("claude");
     let body = std::fs::read_to_string(&script).unwrap().replace(
         "*list*) echo '[]';;",
-        "\"plugin list --json\") echo '[{\"id\":\"question-alert@hexa\",\"scope\":\"user\"}]';; *list*) echo '[]';;",
+        "\"plugin list --json\") echo '[{\"id\":\"question-alert@hexa\",\"scope\":\"user\"},{\"id\":\"hexa-panel@hexa\",\"scope\":\"user\"}]';; *list*) echo '[]';;",
     );
     std::fs::write(&script, body).unwrap();
     let out = hexa(&["dev", "init"], Some(&home), &bin, &home)
