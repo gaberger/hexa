@@ -1013,6 +1013,8 @@ export function risk(argvIn: readonly string[], verbs: readonly Verb[] = []): Ri
   if (v1 === 'self-update') return { level: 'outward', why: 'downloads and installs a new hexa binary', confirm: true }
   if (argv.includes('--dry-run')) return { level: 'read', why: 'a dry run: shows what it would do', confirm: false }
   const described = verbs.find(x => x.verb === v2) ?? verbs.find(x => x.verb === v1)
+  if (argv.slice(0, 3).join(' ') === 'dev worktree remove')
+    return { level: 'git', why: `removes the worktree on ${argv[3] ?? 'that branch'} and its branch; hexa refuses, removing nothing, if it holds uncommitted files or commits not on main`, confirm: true }
   const git = GIT[v2] ?? GIT[v1]
   if (git) return { level: 'git', why: git, confirm: true }
   // The two-word verb decides before the one-word one: `loop` reads, `loop resume` writes.
@@ -2063,9 +2065,11 @@ export const register: Register = on => {
                       {`   ${n.text}`}
                     </Text>
                   )}
-                  {!w.isMain && /safe to remove/.test(n.text) && !w.dirty && (
-                    <Box marginLeft={3}>
-                      <RunAction k={`rm-${w.branch}`} label="remove landed worktrees" plain argv={['hexa', 'dev', 'worktree', 'cleanup', '--force']} />
+                  {!w.isMain && w.branch && w.ahead === 0 && !w.dirty && (
+                    // One worktree, by its branch: hexa refuses it if anything of its own would be lost.
+                    <Box flexDirection="row" gap={1} marginLeft={3}>
+                      <RunAction k={`rm-${w.branch}`} label="remove this worktree" variant="secondary" argv={['hexa', 'dev', 'worktree', 'remove', w.branch]} />
+                      <Text dimColor wrap="truncate-end">{`hexa dev worktree remove ${w.branch}`}</Text>
                     </Box>
                   )}
                   {v.showPaths && <Text wrap="truncate-middle" dimColor>{`   ${short(w.path, s.project)}`}</Text>}

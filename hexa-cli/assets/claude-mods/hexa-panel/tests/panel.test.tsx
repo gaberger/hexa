@@ -63,6 +63,9 @@ const FINISH = { open: [{ kind: 'unpushed', what: '5 commits not on github/main'
 
 const WT = 'worktree /p/hexa\nHEAD abc1234ffff\nbranch refs/heads/main\n\nworktree /p/.agents/x\nHEAD def5678ffff\nbranch refs/heads/agent/x\n'
 
+/** The agent/x worktree: how far it is from main, and its uncommitted files. A test sets them. */
+const AGENT_X = { revList: '180\t11\n', status: ' M a\n M b\n' }
+
 /** Lets the pane's background run move on: a few turns of the promise queue. */
 const settle = async () => {
   for (let i = 0; i < 50; i++) await Promise.resolve()
@@ -80,8 +83,8 @@ function answer(argv: readonly string[], ran: string[]) {
   if (cmd === 'git --no-optional-locks worktree list --porcelain') return ok(WT)
   if (cmd === 'git config hexa.person') return ok('Gary\n')
   if (cmd.startsWith('ps ')) return ok(PS.text)
-  if (cmd.includes('rev-list')) return ok('180\t11\n')
-  if (cmd.includes('status --porcelain')) return ok(argv[3] === '/p/hexa' ? '' : ' M a\n M b\n')
+  if (cmd.includes('rev-list')) return ok(AGENT_X.revList)
+  if (cmd.includes('status --porcelain')) return ok(argv[3] === '/p/hexa' ? '' : AGENT_X.status)
   if (cmd.startsWith('hexa adr accept')) return ok('accepted\n')
   if (cmd === 'hexa --help') return ok('Usage: hexa\n\nCommands:\n  status       Where am I\n  do           One gated change\n  hook         internal\n  help         Print this\n\nOptions:\n')
   if (cmd === 'hexa describe') return ok(JSON.stringify({ verbs: [{ verb: 'agent register', does: 'claims', usage: 'hexa agent register --task <n>', writes: true, dry_run: true }] }))
@@ -729,4 +732,36 @@ test('CI names the job and step that failed, and says when it is still running',
   expect(parseCi('abc', [{ ...runs[0], conclusion: '' }], { u1: { jobs: [{ name: 'gates', status: 'in_progress', steps: [] }] } })?.state).toBe('running')
   expect(parseCi('abc', [], {})?.state).toBe('none')
   expect(parseCi('abc', null, {})).toBeNull()
+})
+
+test('a worktree with nothing of its own gets a button that removes it alone', async ($, on) => {
+  const ran: string[] = []
+  const spawned: string[] = []
+  // With work of its own (11 commits, 2 files) there is no button.
+  engine(on, ran, [], spawned)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'rm-agent/x' } as any)).toBeUndefined()
+  await ui.unmount()
+  const saved = { ...AGENT_X }
+  AGENT_X.revList = '451\t0\n'
+  AGENT_X.status = ''
+  try {
+    await $.command.run({ command: 'hexa-panel', args: '' } as any)
+    ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'refresh' })
+    await settle()
+    await ui.press({ key: 'rm-agent/x' })
+    await settle()
+    // A removal is confirmed first, and says what hexa will refuse.
+    expect(await ui.find({ type: 'Text', text: /hexa refuses, removing nothing/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'confirm-dry' } as any)).toBeUndefined()
+    await ui.press({ key: 'confirm-run' })
+    await settle()
+    expect(spawned).toContain('hexa dev worktree remove agent/x')
+  } finally {
+    AGENT_X.revList = saved.revList
+    AGENT_X.status = saved.status
+    await ui.unmount()
+  }
 })
