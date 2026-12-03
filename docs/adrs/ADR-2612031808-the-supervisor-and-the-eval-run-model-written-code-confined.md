@@ -1,6 +1,7 @@
 # ADR-2612031808: The supervisor refuses model-written work that would run unconfined
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-03
 **Drivers:** On 2026-12-03 the operator chose to close out ADR-2611291346 by splitting it ("Split and close", in the hexa panel). Its phases S1, S2 and S4 are built. This ADR takes over the one that is not: S3 (the supervisor and the eval).
 **Splits from:** ADR-2611291346 (its phase S3, as written there on 2026-12-03).
