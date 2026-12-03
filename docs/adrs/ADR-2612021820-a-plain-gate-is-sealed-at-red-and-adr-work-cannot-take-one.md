@@ -1,6 +1,7 @@
 # ADR-2612021820: A plain gate's tests are sealed at red, and work under an ADR cannot take a plain gate
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 > 2026-12-03 Accepted: Reviewed and approved (by Gary via other, recorded by Gary)
 > 2026-12-03 Returned to Proposed by Gary: nothing is built and older accepted ADRs come first; its spec stays accepted, to be sealed when the work starts.
 **Date:** 2026-12-02
