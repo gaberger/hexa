@@ -245,6 +245,19 @@ fn state_dir() -> PathBuf {
             return PathBuf::from(first);
         }
     }
+    // Outside the service (a terminal, the pane), the folder systemd gave it:
+    // `StateDirectory=hexa-supervise` is `$XDG_STATE_HOME/hexa-supervise` for a
+    // user unit. Without this, status read an empty folder beside a running service.
+    if std::env::var_os("HEXA_HOME").is_none() {
+        let xdg = std::env::var("XDG_STATE_HOME")
+            .ok()
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".local/state")));
+        if let Some(d) = xdg.map(|x| x.join("hexa-supervise")).filter(|d| d.is_dir()) {
+            return d;
+        }
+    }
     let home = std::env::var("HEXA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
