@@ -58,6 +58,13 @@ hexa records which release first *held* a feature (`hexa adr features`, ADR-2611
    - `hexa go` suggests the open release's next open item before anything else.
    - `hexa finish` and `hexa status` say `<v>: <done>/<total> done`.
    - The panel shows a Release section with that count and the open items. Each item has its closing command as a button, plus scope and defer actions for the person.
+8. **A workplan takes its release from its ADR and has none of its own.**
+   - A workplan names its ADR (`"adr"` in `docs/workplans/*.json`), and that ADR's `**Release:**` is the workplan's release. A second field could disagree with the ADR, so there is none: scoping or deferring the ADR moves its workplan with it.
+   - In `scope`, an ADR whose workplan has a phase not done is open, and its `OpenItem` names the phase and the command that reconciles it (`hexa plan reconcile`).
+   - A workplan whose ADR names no release, or that names no ADR, is unscheduled: it never holds a release open, and `hexa release status --unscheduled` lists it.
+   - Work that must ship in two releases is two ADRs, each scoped to its own release; one ADR is never split across releases.
+
+> 2026-12-03 Decision 8 added at Gary's answer in the hexa panel ("Add it"); the spec waits on his re-acceptance.
 
 ## Features
 
