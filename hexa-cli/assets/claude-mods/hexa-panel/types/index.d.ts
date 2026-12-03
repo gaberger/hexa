@@ -1,0 +1,163 @@
+export type Step = { n: number; title: string; status: 'done' | 'doing' | 'todo' | string }
+
+export type Loop = {
+  session: string
+  adr: string
+  stage: string
+  gate: string
+  age: string
+  alive: boolean
+  thisSession: boolean
+  worktree: string
+  checklist: Step[]
+}
+
+export type Proc = { pid: number; secs: number; args: string }
+
+export type Run = { verb: string; target: string; ageSecs: number | null }
+
+export type Task = {
+  id: string
+  name: string
+  status: string
+  owner: string
+  leases: string[]
+  worktree: string
+}
+
+export type Subagent = { id: string; type: string; ageSecs: number | null; inWorktree: boolean }
+
+export type Worktree = {
+  path: string
+  branch: string
+  head: string
+  ahead: number | null
+  behind: number | null
+  dirty: number | null
+  isMain: boolean
+}
+
+export type Board = {
+  percent: number
+  built: number
+  units: number
+  drift: number
+  byState: Record<string, number>
+  building: { id: string; done: number; total: number }[]
+  builtIds: string[]
+}
+
+export type Git = {
+  branch: string
+  head: string
+  upstream: string
+  ahead: number
+  behind: number
+  dirty: number
+}
+
+/** Something that waits on a person: an ADR to accept, or a spec to accept. */
+export type Pending = { kind: 'adr' | 'spec'; id: string; title: string; scenarios: number | null }
+
+export type Feature = {
+  adr: string
+  feature: string
+  state: string
+  done: number
+  total: number
+  released: string | null
+}
+
+export type FinishItem = { kind: string; what: string; fix: string }
+
+export type Snapshot = {
+  at: number
+  project: string
+  person: string
+  error: string | null
+  git: Git | null
+  procs: Proc[]
+  runs: Run[]
+  tasks: Task[]
+  subagents: Subagent[]
+  loop: Loop | null
+  loopIsPrevious: boolean
+  otherLoops: Loop[]
+  worktrees: Worktree[]
+  board: Board | null
+  next: { text: string; command: string } | null
+  pending: Pending[]
+  features: Feature[]
+  finish: FinishItem[]
+}
+
+export type Tab = 'overview' | 'run' | 'inbox' | 'features' | 'finish'
+
+export type FeatureFilter = 'open' | 'all' | 'proposed' | 'accepted' | 'completed'
+
+/** An ADR or spec opened for reading, and for accepting when it waits on a person. */
+export type Detail = {
+  kind: 'adr' | 'spec'
+  id: string
+  title: string
+  body: string
+  canAccept: boolean
+  rationale: string
+  /** Where the accept box is: taking a reason, asking to confirm, or recording. */
+  step: 'reason' | 'confirm' | 'running'
+  /** What the box says back: a missing reason, or why hexa refused. */
+  message: string | null
+}
+
+export type View = {
+  tab: Tab
+  showDone: boolean
+  showPaths: boolean
+  featureFilter: FeatureFilter
+  featurePage: number
+  detail: Detail | null
+  inboxSeenAt: number
+  /** The verb picked in the Run tab; the field holds its arguments. */
+  cmdVerb: string
+  /** A command waiting for the person to confirm before it runs. */
+  confirm: Confirm | null
+}
+
+/** One verb hexa has, from `hexa --help` and `hexa describe`. */
+export type Verb = { verb: string; does: string; usage: string; writes: boolean | null; dryRun: boolean }
+
+/** How much running a command changes. */
+export type Risk = { level: 'read' | 'local' | 'git' | 'outward' | 'blocked'; why: string; confirm: boolean }
+
+export type Confirm = { argv: string[]; risk: Risk; dryRun: boolean }
+
+export type RunRecord = { cmd: string; code: number | null; at: number; secs: number }
+
+export type Runner = {
+  cmd: string
+  lines: string[]
+  running: boolean
+  code: number | null
+  startedAt: number
+  endedAt: number | null
+  history: RunRecord[]
+}
+
+export type Note = {
+  id: string
+  at: number
+  kind: 'approval' | 'done' | 'info' | 'warn'
+  text: string
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'hexa-panel': {
+      snapshot: Shaped<Snapshot | null>
+      view: Shaped<View>
+      inbox: Shaped<Note[]>
+      runner: Shaped<Runner>
+      catalog: Shaped<Verb[]>
+    }
+  }
+}

@@ -6,6 +6,11 @@
       "name": "question-alert",
       "source": "./question-alert",
       "description": "Alerts when Claude Code asks you a question"
+    },
+    {
+      "name": "hexa-panel",
+      "source": "./hexa-panel",
+      "description": "A pane that shows hexa's state and drives its verbs"
     }
   ]
 }

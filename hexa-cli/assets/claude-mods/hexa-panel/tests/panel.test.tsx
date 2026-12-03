@@ -1,0 +1,388 @@
+import { expect, test } from 'claude-code/testing'
+
+import { adrOf, joinArgs, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+
+const PANE = {
+  plugin: 'hexa-panel',
+  component: 'Pane',
+  requestId: 'hexa',
+  props: {
+    title: 'hexa',
+    isFocused: false,
+    bodyColumns: 60,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 80 },
+    view: {},
+  },
+} as const
+
+const STATUS = {
+  ok: true,
+  project: '/p/hexa',
+  git: { repo: true, branch: 'main', head: 'abc1234', upstream: 'github/main', ahead: 5, behind: 0, dirty: 0 },
+  loop: {
+    session: 'me',
+    loops: [
+      {
+        session: 'me', this_session: true, alive: true, adr: 'ADR-1', stage: 'build', gate: 'cargo test',
+        age: '1m', worktree: '/p/hexa',
+        checklist: [
+          { n: 1, title: 'Seal tests', status: 'done' },
+          { n: 2, title: 'Build it', status: 'doing' },
+        ],
+      },
+    ],
+  },
+  runs: [],
+  agents: [{ agent_id: 'abcdef123456', agent_type: 'hexa-builder', age_secs: 90, in_worktree: true }],
+  tasks: [{ id: 't1', name: 'parser', status: 'running', owner: 'me', leases: ['src/p.rs'] }],
+  next: { text: 'do x', command: 'hexa spec verify ADR-1' },
+}
+
+const BOARD = {
+  summary: { percent: 87, built: 106, units: 121, drift: 1, by_state: { built: 87, building: 2, proposed: 1 } },
+  adrs: [
+    { id: 'ADR-2', title: 'ADR-2: two', state: 'building', units: { done: 3, total: 4 } },
+    { id: 'ADR-9', title: 'ADR-9: a new idea', state: 'proposed', units: { done: 0, total: 1 } },
+  ],
+}
+
+const FEATURES = {
+  features: [
+    { adr: 'ADR-9', feature: 'a new idea', state: 'proposed', built: { done: 0, total: 1 }, released: null },
+    { adr: 'ADR-2', feature: '`hexa two` works', state: 'accepted', built: { done: 3, total: 4 }, released: null },
+    { adr: 'ADR-1', feature: 'old thing', state: 'completed', built: { done: 1, total: 1 }, released: 'v26.11.1' },
+  ],
+}
+
+const FINISH = { open: [{ kind: 'unpushed', what: '5 commits not on github/main', fix: 'push it: git push' }] }
+
+const WT = 'worktree /p/hexa\nHEAD abc1234ffff\nbranch refs/heads/main\n\nworktree /p/.agents/x\nHEAD def5678ffff\nbranch refs/heads/agent/x\n'
+
+/** Lets the pane's background run move on: a few turns of the promise queue. */
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve()
+}
+
+const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
+
+function answer(argv: readonly string[], ran: string[]) {
+  const cmd = argv.join(' ')
+  ran.push(cmd)
+  if (cmd === 'hexa status --json') return ok(JSON.stringify(STATUS))
+  if (cmd === 'hexa adr board') return ok(JSON.stringify(BOARD))
+  if (cmd === 'hexa adr features') return ok(JSON.stringify(FEATURES))
+  if (cmd === 'hexa finish --json') return ok(JSON.stringify(FINISH))
+  if (cmd === 'git --no-optional-locks worktree list --porcelain') return ok(WT)
+  if (cmd === 'git config hexa.person') return ok('Gary\n')
+  if (cmd.startsWith('ps ')) return ok('  42  75 /home/u/.local/bin/hexa harden src --gate x\n  43 1 hexa status --json\n  44 9 vim\n')
+  if (cmd.includes('rev-list')) return ok('180\t11\n')
+  if (cmd.includes('status --porcelain')) return ok(argv[3] === '/p/hexa' ? '' : ' M a\n M b\n')
+  if (cmd.startsWith('hexa adr accept')) return ok('accepted\n')
+  if (cmd === 'hexa --help') return ok('Usage: hexa\n\nCommands:\n  status       Where am I\n  do           One gated change\n  hook         internal\n  help         Print this\n\nOptions:\n')
+  if (cmd === 'hexa describe') return ok(JSON.stringify({ verbs: [{ verb: 'agent register', does: 'claims', usage: 'hexa agent register --task <n>', writes: true, dry_run: true }] }))
+  return { exitCode: 1, stdout: '', stderr: 'unknown', isStdoutTruncated: false, isStderrTruncated: false }
+}
+
+function engine(on: any, ran: string[] = [], asked: string[] = [], spawned: string[] = []) {
+  on('process.spawn', async function* (_: any, e: any) {
+    spawned.push(e.argv.join(' '))
+    yield { stream: 'stdout', text: '\u001b[1mline one\u001b[0m\nline ' }
+    yield { stream: 'stdout', text: 'two\n50%\r100%\n' }
+    return { value: { code: 0, signal: null } }
+  })
+  on('command.register', () => ({ value: { command: 'hexa-panel' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 1_000_000 }))
+  on('process.run', (_: any, e: any) => ({ value: answer(e.argv, ran) }))
+  on('fs.list', (_: any, e: any) =>
+    ({ value: String(e.path ?? e).endsWith('adrs') ? [{ name: 'ADR-9-a-new-idea.md', kind: 'file', size: 1 }] : [] }))
+  on('fs.read', () => ({ value: '# ADR-9: a new idea\n\n**Status:** Proposed\n' }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.notify', () => ({ value: { isSent: true, channel: 'test' } }))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+  on('tool.call', (_: any, e: any) => {
+    const q = e.input?.questions?.[0]?.question ?? e.questions?.[0]?.question ?? ''
+    asked.push(String(q))
+    return { result: { questions: e.input?.questions ?? e.questions, answers: { [q]: 'Accept' } } }
+  })
+}
+
+test('parsers read hexa and git output', () => {
+  const procs = parsePs('  42  75 /x/hexa do run t\n 43 1 hexa adr board\n 44 2 vim hexa\n')
+  expect(procs.length).toBe(1)
+  expect(procs[0]?.args).toBe('hexa do run t')
+  const wts = parseWorktrees(WT)
+  expect(wts.length).toBe(2)
+  expect(wts[1]?.branch).toBe('agent/x')
+  expect(wts[0]?.isMain).toBe(true)
+})
+
+test('the overview shows the loop, agents, worktrees, board and what runs', async ($, on) => {
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /for 1m/ }))?.text).toBe('● harden src --gate x  for 1m')
+    expect(await ui.find({ type: 'Text', text: /status --json/ })).toBeUndefined()
+    expect((await ui.find({ type: 'Text', text: /Build it/ }))?.text).toBe('▸ Build it  ← now')
+    expect((await ui.find({ type: 'Text', text: /1 done/ }))?.text).toBe('✓ 1 done')
+    expect((await ui.find({ type: 'Text', text: /hexa-builder/ }))?.text).toBe('◆ hexa-builder  abcdef12 · for 1m · own worktree')
+    expect((await ui.find({ type: 'Text', text: /holds/ }))?.text).toBe('   holds src/p.rs')
+    expect((await ui.find({ type: 'Text', text: /not on main/ }))?.text).toContain('11 commits not on main, 180 behind')
+    expect((await ui.find({ type: 'Text', text: /1 waiting for you/ }))).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /spec verify/ }))?.text).toBe('hexa spec verify ADR-1')
+    await ui.unmount()
+  }
+})
+
+test('the inbox lists an ADR to accept, and accepting records the reason and the person', async ($, on) => {
+  const ran: string[] = []
+  const asked: string[] = []
+  engine(on, ran, asked)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  await ui.press({ key: 'tab-inbox' })
+  expect((await ui.find({ type: 'Text', text: /decision to accept/ }))?.text).toContain('ADR-9')
+  expect((await ui.find({ type: 'Text', text: /is proposed and waits/ }))).toBeDefined()
+
+  await ui.press({ key: 'review-adr-ADR-9' })
+  expect((await ui.find({ type: 'Text', text: /Accept this decision/ }))).toBeDefined()
+
+  // An empty Enter: nothing runs, and the box says what is missing.
+  await ui.input({ key: 'rationale', text: '   ' })
+  expect(ran.some(c => c.startsWith('hexa adr accept'))).toBe(false)
+  expect((await ui.find({ type: 'Text', text: /The reason is empty/ }))).toBeDefined()
+  // An ADR's box has no Accept button: the field's text arrives on Enter.
+  expect(await ui.find({ type: 'Button', key: 'accept' } as any)).toBeUndefined()
+
+  // Enter in the field moves to confirming, inside the pane.
+  await ui.input({ key: 'rationale', text: 'it is the right call' })
+  expect((await ui.find({ type: 'Text', text: /Record ADR-9 as accepted by Gary/ }))?.text)
+    .toBe('Record ADR-9 as accepted by Gary, because: "it is the right call"?')
+  expect(ran.some(c => c.startsWith('hexa adr accept'))).toBe(false)
+
+  // Cancel goes back; Enter again, then Confirm, records it.
+  await ui.press({ key: 'back-to-reason' })
+  await ui.input({ key: 'rationale', text: 'it is the right call' })
+  await ui.press({ key: 'confirm' })
+  expect(ran).toContain('hexa adr accept ADR-9 --rationale it is the right call --by Gary')
+  expect(asked.length).toBe(0)
+  await ui.unmount()
+})
+
+test('the features tab filters and lists features', async ($, on) => {
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-features' })
+  expect((await ui.find({ type: 'Text', text: /of 3 completed/ }))).toBeDefined()
+  const sel: any = await ui.find({ type: 'Select' })
+  expect(sel?.props.options.length).toBe(2)
+  expect(sel?.props.options[1].label).toBe('◐ hexa two works  · ADR-2')
+  await ui.press({ key: 'filter-all' })
+  expect(((await ui.find({ type: 'Select' })) as any)?.props.options.length).toBe(3)
+  await ui.unmount()
+})
+
+test('the to-finish tab lists hexa finish with the command to copy', async ($, on) => {
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-finish' })
+  expect((await ui.find({ type: 'Text', text: /^git push$/ }))?.text).toBe('git push')
+  await ui.unmount()
+})
+
+test('pressing d shows the done steps', async ($, on) => {
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Seal tests/ })).toBeUndefined()
+  await ui.press({ key: 'done' })
+  expect((await ui.find({ type: 'Text', text: /Seal tests/ }))?.text).toBe('✓ Seal tests')
+  await ui.unmount()
+})
+
+test('diff turns changes into notes', () => {
+  const base: any = {
+    pending: [], procs: [{ pid: 1, secs: 70, args: 'hexa harden x' }], board: { builtIds: ['A'] },
+    loop: { session: 's', stage: 'gate', gate: 'g', checklist: [] }, worktrees: [], git: { head: 'a', branch: 'main' },
+  }
+  const after: any = {
+    ...base,
+    pending: [{ kind: 'spec', id: 'ADR-5', title: 't', scenarios: 4 }],
+    procs: [],
+    board: { builtIds: ['A', 'B'] },
+    loop: { ...base.loop, stage: 'build' },
+    git: { head: 'b', branch: 'main' },
+  }
+  const texts = diff(base, after).map(n => n.text)
+  expect(texts).toContain('Spec for ADR-5 waits for your acceptance (4 scenarios)')
+  expect(texts).toContain('Finished: harden x (ran 1m+)')
+  expect(texts).toContain('B is now built')
+  expect(texts).toContain('Loop moved to build')
+  expect(texts).toContain('New commit on main: b')
+})
+
+test('a worktree with nothing of its own says it is safe to remove', () => {
+  const n = worktreeNote({ path: '/x', branch: 'b', head: 'h', ahead: 0, behind: 79, dirty: 0, isMain: false }, 'main')
+  expect(n.text).toBe('79 behind main, nothing of its own → safe to remove')
+  expect(filterFeatures([], 'open').length).toBe(0)
+})
+
+test('before the first read the pane says so', async ($, on) => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('Reading hexa state…')
+  await ui.unmount()
+})
+
+test('an ADR with several features gives each option its own value, and opens its ADR', () => {
+  const f = (feature: string) => ({ adr: 'ADR-7', feature, state: 'accepted', done: 0, total: 1, released: null })
+  const opts = featureOptions([f('one'), f('two'), f('three')])
+  expect(new Set(opts.map(o => o.value)).size).toBe(3)
+  expect(opts.map(o => adrOf(o.value))).toEqual(['ADR-7', 'ADR-7', 'ADR-7'])
+})
+
+test('the features tab draws when one ADR names several features', async ($, on) => {
+  engine(on)
+  FEATURES.features.push({ adr: 'ADR-2', feature: 'a second one', state: 'accepted', built: { done: 3, total: 4 }, released: null })
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-features' })
+  const sel: any = await ui.find({ type: 'Select' })
+  expect(sel?.props.options.length).toBe(3)
+  FEATURES.features.pop()
+  await ui.unmount()
+})
+
+test('paths are shown beside the project, not from the root', () => {
+  const p = '/home/u/projects/hexa'
+  expect(tidyPath(p, p)).toBe('this checkout')
+  expect(tidyPath('/home/u/projects/hexa/docs/adrs', p)).toBe('./docs/adrs')
+  expect(tidyPath('/home/u/projects/.hexa-agents/factory-rebaser', p)).toBe('../.hexa-agents/factory-rebaser')
+  expect(tidyPath('/home/u/other/x', p)).toBe('~/other/x')
+  expect(tidyPath('/opt/x/y', p)).toBe('/opt/x/y')
+  expect(tidyText('left work in /home/u/projects/hexa now', p)).toBe('left work in this checkout now')
+  expect(splitPath('agent/c6b299f6: 11 commits not on main (/home/u/projects/.hexa-agents/factory-rebaser)', p)).toEqual({
+    what: 'agent/c6b299f6: 11 commits not on main',
+    path: '../.hexa-agents/factory-rebaser',
+  })
+  expect(splitPath('5 commits not on github/main', p)).toEqual({ what: '5 commits not on github/main', path: null })
+})
+
+test('a long feature list is paged, every page within what a Select holds', async ($, on) => {
+  engine(on)
+  const saved = FEATURES.features.slice()
+  for (let i = 0; i < 130; i++)
+    FEATURES.features.push({ adr: `ADR-${100 + i}`, feature: `f${i}`, state: 'completed', built: { done: 1, total: 1 }, released: null })
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 200 } }, surface: 'terminal' })
+  await ui.press({ key: 'tab-features' })
+  await ui.press({ key: 'filter-completed' })
+  let sel: any = await ui.find({ type: 'Select' })
+  expect(sel.props.options.length).toBe(SELECT_MAX)
+  let seen = sel.props.options.length
+  while (await ui.find({ type: 'Button', key: 'feat-next' } as any)) {
+    await ui.press({ key: 'feat-next' })
+    sel = await ui.find({ type: 'Select' })
+    expect(sel.props.options.length).toBeLessThanOrEqual(SELECT_MAX)
+    seen += sel.props.options.length
+  }
+  expect(seen).toBe(131)
+  FEATURES.features.length = 0
+  FEATURES.features.push(...saved)
+  await ui.unmount()
+})
+
+test('pageOf clamps a page past the end', () => {
+  const p = pageOf([1, 2, 3, 4, 5], 9, 2)
+  expect(p).toEqual({ items: [5], page: 2, pages: 3, from: 4 })
+})
+
+
+test('command lines split as a shell would, and join back', () => {
+  expect(splitArgs(`do run "fix the bug" --file src/a.rs -e 'cargo test -p x'`)).toEqual([
+    'do', 'run', 'fix the bug', '--file', 'src/a.rs', '-e', 'cargo test -p x',
+  ])
+  expect(splitArgs('adr  board ')).toEqual(['adr', 'board'])
+  expect(splitArgs(`a "" b`)).toEqual(['a', '', 'b'])
+  expect(joinArgs(['hexa', 'do', 'run', 'fix it', '-e', "it's"])).toBe(`hexa do run 'fix it' -e 'it'\\''s'`)
+  expect(toLines('\u001b[32mok\u001b[0m\n10%\r99%')).toEqual(['ok', '99%'])
+  expect(parseHelpVerbs('Commands:\n  status   Where\n  hook   x\n\nOptions:\n').map(v => v.verb)).toEqual(['status'])
+})
+
+test('risk: reads run at once, changes ask first, some verbs are not for the pane', () => {
+  expect(risk(['status']).confirm).toBe(false)
+  expect(risk(['adr', 'board']).level).toBe('read')
+  expect(risk(['loop', 'resume'])).toEqual({ level: 'local', why: "writes hexa's own records (.hexa/)", confirm: false })
+  expect(risk(['do', 'run', 'x']).level).toBe('git')
+  expect(risk(['harden', 'src']).confirm).toBe(true)
+  expect(risk(['pr', 'open'])).toEqual({ level: 'read', why: 'prints only: nothing is sent without --send', confirm: false })
+  expect(risk(['pr', 'open', '--send']).level).toBe('outward')
+  expect(risk(['hey', 'do', 'it']).level).toBe('blocked')
+  expect(risk(['hook', 'pre']).level).toBe('blocked')
+  expect(risk(['do', 'run', '--help']).level).toBe('read')
+  expect(risk(['spec', 'tests', 'ADR-1', '--dry-run']).level).toBe('read')
+  expect(risk(['mystery']).confirm).toBe(true)
+})
+
+test('the run tab runs a typed read verb at once and streams its output', async ($, on) => {
+  const spawned: string[] = []
+  engine(on, [], [], spawned)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-run' })
+  await ui.input({ key: 'cmd-free', text: 'adr board' })
+  for (let i = 0; i < 20 && !(await ui.find({ type: 'Text', text: /done in/ })); i++) await settle()
+  expect(spawned).toEqual(['hexa adr board'])
+  const code: any = await ui.find({ type: 'Code' })
+  expect(code.props.source).toBe('line one\nline two\n100%')
+  expect((await ui.find({ type: 'Text', text: /done in/ }))).toBeDefined()
+  await ui.unmount()
+})
+
+test('a verb that commits waits for Confirm, and a blocked verb never runs', async ($, on) => {
+  const spawned: string[] = []
+  engine(on, [], [], spawned)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-run' })
+
+  await ui.input({ key: 'cmd-free', text: 'do run "fix it" --file a.rs -e "cargo test"' })
+  expect((await ui.find({ type: 'Text', text: /changes the repository/ }))).toBeDefined()
+  expect(spawned.length).toBe(0)
+  await ui.press({ key: 'confirm-cancel' })
+  expect(spawned.length).toBe(0)
+
+  await ui.input({ key: 'cmd-free', text: 'hey do the thing' })
+  expect((await ui.find({ type: 'Text', text: /Not from here/ }))).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'confirm-run' } as any)).toBeUndefined()
+  await ui.press({ key: 'confirm-cancel' })
+
+  await ui.input({ key: 'cmd-free', text: 'do run "fix it" --file a.rs -e "cargo test"' })
+  await ui.press({ key: 'confirm-run' })
+  for (let i = 0; i < 20 && spawned.length === 0; i++) await settle()
+  expect(spawned).toEqual(['hexa do run fix it --file a.rs -e cargo test'])
+  await ui.unmount()
+})
+
+test('picking a verb puts it in the field label, and Enter runs it with the arguments typed', async ($, on) => {
+  const spawned: string[] = []
+  engine(on, [], [], spawned)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-run' })
+  const sel: any = await ui.find({ type: 'Select' })
+  expect(sel.props.options.map((o: any) => o.value)).toEqual(['agent register', 'do', 'status'])
+  await ui.select({ key: 'verbs', value: 'status' } as any)
+  const field: any = await ui.find({ type: 'Input' })
+  expect(field.props.label).toBe('hexa status')
+  await ui.input({ key: 'cmd-status', text: '' })
+  for (let i = 0; i < 20 && spawned.length === 0; i++) await settle()
+  expect(spawned).toEqual(['hexa status'])
+  await ui.unmount()
+})

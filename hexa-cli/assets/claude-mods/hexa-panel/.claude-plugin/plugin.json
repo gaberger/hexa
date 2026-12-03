@@ -1,0 +1,7 @@
+{
+  "name": "hexa-panel",
+  "version": "0.1.0",
+  "description": "A pane beside the chat that shows hexa's state and drives it: what runs, the loop, agents, worktrees, approvals to give, features, open work, and a runner for every verb",
+  "author": { "name": "Gary Berger" },
+  "types": "./types/index.d.ts"
+}
