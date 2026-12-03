@@ -47,6 +47,11 @@ pub enum WorktreeAction {
         /// The worktree's branch, as `hexa dev worktree list` shows it
         #[arg(value_name = "BRANCH")]
         branch: String,
+        /// Drop the branch even with commits not on main (a superseded branch),
+        /// here and on the remote main tracks. Uncommitted files are still refused.
+        /// It prints the commit, so the branch can be restored.
+        #[arg(long)]
+        discard: bool,
     },
     /// Remove worktrees whose branches are already merged into main. A worktree with
     /// uncommitted changes is never removed
@@ -67,14 +72,14 @@ pub async fn run(action: WorktreeAction) -> anyhow::Result<()> {
         WorktreeAction::Merge { pattern, all, force } => merge(pattern, all, force).await,
         WorktreeAction::MergeOrder { json } => merge_order(json).await,
         WorktreeAction::Cleanup { force, stale } => cleanup(force, stale).await,
-        WorktreeAction::Remove { branch } => remove_one(&branch),
+        WorktreeAction::Remove { branch, discard } => remove_one(&branch, discard),
     }
 }
 
 /// Remove one worktree and its branch. Refused, with nothing changed, when the
 /// branch is main, has no worktree, has uncommitted files, or holds commits
 /// that are not on main: each would lose something or is not a worktree's.
-fn remove_one(branch: &str) -> anyhow::Result<()> {
+fn remove_one(branch: &str, discard: bool) -> anyhow::Result<()> {
     let main = main_branch();
     if branch == main {
         anyhow::bail!("{branch} is the main branch, not a worktree to remove");
@@ -96,19 +101,44 @@ fn remove_one(branch: &str) -> anyhow::Result<()> {
     }
     let ahead = git(&["rev-list", "--count", &format!("{main}..{branch}")], None)?;
     let own: usize = String::from_utf8_lossy(&ahead.stdout).trim().parse().unwrap_or(usize::MAX);
-    if !ahead.status.success() || own > 0 {
-        anyhow::bail!("{branch} has {own} commit(s) not on {main}: land it or delete it by hand; nothing was removed");
+    if !ahead.status.success() || (own > 0 && !discard) {
+        anyhow::bail!("{branch} has {own} commit(s) not on {main}: land it, or drop it with --discard; nothing was removed");
     }
+    let head = String::from_utf8_lossy(&git(&["rev-parse", "--short", branch], None)?.stdout).trim().to_string();
     let out = git(&["worktree", "remove", &path], None)?;
     if !out.status.success() {
         anyhow::bail!("git worktree remove {path}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    // -d, never -D: git refuses a branch whose commits are not merged.
-    let out = git(&["branch", "-d", branch], None)?;
+    // -d unless discarding: git then refuses a branch whose commits are not merged.
+    let out = git(&["branch", if discard { "-D" } else { "-d" }, branch], None)?;
     if !out.status.success() {
         anyhow::bail!("removed {path}, but kept branch {branch}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    println!("{} removed worktree {path} and branch {branch}; nothing of its own was lost", "\u{2713}".green());
+    if !discard || own == 0 {
+        println!("{} removed worktree {path} and branch {branch}; nothing of its own was lost", "\u{2713}".green());
+        return Ok(());
+    }
+    // The remote main tracks: its copy of the branch would come back on the next fetch.
+    let remote = String::from_utf8_lossy(&git(&["config", "--get", &format!("branch.{main}.remote")], None)?.stdout).trim().to_string();
+    let mut restore = format!("git branch {branch} {head}");
+    if !remote.is_empty() && remote != "." {
+        let has = git(&["ls-remote", "--exit-code", "--heads", &remote, branch], None)?;
+        if has.status.success() {
+            let out = git(&["push", "-q", &remote, "--delete", branch], None)?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "dropped {branch} here (was {head}), but not on {remote}: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            restore = format!("{restore} && git push {remote} {branch}");
+            println!("  deleted {branch} on {remote}");
+        }
+    }
+    println!(
+        "{} dropped worktree {path} and branch {branch}, {own} commit(s) not on {main} (was {head}); restore with `{restore}`",
+        "\u{2713}".green()
+    );
     Ok(())
 }
 
