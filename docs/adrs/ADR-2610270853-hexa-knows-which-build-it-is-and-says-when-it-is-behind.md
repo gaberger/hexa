@@ -7,6 +7,7 @@ date: 2026-10-27
 
 **Status:** Accepted
 **Date:** 2026-10-27
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** On 2026-10-27 the operator ran `hexa spec accept` and got `unrecognized subcommand 'accept'`. The `hexa` on PATH (`~/.local/bin/hexa`) was built that morning from a commit without the spec pipeline; the checkout was 47 commits ahead. Both binaries printed `hexa 26.10.0`, and `hexa self-update --check` said "Already up to date". Nothing could have told them apart. The operator: *"we need to autodetect if we are not running the latest."*
 
 ## Context

@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** *"Why can't we drop into localai?"* — because `hexa hey` against the registered tt-gptoss endpoint answers `Unknown provider: http://127.0.0.1:7000 has no model 'openai/gpt-oss-120b'`. That endpoint serves exactly that model. The gateway never saw the request: hexa posted to a path that does not exist, got a 404, and blamed the model.
 

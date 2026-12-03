@@ -50,9 +50,38 @@ pub struct OpenAiCompatAdapter {
     api_key: String,
     base_url: String,
     model: String,
+    router: bool,
+    upstream: Option<String>,
 }
 
 impl OpenAiCompatAdapter {
+    /// Treat this endpoint as a router of upstreams (ADR-2611300700 §7).
+    pub fn with_router(mut self, router: bool) -> Self {
+        self.router = router;
+        self
+    }
+
+    /// Ask the router for this upstream alone; `None` is today's routing.
+    pub fn with_upstream(mut self, upstream: Option<String>) -> Self {
+        self.upstream = upstream;
+        self
+    }
+
+    /// The `provider` block and `route` a request sends.
+    ///
+    /// Today's routing lets the router pick and fall back among its
+    /// upstreams. A pinned run asks for its one upstream with no fallback,
+    /// so every request after the first reaches the cache the first one wrote.
+    pub fn routing(upstream: Option<&str>) -> (serde_json::Value, Option<&'static str>) {
+        match upstream {
+            Some(u) => (serde_json::json!({ "order": [u], "allow_fallbacks": false }), None),
+            None => (
+                serde_json::json!({ "order": ["Together", "Lambda", "Fireworks"], "allow_fallbacks": true }),
+                Some("fallback"),
+            ),
+        }
+    }
+
     /// The base a request is posted under.
     ///
     /// Every convenience constructor here appends `/v1`; the registry path
@@ -61,6 +90,11 @@ impl OpenAiCompatAdapter {
     /// register — posted to `/chat/completions` and got a 404 that was
     /// reported as a missing model (ADR-2609131655). A URL with no path of
     /// its own gets `/v1`; a URL that carries one is respected exactly.
+    /// The API base a registered URL stands for: `/v1` added to a bare host.
+    pub fn base_url_for(base_url: &str) -> String {
+        Self::normalise_base_url(base_url)
+    }
+
     fn normalise_base_url(base_url: &str) -> String {
         let trimmed = base_url.trim().trim_end_matches('/');
         let after_scheme = trimmed.split_once("://").map(|(_, rest)| rest).unwrap_or(trimmed);
@@ -84,6 +118,8 @@ impl OpenAiCompatAdapter {
             api_key,
             base_url: Self::normalise_base_url(&base_url),
             model,
+            router: false,
+            upstream: None,
         }
     }
 
@@ -315,13 +351,14 @@ impl OpenAiCompatAdapter {
                 serde_json::to_value(Self::to_openai_tools(&request.tools)).unwrap_or_default();
         }
 
-        // OpenRouter routing preferences (ADR-2026-03-23-1600)
-        if self.is_openrouter() {
-            body["provider"] = serde_json::json!({
-                "order": ["Together", "Lambda", "Fireworks"],
-                "allow_fallbacks": true
-            });
-            body["route"] = serde_json::json!("fallback");
+        // Routing preferences (ADR-2026-03-23-1600), pinned to one upstream
+        // within a run (ADR-2611300700 §7).
+        if self.router || self.is_openrouter() {
+            let (provider, route) = Self::routing(self.upstream.as_deref());
+            body["provider"] = provider;
+            if let Some(route) = route {
+                body["route"] = serde_json::json!(route);
+            }
         }
 
         body
@@ -464,7 +501,13 @@ impl IInferencePort for OpenAiCompatAdapter {
             cache_read_tokens: 0,
             cache_write_tokens: 0,
             latency_ms: started.elapsed().as_millis() as u64,
-            telemetry: std::collections::HashMap::new(),
+            telemetry: oai_resp
+                .provider
+                .as_ref()
+                .and_then(|p| p.as_str())
+                .map(|p| ("upstream".to_string(), p.to_string()))
+                .into_iter()
+                .collect(),
         })
     }
 
@@ -604,6 +647,9 @@ struct OaiChatResponse {
     model: String,
     choices: Vec<OaiChoice>,
     usage: OaiUsage,
+    /// The upstream a router served the request from.
+    #[serde(default)]
+    provider: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -780,6 +826,16 @@ mod tests {
         assert_eq!(body["temperature"].as_f64().unwrap(), 0.7_f32 as f64);
         assert_eq!(body["max_tokens"].as_u64().unwrap(), 1234);
         assert_eq!(body["model"].as_str().unwrap(), "m");
+    }
+
+    /// ADR-2611300700 §7: a pinned upstream asks for itself alone, with no
+    /// fallback and no route; unpinned is today's routing.
+    #[test]
+    fn a_pinned_router_asks_for_one_upstream() {
+        let a = OpenAiCompatAdapter::openrouter("k".into(), "m".into()).with_upstream(Some("X".into()));
+        let body = a.build_body(&req(""));
+        assert_eq!(body["provider"], serde_json::json!({"order": ["X"], "allow_fallbacks": false}));
+        assert!(body.get("route").is_none());
     }
 
     #[test]

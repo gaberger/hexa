@@ -338,10 +338,13 @@ fn strip_header(text: &str) -> &str {
 
 /// `hexa design brainstorm` (§6): the elephant writes `concepts_brief.md`,
 /// then the critic goldfish reviews it into `concepts_brief_critique.md`.
+/// `precedents` is the earlier decisions the idea touches, as Markdown, put
+/// in the elephant's brief (ADR-2611291407 §6); empty for none.
 pub async fn brainstorm(
     egm: &Egm,
     ws: &Workspace,
     idea: &str,
+    precedents: &str,
     elephant: &str,
     critic: &str,
     say: &dyn Fn(&str),
@@ -353,7 +356,7 @@ pub async fn brainstorm(
         egm,
         &["skills/egm-brainstorm/SKILL.md"],
         "concepts_brief.md",
-        &project_context(&ws.root, idea),
+        &format!("{}{precedents}", project_context(&ws.root, idea)),
         &format!("# The idea\n\n{idea}\n"),
     )?;
     let brief = unfence(&complete(elephant, &prompt).await?);

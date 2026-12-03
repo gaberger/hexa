@@ -5,7 +5,9 @@
 //! Workplans decompose requirements into hexa-bounded tasks organized by
 //! dependency tier. Plans are saved to `docs/workplans/` as JSON.
 
+mod add;
 mod lint;
+mod ready;
 pub mod reconcile;
 pub mod reconcile_evidence;
 mod schema_validate;
@@ -140,14 +142,69 @@ pub enum PlanAction {
         #[arg(long)]
         json: bool,
     },
-    /// Run the project's typecheck (tsc or cargo check) and tests, and list each failure
+    /// With a plan: list the tasks that may start now, and why each other is held (ADR-2612011643 §7). Without one: run the project's typecheck and tests, and list each failure
+    ///
+    /// `hexa plan ready <plan>` lists the `todo` tasks whose deps are all
+    /// `done`, whose ADR and spec are accepted, and none of whose files is
+    /// leased by a claimed or running task; every other `todo` task is held
+    /// with its reasons (`deps`, `leased-by <task>`, `adr-not-accepted`,
+    /// `spec-not-accepted`), in plan order. It changes nothing. JSON when
+    /// stdout is not a terminal.
     Ready {
-        /// Emit findings as JSON
+        /// The plan JSON (e.g. .hexa/plans/work.json). Omit it for the
+        /// project readiness check (typecheck and tests).
+        plan: Option<String>,
+        /// Emit JSON
         #[arg(long)]
         json: bool,
-        /// Skip running tests (typecheck only)
+        /// Skip running tests (typecheck only; the readiness check without a plan)
         #[arg(long)]
         no_tests: bool,
+    },
+    /// Add one task of an accepted ADR to a plan (ADR-2612011643 §6)
+    ///
+    /// Refuses an unknown or unaccepted ADR, a duplicate task id, a dep the
+    /// plan does not have, a file outside the project or listed by a sealed
+    /// spec, and an empty gate without --uncounted. Each refusal carries
+    /// `code`, `hint`, `field` and `retryable` and leaves the plan
+    /// byte-identical. A missing phase is created, and so is a missing plan
+    /// file. JSON when stdout is not a terminal.
+    Add {
+        /// The plan JSON (e.g. .hexa/plans/work.json)
+        plan: String,
+        /// The accepted ADR the task builds (e.g. ADR-2612011643)
+        #[arg(long)]
+        adr: String,
+        /// The phase id to add the task to (created when missing)
+        #[arg(long)]
+        phase: String,
+        /// The task id, new in the plan
+        #[arg(long)]
+        task: String,
+        /// What the task delivers
+        #[arg(long)]
+        name: String,
+        /// The files the task edits, repo-relative, comma-separated or repeated
+        #[arg(long, required = true, value_delimiter = ',')]
+        files: Vec<String>,
+        /// Task ids this task depends on, comma-separated or repeated
+        #[arg(long, value_delimiter = ',')]
+        deps: Vec<String>,
+        /// The command that proves the task
+        #[arg(long)]
+        gate: Option<String>,
+        /// The agent or role that takes the task
+        #[arg(long)]
+        agent: Option<String>,
+        /// The task has no counted gate (docs, an ADR, a plan); allows an empty --gate
+        #[arg(long, default_value_t = false)]
+        uncounted: bool,
+        /// Run every check and report the task; write nothing
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+        /// Emit JSON (the default when stdout is not a terminal)
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
     /// List each source file with no sibling *.test.* file, or one with no test in it
     Tests {
@@ -407,6 +464,49 @@ struct StepRow {
     deps: String,
 }
 
+/// The `describe` entries of the plan verbs a runner drives (ADR-2612011643
+/// §8): what each does, its arguments, its output, its refusals and what to
+/// run next. hexa has no `describe` verb yet; this is the plan verbs' part of
+/// one.
+pub fn describe() -> serde_json::Value {
+    serde_json::json!([
+        {
+            "verb": "plan add",
+            "usage": "hexa plan add <plan> --adr <ADR> --phase <id> --task <id> --name <text> --files <paths> [--deps <ids>] --gate <cmd> [--agent <name>] [--uncounted] [--dry-run] [--json]",
+            "does": "Adds one task of an accepted ADR to a plan, under the phase (created when missing). Writes under a lock, atomically.",
+            "writes": true,
+            "dry_run": true,
+            "output": "JSON when stdout is not a terminal: {ok, dry_run, plan, plan_created, phase, phase_created, task, next}",
+            "errors": {
+                "shape": ["code", "message", "hint", "field", "retryable"],
+                "codes": [
+                    "adr_unknown", "adr_not_accepted", "task_duplicate", "dep_unknown",
+                    "file_outside_project", "file_not_allowed", "file_sealed", "files_empty",
+                    "gate_empty", "plan_unreadable", "plan_legacy_format", "plan_locked"
+                ],
+                "plan_on_refusal": "byte-identical"
+            },
+            "next": "hexa plan ready <plan>",
+            "adr": "ADR-2612011643"
+        },
+        {
+            "verb": "plan ready",
+            "usage": "hexa plan ready <plan> [--json]",
+            "does": "Lists the todo tasks that may start now (deps done, ADR and spec accepted, no file leased by a claimed or running task), and the reasons every other todo task is held. Plan order. Changes nothing.",
+            "writes": false,
+            "dry_run": false,
+            "output": "JSON when stdout is not a terminal: {ok, plan, count: {ready, held}, ready: [{id, phase, name, adr, files, deps, gate}], held: [{id, phase, name, adr, reasons, unmet_deps, leased_by}], next}",
+            "reasons": ["deps", "leased-by <task>", "adr-not-accepted", "spec-not-accepted"],
+            "errors": {
+                "shape": ["code", "message", "hint", "field", "retryable"],
+                "codes": ["plan_not_found", "plan_unreadable", "ledger_unreadable"]
+            },
+            "next": "hexa agent register --plan <plan> --task <id> --files <files>",
+            "adr": "ADR-2612011643"
+        }
+    ])
+}
+
 pub async fn run(action: PlanAction) -> anyhow::Result<()> {
     match action {
         PlanAction::Create { requirements, lang, adr, no_adr } => create_plan(&requirements, &lang, adr.as_deref(), no_adr).await,
@@ -427,7 +527,16 @@ pub async fn run(action: PlanAction) -> anyhow::Result<()> {
         PlanAction::Lint { file, all } => lint::run(file.as_deref(), all).await,
         PlanAction::Integrity { json } => integrity_check(json).await,
         PlanAction::Layers { json } => layers_check(json).await,
-        PlanAction::Ready { json, no_tests } => ready_check(json, no_tests).await,
+        PlanAction::Ready { plan: Some(plan), json, .. } => {
+            let cwd = std::env::current_dir()?;
+            add::finish(ready::ready(&cwd, &plan), add::want_json(json), ready::render_ready)
+        }
+        PlanAction::Ready { plan: None, json, no_tests } => ready_check(json, no_tests).await,
+        PlanAction::Add { plan, adr, phase, task, name, files, deps, gate, agent, uncounted, dry_run, json } => {
+            let cwd = std::env::current_dir()?;
+            let req = add::AddRequest { plan, adr, phase, task, name, files, deps, gate, agent, uncounted };
+            add::finish(add::add(&cwd, &req, dry_run), add::want_json(json), add::render_add)
+        }
         PlanAction::Tests { json } => tests_check(json).await,
     }
 }
@@ -1240,13 +1349,11 @@ enum GateResult {
 
 /// Run a shell command as a gate check. Returns Pass or Fail with stderr.
 async fn run_gate(cmd: &str) -> GateResult {
-    match tokio::process::Command::new("sh")
-        .args(["-c", cmd])
-        .output()
-        .await
-    {
-        Ok(o) if o.status.success() => GateResult::Pass,
-        Ok(o) => {
+    // Confined, like every gate (ADR-2611291346).
+    let here = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    match hexa_exec::confine::output_blocking(cmd, &here) {
+        Ok((o, _)) if o.status.success() => GateResult::Pass,
+        Ok((o, _)) => {
             let stderr = String::from_utf8_lossy(&o.stderr).to_string();
             let stdout = String::from_utf8_lossy(&o.stdout).to_string();
             GateResult::Fail(if stderr.is_empty() { stdout } else { stderr })
@@ -1794,13 +1901,9 @@ fn run_done_command(cmd: &str) -> bool {
     if cmd.is_empty() {
         return false;
     }
-    std::process::Command::new("sh")
-        .args(["-c", cmd])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    // Confined, like every gate (ADR-2611291346).
+    let here = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    hexa_exec::confine::run_blocking(cmd, &here).0
 }
 
 // Reconcile logic extracted to reconcile.rs (ADR-2026-04-14-2201).

@@ -23,6 +23,8 @@ pub enum NodeKind {
     Trait,
     /// A concept lifted from documentation (a Markdown heading, etc.).
     DocConcept,
+    /// A numbered decision of an ADR (ADR-2611291407 §1).
+    Decision,
 }
 
 impl NodeKind {
@@ -38,6 +40,7 @@ impl NodeKind {
             NodeKind::Const => "const",
             NodeKind::Trait => "trait",
             NodeKind::DocConcept => "doc_concept",
+            NodeKind::Decision => "decision",
         }
     }
 }
@@ -61,6 +64,10 @@ pub enum EdgeKind {
     Mentions,
     /// LLM-inferred association between two concepts.
     Related,
+    /// Decision → a file it names (ADR-2611291407 §2).
+    Governs,
+    /// ADR file → an ADR file it names (ADR-2611291407 §2).
+    Cites,
 }
 
 impl EdgeKind {
@@ -73,6 +80,8 @@ impl EdgeKind {
             EdgeKind::Calls => "calls",
             EdgeKind::Mentions => "mentions",
             EdgeKind::Related => "related",
+            EdgeKind::Governs => "governs",
+            EdgeKind::Cites => "cites",
         }
     }
 }
@@ -112,12 +121,25 @@ pub struct Node {
     /// 1-based source line (0 when not applicable).
     #[serde(default)]
     pub line: usize,
+    /// 1-based last line of the entity (ADR-2611291406 §2); 0 when unknown,
+    /// as in a graph built before it was recorded.
+    #[serde(default)]
+    pub end_line: usize,
     /// Number of incident edges (filled in by `community::compute_degrees`).
     #[serde(default)]
     pub degree: usize,
     /// Community id this node was assigned (filled in by community detection).
     #[serde(default)]
     pub community: usize,
+    /// A decision's ADR status, lower case (ADR-2611291407 §1); empty otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    /// A decision of a retired ADR (ADR-2611291407 §3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
+    /// A decision's own text, for precedent search (ADR-2611291407 §6).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
 }
 
 /// A typed, weighted, directed edge.
@@ -154,6 +176,10 @@ pub struct GraphMeta {
     pub community_count: usize,
     /// Highest-degree node labels.
     pub god_nodes: Vec<String>,
+    /// What the build could not link, one line each: `dangling-governs: …`
+    /// (ADR-2611291407 §2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// The full knowledge graph.

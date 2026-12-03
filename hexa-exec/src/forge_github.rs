@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use hexa_core::ports::forge::{marker_is_last_line, ForgeError, ForgeTarget, IssueDraft, IssueRef, PrDraft, PrRef};
+use hexa_core::ports::forge::{marker_is_last_line, review_outcome, rollup, ForgeError, ForgeTarget, IssueDraft, IssueRef, PrDraft, PrRef, PrState};
 use serde_json::Value;
 
 use crate::ports::{Forge, ForgeStatus};
@@ -316,6 +316,94 @@ impl Forge for ForgeGithub {
         let out = self.ok(&args)?;
         let (number, url) = Self::created(&out)?;
         Ok(PrRef { number, url })
+    }
+
+    fn pr_state(&self, number: u64) -> Result<PrState, ForgeError> {
+        let out = self.ok(&[
+            "pr".into(),
+            "view".into(),
+            number.to_string(),
+            format!("--repo={}", self.repo_arg()),
+            "--json=number,url,state,headRefName,headRefOid,mergeable,reviews,statusCheckRollup,closedAt".into(),
+        ])?;
+        let v = Self::json(&out)?;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let head_sha = s("headRefOid");
+        if head_sha.is_empty() {
+            return Err(ForgeError::Refused(format!(
+                "gh did not say pull request #{number}'s head"
+            )));
+        }
+        // A CheckRun reports `status` then `conclusion`; a StatusContext reports `state`.
+        let words: Vec<String> = v
+            .get("statusCheckRollup")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|c| {
+                        let conclusion = c
+                            .get("conclusion")
+                            .and_then(Value::as_str)
+                            .filter(|x| !x.is_empty());
+                        let status = c.get("status").and_then(Value::as_str);
+                        let state = c.get("state").and_then(Value::as_str);
+                        match (status, conclusion, state) {
+                            (Some(st), _, _) if !st.eq_ignore_ascii_case("completed") => {
+                                st.to_string()
+                            }
+                            (_, Some(con), _) => con.to_string(),
+                            (_, _, Some(st)) => st.to_string(),
+                            _ => "unknown".to_string(),
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let pairs: Vec<(String, String)> = v
+            .get("reviews")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|r| {
+                        let who = r
+                            .get("author")
+                            .and_then(|u| u.get("login"))
+                            .and_then(Value::as_str)?
+                            .to_string();
+                        Some((who, r.get("state").and_then(Value::as_str)?.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (approvals, changes_requested) =
+            review_outcome(pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+        let state = s("state").to_ascii_uppercase();
+        Ok(PrState {
+            number,
+            url: s("url"),
+            head_ref: s("headRefName"),
+            head_sha,
+            open: state == "OPEN",
+            merged: state == "MERGED",
+            mergeable: s("mergeable").eq_ignore_ascii_case("MERGEABLE"),
+            checks: rollup(words.iter().map(String::as_str)),
+            changes_requested,
+            approvals,
+            closed_at: Some(s("closedAt")).filter(|c| !c.is_empty()),
+        })
+    }
+
+    fn merge_pr(&self, number: u64, head_sha: &str) -> Result<(), ForgeError> {
+        // `--match-head-commit`: GitHub refuses if the head moved since it was read.
+        self.ok(&[
+            "pr".into(),
+            "merge".into(),
+            number.to_string(),
+            format!("--repo={}", self.repo_arg()),
+            "--merge".into(),
+            format!("--match-head-commit={head_sha}"),
+        ])
+        .map(|_| ())
     }
 }
 

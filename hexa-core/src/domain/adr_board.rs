@@ -66,6 +66,10 @@ pub struct Analysis {
     pub units: Units,
     /// Findings where the record disagrees with the evidence.
     pub drift: Vec<String>,
+    /// The ADR's numbered decisions, as every reader of decisions sees them
+    /// (ADR-2611291407 §4). Not part of the board's report.
+    #[serde(skip)]
+    pub decisions: Vec<super::adr_decisions::DecisionRef>,
 }
 
 const DRIFT_STATUS_BEHIND_EVIDENCE: &str = "status-behind-evidence";
@@ -115,12 +119,14 @@ pub fn analyze(status: &str, content: &str) -> Analysis {
         drift.push(DRIFT_STATUS_BEHIND_EVIDENCE.to_string());
     }
 
-    Analysis { status: status.to_string(), state, units, drift }
+    let decisions = super::adr_decisions::decisions_of(&super::adr_decisions::title_id(content), status, content);
+    Analysis { status: status.to_string(), state, units, drift, decisions }
 }
 
 /// The lines outside a fenced code block. A `###` or `**Built` inside a fence
 /// is an example, not structure.
-fn unfenced_lines(content: &str) -> Vec<&str> {
+/// Shared with `adr_features`, which reads the same text by the same rule.
+pub(super) fn unfenced_lines(content: &str) -> Vec<&str> {
     let mut fenced = false;
     let mut out = Vec::new();
     for line in content.lines() {
@@ -167,7 +173,8 @@ fn is_phase_id(s: &str) -> bool {
 }
 
 /// `### R1. Title` -> ("R1", "Title"). Anything else is not a phase heading.
-fn phase_heading(line: &str) -> Option<(String, String)> {
+/// Shared with `adr_features`, so a phase is found one way.
+pub(super) fn phase_heading(line: &str) -> Option<(String, String)> {
     let rest = line.strip_prefix("### ")?;
     let (id, title) = rest.split_once('.')?;
     is_phase_id(id).then(|| (id.to_string(), title.trim().to_string()))

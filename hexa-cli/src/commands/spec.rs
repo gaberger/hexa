@@ -25,7 +25,12 @@ pub enum SpecAction {
         feature: String,
     },
     /// Draft an ADR's spec from the ADR and the port/domain files it names,
-    /// never the implementation (ADR-2610221540 §2)
+    /// never the implementation (ADR-2610221540 §2). Only behaviour
+    /// decisions are drafted: one whose bold lead ends with `(process)` or
+    /// `(constraint)` is prose. A scenario whose `when` names none of the
+    /// routes, verbs, tools or ports the ADR names in backquotes is warned on
+    /// (ADR-2612011643 §1). A JSON line ends the output when stdout is not a
+    /// terminal
     Draft {
         adr: String,
         /// Model id; defaults to the t2.5 tier
@@ -34,6 +39,24 @@ pub enum SpecAction {
         /// Replace an unaccepted draft that already exists
         #[arg(long)]
         force: bool,
+        /// Draft and report, write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove a scenario from an unaccepted draft and record why in the
+    /// spec's `dropped`. Refused on an accepted spec, which changes only
+    /// through its ADR (ADR-2612011643 §1). JSON when stdout is not a
+    /// terminal; a refusal carries code, hint, field and retryable
+    Drop {
+        adr: String,
+        /// The scenario's id (e.g. S05)
+        scenario: String,
+        /// Why it is dropped; recorded in the spec
+        #[arg(long)]
+        reason: Option<String>,
+        /// Check and report, write nothing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Generate one test per scenario of an accepted spec; every test must fail
     /// before the code exists, and the commit holding them is `red` (§5). A
@@ -82,16 +105,22 @@ pub enum SpecAction {
         #[arg(long)]
         local: bool,
     },
-    /// Every numbered decision has an example and a negative scenario; no
-    /// model involved (ADR-2610221540 §3). All ADRs when none is named
+    /// Every behaviour decision has an example and a negative scenario; a
+    /// decision tagged `(process)` or `(constraint)` is listed as prose, never
+    /// uncovered. No model involved (ADR-2610221540 §3, ADR-2612011643 §1).
+    /// All ADRs when none is named. A JSON line ends the output when stdout
+    /// is not a terminal
     Check {
         /// ADR id (ADR-2610221540 or 2610221540)
         adr: Option<String>,
     },
-    /// A person accepts the spec's behaviour (ADR-2610221540 §4)
+    /// A person accepts the spec's behaviour (ADR-2610221540 §4). The record
+    /// keeps `by`, `recorded_by` (git user.name) and `via` (claude-code,
+    /// terminal or other); refused with `person_unknown` when no person is
+    /// named (ADR-2612011643 §4)
     Accept {
         adr: String,
-        /// Who is accepting; defaults to `git config user.name`
+        /// Who is accepting; else HEXA_PERSON, else `git config hexa.person`
         #[arg(long)]
         by: Option<String>,
     },
@@ -115,6 +144,9 @@ pub enum SpecAction {
         #[arg(long)]
         by: Option<String>,
     },
+    /// Stop a superseded or retired ADR's spec guarding its files; verify
+    /// then says "retired" (ADR-2611051850 §6)
+    Retire { adr: String },
     /// Run each scenario's sealed test alone; drift fails (ADR-2610221540 §8)
     Verify {
         adr: Option<String>,
@@ -142,7 +174,12 @@ pub async fn run(action: SpecAction) -> anyhow::Result<()> {
         SpecAction::List => list().await,
         SpecAction::Show { feature, check } => show(&feature, check).await,
         SpecAction::Workplan { feature } => workplan(&feature).await,
-        SpecAction::Draft { adr, model, force } => super::spec_ledger::draft(&adr, model.as_deref(), force).await,
+        SpecAction::Draft { adr, model, force, dry_run } => {
+            super::spec_ledger::draft(&adr, model.as_deref(), force, dry_run).await
+        }
+        SpecAction::Drop { adr, scenario, reason, dry_run } => {
+            super::spec_ledger::drop_scenario(&adr, &scenario, reason.as_deref(), dry_run)
+        }
         SpecAction::Red { adr, commit, tests, local } => super::spec_ledger::red(&adr, &commit, &tests, local).await,
         SpecAction::Tests { adr, krate, model, red_at, replace, because, only } => {
             if only.is_empty() {
@@ -157,6 +194,7 @@ pub async fn run(action: SpecAction) -> anyhow::Result<()> {
         SpecAction::Amend { adr, reason, file, confirm, by } => {
             super::spec_ledger::amend(&adr, &reason, file.as_deref(), confirm.as_deref(), by.as_deref())
         }
+        SpecAction::Retire { adr } => super::spec_ledger::retire(&adr),
         SpecAction::Verify { adr, ci, prove, verbose, local } => {
             super::spec_ledger::verify(adr.as_deref(), ci, prove, verbose, local).await
         }

@@ -14,7 +14,7 @@
     "sha256": "da45edd1fea0827f9b9c4a4a2aa645c4b5e5dfd2b61057c3db6b7c330c1e299d"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2611081151_spec_2.rs": "01b9eaf6dfacc4af27ba7766e47c11c0dbf132cddc1971040ff10b07064f6397"
+    "hexa-cli/tests/adr_2611081151_spec_2.rs": "fb140aabd0fd6a0b45447472459cdfc9cb11a1561a59a5b98e4eeb5a75a52598"
   },
   "specs": [
     {
@@ -584,6 +584,15 @@
       "from": "eb9ceb19a3aac08428dc5b6e8172e913ec6a8386f7f1c3c0e7a7f379c0f8c1f9",
       "reason": "S35 ran hexa do with no model reachable anywhere, CI included; a completion command now stands in for one on the --fast path. What S35 checks (success, an 'uncounted' report line, 'uncounted' in the commit) is unchanged",
       "to": "01b9eaf6dfacc4af27ba7766e47c11c0dbf132cddc1971040ff10b07064f6397"
+    },
+    {
+      "at": "2026-11-29T23:56:15.813926128+00:00",
+      "base_commit": "63d18c1eb90d222027814b2cf0e7a55333873f56",
+      "by": "G",
+      "file": "hexa-cli/tests/adr_2611081151_spec_2.rs",
+      "from": "01b9eaf6dfacc4af27ba7766e47c11c0dbf132cddc1971040ff10b07064f6397",
+      "reason": "A gate now runs confined (ADR-2611291346 §2): S40's gate log moves from an outside temp dir into the project's target/ build cache, which a gate may write and coverage never touches. The scenario and its assertions are unchanged.",
+      "to": "fb140aabd0fd6a0b45447472459cdfc9cb11a1561a59a5b98e4eeb5a75a52598"
     }
   ]
 }

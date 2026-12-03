@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** ADR-2609131427 made the harness report its phases and put the running record on the session's own status line. The project owner, watching from a second terminal: *"why don't I see hexa loop status?"* — because the awareness line ADR-2609131408 gives other sessions carries the ADR and the gate and not the run. And earlier the same hour a harden pass was killed mid-fix because the tool that launched it had a ten-minute ceiling, which is the failure both those ADRs exist to end.
 

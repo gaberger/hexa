@@ -78,10 +78,24 @@ pub struct Exemption {
     pub reason: String,
 }
 
+/// Who accepted which content. A record missing either field still reads:
+/// an acceptance with no `by` is unattributed, which `hexa spec verify`
+/// reports, and one with no `sha256` matches no content (ADR-2612011643 §4).
+/// Who recorded it and through what channel (`recorded_by`, `via`, `at`)
+/// are kept in the spec file beside these by the adapter that writes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Acceptance {
+    #[serde(default)]
     pub by: String,
+    #[serde(default)]
     pub sha256: String,
+}
+
+impl Acceptance {
+    /// The acceptance names no person (ADR-2612011643 §4).
+    pub fn unattributed(&self) -> bool {
+        self.by.trim().is_empty()
+    }
 }
 
 impl Spec {
@@ -172,17 +186,10 @@ pub fn judge_seal(
     }
 }
 
-/// The `§n` of each numbered item at the left margin of `## Decision`.
+/// The `§n` of each numbered item at the left margin of `## Decision`, as
+/// every reader of decisions sees them (ADR-2611291407 §4).
 pub fn numbered_decisions(adr_markdown: &str) -> Vec<String> {
-    let Some(after) = adr_markdown.split("\n## Decision").nth(1) else { return Vec::new() };
-    let section = after.split("\n## ").next().unwrap_or(after);
-    section
-        .lines()
-        .filter_map(|l| {
-            let (n, rest) = l.split_once(". ")?;
-            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !rest.is_empty()).then(|| format!("§{n}"))
-        })
-        .collect()
+    super::adr_decisions::decisions_of("", "", adr_markdown).into_iter().map(|d| d.section).collect()
 }
 
 /// What `hexa spec check` refuses (§3).
@@ -219,8 +226,99 @@ impl Finding {
     }
 }
 
+impl Finding {
+    /// The decision this finding says is not covered, for the four findings
+    /// about a decision's own scenarios.
+    pub fn uncovered_decision(&self) -> Option<&str> {
+        match self {
+            Finding::Uncovered(d) | Finding::NoExample(d) | Finding::NoNegative(d) | Finding::NoProperty(d) => {
+                Some(d.as_str())
+            }
+            _ => None,
+        }
+    }
+}
+
+/// How a spec stands against its ADR's numbered decisions (ADR-2612011643 §1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionCoverage {
+    /// The behaviour decisions, which need an example and a negative.
+    pub behaviour: Vec<String>,
+    /// The tagged decisions, with their tag: prose, never uncovered.
+    pub prose: Vec<(String, &'static str)>,
+    pub findings: Vec<Finding>,
+}
+
+impl DecisionCoverage {
+    /// The behaviour decisions some finding names, in decision order, once each.
+    pub fn uncovered(&self) -> Vec<String> {
+        self.behaviour
+            .iter()
+            .filter(|d| self.findings.iter().any(|f| f.uncovered_decision() == Some(d.as_str())))
+            .cloned()
+            .collect()
+    }
+}
+
+impl Spec {
+    /// This spec judged against the ADR it states (ADR-2612011643 §1): an
+    /// example and a negative for each behaviour decision, nothing for a
+    /// decision tagged `(process)` or `(constraint)`, which is listed as prose.
+    pub fn against(&self, adr_id: &str, adr_markdown: &str) -> DecisionCoverage {
+        let all = super::adr_decisions::decisions_of("", "", adr_markdown);
+        let decisions: Vec<String> = all.iter().map(|d| d.section.clone()).collect();
+        let prose: Vec<(String, &'static str)> =
+            all.iter().filter_map(|d| d.kind_tag().map(|t| (d.section.clone(), t))).collect();
+        let tagged: Vec<String> = prose.iter().map(|(d, _)| d.clone()).collect();
+        let behaviour = decisions.iter().filter(|d| !tagged.contains(*d)).cloned().collect();
+        let findings = coverage_with_prose(adr_id, &decisions, &tagged, self);
+        DecisionCoverage { behaviour, prose, findings }
+    }
+
+    /// The ids of the scenarios whose `when` names none of the routes, verbs,
+    /// tools or ports the ADR names in backquotes (ADR-2612011643 §1). Empty
+    /// when the ADR names nothing in backquotes: there is nothing to name.
+    pub fn unanchored(&self, adr_markdown: &str) -> Vec<String> {
+        let names = adr_names(adr_markdown);
+        if names.is_empty() {
+            return Vec::new();
+        }
+        self.specs.iter().filter(|s| !names.iter().any(|n| s.when.contains(n.as_str()))).map(|s| s.id.clone()).collect()
+    }
+}
+
+/// What an ADR names in backquotes, as a scenario's `when` may name it: each
+/// one-line span, and for a span with placeholders or flags
+/// (`hexa plan ready <plan> [--json]`) the words before them
+/// (`hexa plan ready`). Spans shorter than two characters name nothing.
+pub fn adr_names(adr_markdown: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let pieces: Vec<&str> = adr_markdown.split('`').collect();
+    for &span in pieces.iter().take(pieces.len().saturating_sub(1)).skip(1) {
+        if span.contains('\n') {
+            continue;
+        }
+        let whole = span.trim();
+        let cut = [whole.find(['<', '[', '{']), whole.find(" --")].into_iter().flatten().min();
+        let head = cut.map(|i| whole[..i].trim()).unwrap_or(whole);
+        for n in [whole, head] {
+            if n.chars().count() >= 2 && !out.iter().any(|o| o == n) {
+                out.push(n.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Every way `spec` fails to cover `decisions` (§3). Empty means covered.
 pub fn coverage(adr_id: &str, decisions: &[String], spec: &Spec) -> Vec<Finding> {
+    coverage_with_prose(adr_id, decisions, &[], spec)
+}
+
+/// [`coverage`], where the decisions in `prose` (tagged `(process)` or
+/// `(constraint)`, ADR-2612011643 §1) need no scenario. A scenario may still
+/// cite one without being told the ADR does not decide it.
+pub fn coverage_with_prose(adr_id: &str, decisions: &[String], prose: &[String], spec: &Spec) -> Vec<Finding> {
     let mut out = Vec::new();
     if spec.adr != adr_id {
         out.push(Finding::WrongAdr { expected: adr_id.to_string(), found: spec.adr.clone() });
@@ -242,6 +340,9 @@ pub fn coverage(adr_id: &str, decisions: &[String], spec: &Spec) -> Vec<Finding>
         }
     }
     for d in decisions {
+        if prose.contains(d) {
+            continue;
+        }
         if spec.exempt.iter().any(|e| &e.decision == d && !e.reason.trim().is_empty()) {
             continue;
         }
@@ -762,6 +863,36 @@ mod tests {
         assert_eq!(a.accepted_content(), b.accepted_content());
         a.specs[0].then = "something else".into();
         assert_ne!(a.accepted_content(), b.accepted_content(), "behaviour is what was accepted");
+    }
+
+    #[test]
+    fn a_tagged_decision_is_prose_and_needs_no_scenario() {
+        let md = "# A\n\n## Decision\n\n1. **Lists.** `hexa plan ready`.\n2. **Measure (process).** x\n3. **Rule (constraint).** y\n4. **Adds.** z\n";
+        let s = spec(vec![sc("S1", &["§1"], Kind::Example), sc("S2", &["§1"], Kind::Negative), sc("S3", &["§2"], Kind::Example)]);
+        let c = s.against("A", md);
+        assert_eq!(c.behaviour, ["§1", "§4"]);
+        assert_eq!(c.prose, [("§2".to_string(), "process"), ("§3".to_string(), "constraint")]);
+        assert_eq!(c.uncovered(), ["§4"], "only the untagged decision without scenarios is uncovered");
+        assert!(!c.findings.iter().any(|f| matches!(f, Finding::UnknownDecision { .. })), "citing prose is not citing nothing");
+    }
+
+    #[test]
+    fn a_scenario_whose_when_names_nothing_the_adr_names_is_unanchored() {
+        let md = "# A\n\n## Decision\n\n1. **Lists.** `hexa plan ready <plan> [--json]` lists.\n";
+        let mut a = sc("S1", &["§1"], Kind::Example);
+        a.when = "`hexa plan ready` runs".into();
+        let mut b = sc("S2", &["§1"], Kind::Negative);
+        b.when = "the team reviews the results".into();
+        assert_eq!(spec(vec![a, b.clone()]).unanchored(md), ["S2"]);
+        assert!(spec(vec![b]).unanchored("# A\n\n## Decision\n\n1. **No names.** x\n").is_empty(), "nothing named, nothing to warn on");
+        assert_eq!(adr_names("`hexa plan ready <plan> [--json]`"), ["hexa plan ready <plan> [--json]", "hexa plan ready"]);
+    }
+
+    #[test]
+    fn an_acceptance_without_by_or_sha256_still_reads_and_is_unattributed() {
+        let a: Acceptance = serde_json::from_str(r#"{"at":"2026-12-01T00:00:00Z","recorded_by":"u","via":"terminal"}"#).unwrap();
+        assert!(a.unattributed() && a.sha256.is_empty());
+        assert!(!Acceptance { by: "p".into(), sha256: "h".into() }.unattributed());
     }
 
     #[test]

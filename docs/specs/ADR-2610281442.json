@@ -11,7 +11,7 @@
     "sha256": "a235cc3cae68b89e56be335c6bb36dced351917c1bc299afe8e254dd1f7c6262"
   },
   "sealed": {
-    "hexa-cli/tests/adr_2610281442_spec.rs": "cd7cafd12773945ec822545f12dc078c0687d3aaccf6e4469ce3c7c551239244"
+    "hexa-cli/tests/adr_2610281442_spec.rs": "f996f217bd7442dce7d6e75f983c7155d7e95f8ba39f781c7dc34d5a7c77f4d9"
   },
   "red": "2dad1a3",
   "specs": [
@@ -277,6 +277,15 @@
       "from": "86e97161a3085ade0ed970cdb17bb1c0a4cbf07b60396edee6ea79d98e242cc7",
       "reason": "add the lint header hexa gives generated test files, #![allow(unused, clippy::all)], so CI clippy -D warnings passes; no test changed",
       "to": "cd7cafd12773945ec822545f12dc078c0687d3aaccf6e4469ce3c7c551239244"
+    },
+    {
+      "at": "2026-12-01T17:58:42.410233627+00:00",
+      "base_commit": "20aefdef6b30b8e47b0506cd61380bab0de1af3e",
+      "by": "datum lead (agent), on the operator's instruction 'just get this done'",
+      "file": "hexa-cli/tests/adr_2610281442_spec.rs",
+      "from": "cd7cafd12773945ec822545f12dc078c0687d3aaccf6e4469ce3c7c551239244",
+      "reason": "ADR-2612011643 decision 4 makes spec accept and adr accept record the person and refuse with person_unknown when none is set; this file's hexa helper set none, so its accepting tests failed on that refusal. The helper now sets HEXA_PERSON. No assertion changes.",
+      "to": "f996f217bd7442dce7d6e75f983c7155d7e95f8ba39f781c7dc34d5a7c77f4d9"
     }
   ]
 }

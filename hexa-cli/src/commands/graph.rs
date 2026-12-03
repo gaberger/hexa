@@ -53,6 +53,25 @@ pub enum GraphAction {
     /// Whether the graph can be trusted: missing, stale or fresh, when it was
     /// built and how many nodes it holds (ADR-2611221610 §3). Exits 0 in every state.
     Status(StatusArgs),
+    /// Precedents (ADR-2611291407 §6): the ADR decisions that govern a file or
+    /// any file it imports, or the decisions whose words match some text,
+    /// most matched first. JSON when stdout is not a terminal.
+    Decisions(DecisionsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct DecisionsArgs {
+    /// A project-relative file path, or words to match against decisions.
+    pub query: String,
+    /// Project directory holding `.hexa/graph/graph.json` (default: detected root).
+    #[arg(long, default_value = ".")]
+    pub path: String,
+    /// At most this many decisions.
+    #[arg(long, default_value_t = 20)]
+    pub limit: usize,
+    /// Emit `{query, mode, decisions}` even on a terminal.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -149,6 +168,7 @@ pub async fn run(action: GraphAction) -> anyhow::Result<()> {
         GraphAction::Context(a) => context(a).await,
         GraphAction::Consumers(a) => consumers(a),
         GraphAction::Status(a) => status(a),
+        GraphAction::Decisions(a) => decisions(a),
     }
 }
 
@@ -486,6 +506,9 @@ pub fn edit_context(root: &Path, rel: &str) -> Vec<String> {
     if !b.imports.is_empty() {
         lines.push(format!("  imports: {}", list(b.imports.clone(), "imports")));
     }
+    if !b.decisions.is_empty() {
+        lines.push(format!("  governed by: {}", list(b.decisions.iter().map(|d| d.id.clone()).collect(), "decisions")));
+    }
     lines.push(format!("  more: `hexa graph context {}` \u{b7} before deleting: `hexa graph consumers {}`", b.target, b.target));
     lines.truncate(EDIT_CONTEXT_LINES);
     lines
@@ -607,6 +630,42 @@ async fn build(a: BuildArgs) -> anyhow::Result<()> {
     let hubs: Vec<&str> = graph.meta.god_nodes.iter().map(String::as_str).take(5).collect();
     if !hubs.is_empty() {
         println!("  {} {}", "hubs:".dimmed(), hubs.join(", "));
+    }
+    // What the ADRs name and the tree lacks (ADR-2611291407 §2).
+    let warnings = &graph.meta.warnings;
+    for w in warnings.iter().take(BUILD_WARNINGS_SHOWN) {
+        println!("  {} {w}", "warning:".yellow());
+    }
+    if warnings.len() > BUILD_WARNINGS_SHOWN {
+        println!(
+            "  {} {} more in {} (meta.warnings)",
+            "warning:".yellow(),
+            warnings.len() - BUILD_WARNINGS_SHOWN,
+            out_path.display()
+        );
+    }
+    Ok(())
+}
+
+/// At most this many build warnings are printed; the rest stay in the graph.
+const BUILD_WARNINGS_SHOWN: usize = 20;
+
+fn decisions(a: DecisionsArgs) -> anyhow::Result<()> {
+    use std::io::IsTerminal;
+    let graph = load_graph(&a.path)?;
+    let (mode, list) = hexa_graph::decisions::find(&graph, &a.query, a.limit.max(1));
+    if a.json || !std::io::stdout().is_terminal() {
+        println!("{}", serde_json::to_string_pretty(&json!({ "query": a.query, "mode": mode, "decisions": list }))?);
+        return Ok(());
+    }
+    if list.is_empty() {
+        println!("{} no decision {} {:?}", "\u{2014}".dimmed(), if mode == "path" { "governs" } else { "matches" }, a.query);
+        return Ok(());
+    }
+    println!("{} decisions for {:?} ({mode}):", "\u{2b21}".cyan(), a.query);
+    for d in &list {
+        let retired = if d.retired { ", retired" } else { "" };
+        println!("  {:<22} {}  {}", d.id.bold(), format!("({}{retired})", d.status).dimmed(), d.label);
     }
     Ok(())
 }

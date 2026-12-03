@@ -36,8 +36,9 @@ This section is written by hexa and kept current by `hexa refresh`. Every agent 
 
 ## hexa — how to work in this project
 
-hexa is one binary. There is no daemon, no database, and no dashboard. Nothing
-needs to be started. Every verb below runs in this process and exits.
+hexa is one binary. There is no database, no dashboard,
+and no daemon that any verb depends on. Nothing needs to be started. Every verb below runs in this
+process and exits, except the opt-in supervisor, `hexa supervise serve`.
 
 `hexa --help` lists the verbs. `hexa status` says where the work stands: the
 loop (ADR, gate, stage, checklist), what is in flight in this repo, and the
@@ -58,6 +59,7 @@ natural language to a verb.
 | a lesson you will forget | `hexa memory store lesson:<topic> "<text>"` | None |
 | claim something about the repo | `hexa verify "<claim>"` | None; it reads only |
 | guess which decisions are done, or what another agent is on | `hexa adr board` (progress from evidence) and `hexa agent list` (who holds which paths) | None |
+| keep a feature list by hand, or guess what is shipped | `hexa adr features`: every feature the ADRs name, with its state and release (`--md` for a fact sheet) | None; it writes nothing |
 | edit paths another agent may be editing | `hexa agent register --task <name> --lease <path>`, and `hexa agent report` when done | Before the first edit |
 | wonder why a native (C/C++) dependency rebuilds per command | `hexa dev build-keys` | None |
 
@@ -159,7 +161,9 @@ step.
   an ADR decides it:
   1. An ADR in `docs/adrs/` (`hexa loop adr ADR-<id>`).
   2. `hexa spec draft ADR-<id>`: scenarios from the decision, never the code.
-  3. **Stop. A person runs `hexa spec accept ADR-<id>`. An agent never does.**
+  3. **Stop. A person runs `hexa spec accept ADR-<id>`.**
+     **An agent other than the supervisor never does; the supervisor may**
+     **where `supervise.delegate.accept_spec` is on.**
   4. `hexa spec tests ADR-<id> --crate <dir>`: sealed tests that fail now.
   5. `hexa loop gate "hexa spec verify ADR-<id>"`, build to it, then
      `hexa harden` and `hexa analyze .`.
@@ -169,7 +173,8 @@ step.
 
 List the steps with `hexa loop task add "<step>"` and check each off with
 `hexa loop task done N`; `hexa loop` shows where the work stands. The hooks
-stop a feature-sized edit that has no gate recorded.
+stop every edit to project source, of any size and whether an edit tool or a
+shell command makes it, while no gate is recorded for the current task.
 
 A project declares its full gate, the command that proves the whole project,
 as `gate.full` in `.hexa/project.json`: `"gate": {"full": "cargo test"}`. With

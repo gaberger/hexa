@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** `hexa doctor` on this machine prints `tier T1 qwen3:4b`, `tier T2 gemma4-12b`, `tier T2.5 devstral-small-2:24b`, prints `✗ local Ollama (not reachable)` four lines above them, and then prints `All checks passed`. Those three models exist on no reachable backend. The only one reachable serves `openai/gpt-oss-120b`.
 

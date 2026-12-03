@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use hexa_core::ports::test_runner::{
-    batch_script, check_remote_template, fill, judge_counted, judge_script, judge_vitest, parse_test_ref, remote_command,
+    batch_script_for, check_remote_template, fill, on_runner, ON_RUNNER_ENV, judge_counted, judge_script, judge_vitest, parse_test_ref, remote_command,
     runner_for, runner_ran, shell_quote, split_batch, vitest_pattern, Runner, Verdict,
 };
 
@@ -128,6 +128,14 @@ pub fn test_config(root: &Path) -> Result<TestConfig, String> {
         check_remote_template(t)?;
         cfg.remote = Some(t.to_string());
     }
+    // On the remote runner itself, its tests run here (ADR-2611240900 §3).
+    if cfg.remote.is_some() {
+        let marker = std::env::var(ON_RUNNER_ENV).ok();
+        let head = full_commit(root, "HEAD");
+        if on_runner(marker.as_deref(), head.as_deref())? {
+            cfg.remote = None;
+        }
+    }
     Ok(cfg)
 }
 
@@ -136,6 +144,10 @@ pub fn test_config(root: &Path) -> Result<TestConfig, String> {
 pub enum Where<'a> {
     /// In the checkout given, on this machine.
     Here,
+    /// In the checkout given, on this machine, building into this directory
+    /// outside it (a prove checkout's shared `CARGO_TARGET_DIR`), which the
+    /// confinement lets it write.
+    HereBuildingInto(&'a Path),
     /// Through the remote template, for this full commit id.
     Remote { template: &'a str, commit: &'a str },
 }
@@ -154,6 +166,18 @@ enum Judge {
 pub struct Planned {
     pub cmd: String,
     judge: Judge,
+    /// Why this test runs unconfined, when its project's owner chose that
+    /// for its ADR in `adr.unconfined` (ADR-2611291346): a test that starts
+    /// the confinement itself cannot start inside another.
+    unconfined: Option<String>,
+}
+
+impl Planned {
+    /// This plan, run here without the confinement, for the owner's reason `why`.
+    pub fn unconfined(mut self, why: &str) -> Self {
+        self.unconfined = Some(why.to_string());
+        self
+    }
 }
 
 /// The environment a test runs under. `path_env` and `target_dir` are for a
@@ -218,7 +242,7 @@ pub fn plan_test(root: &Path, r: &str, cfg: &TestConfig, prefix: &str) -> Result
                 return Err(TestRun::NotFound(format!("{} is in no crate's tests/ or src/", t.file)));
             };
             let quoted: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
-            Ok(Planned { cmd: format!("{prefix}cargo {}", quoted.join(" ")), judge: Judge::Cargo { module } })
+            Ok(Planned { cmd: format!("{prefix}cargo {}", quoted.join(" ")), judge: Judge::Cargo { module }, unconfined: None })
         }
         Runner::Vitest => {
             let Some(pkg) = nearest(root, &abs, "package.json") else {
@@ -234,15 +258,15 @@ pub fn plan_test(root: &Path, r: &str, cfg: &TestConfig, prefix: &str) -> Result
                 shell_quote(&in_pkg),
                 shell_quote(&vitest_pattern(&name))
             );
-            Ok(Planned { cmd, judge: Judge::Vitest(name) })
+            Ok(Planned { cmd, judge: Judge::Vitest(name), unconfined: None })
         }
         Runner::Bash => {
             let arg = t.name.as_deref().map(|a| format!(" {}", shell_quote(a))).unwrap_or_default();
-            Ok(Planned { cmd: format!("{prefix}bash {}{arg}", shell_quote(&t.file)), judge: Judge::Script })
+            Ok(Planned { cmd: format!("{prefix}bash {}{arg}", shell_quote(&t.file)), judge: Judge::Script, unconfined: None })
         }
         Runner::Configured(template) => {
             let cmd = fill(&template, &[("file", &t.file), ("name", &name)]);
-            Ok(Planned { cmd: format!("{prefix}{cmd}"), judge: Judge::Counted })
+            Ok(Planned { cmd: format!("{prefix}{cmd}"), judge: Judge::Counted, unconfined: None })
         }
     }
 }
@@ -256,7 +280,8 @@ fn tail(out: &str, n: usize) -> String {
 pub fn judge(p: &Planned, ok: bool, out: &str) -> TestRun {
     if let Some(line) = out.lines().find(|l| l.contains(NOT_PROVEN_HERE)) {
         let reason = line.split(NOT_PROVEN_HERE).nth(1).unwrap_or("").trim();
-        return TestRun::NotProvenHere(reason.trim_matches(|c| c == '"' || c == '\'').to_string());
+        let reason = reason.trim_matches(|c| c == '"' || c == '\'');
+        return TestRun::NotProvenHere(with_context(reason, out, line));
     }
     let verdict = match &p.judge {
         Judge::Cargo { module } => return judge_cargo(*module, ok, out),
@@ -273,10 +298,53 @@ pub fn judge(p: &Planned, ok: bool, out: &str) -> TestRun {
     }
 }
 
+/// A case that refuses to skip often prints what was missing on the lines
+/// after its reason (a refused gate's error, say). Up to four of them follow
+/// the reason, each cut to 160 characters, so the one line a ledger shows
+/// says why, not only that.
+fn with_context(reason: &str, out: &str, line: &str) -> String {
+    let after: Vec<String> = out
+        .lines()
+        .skip_while(|l| *l != line)
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("note: run with `RUST_BACKTRACE"))
+        .take_while(|l| !l.starts_with("test result:") && !l.starts_with("failures:"))
+        .take(4)
+        .map(|l| l.chars().take(160).collect())
+        .collect();
+    if after.is_empty() {
+        reason.to_string()
+    } else {
+        format!("{reason} · {}", after.join(" · "))
+    }
+}
+
+/// Why a failed cargo test failed: its panic line and the message under it,
+/// up to eight lines of 300 characters. The last lines of the output are
+/// cargo's summary and its build lines on stderr, and say only that it failed.
+fn panic_excerpt(out: &str) -> Option<String> {
+    let mut lines = out.lines().skip_while(|l| !(l.starts_with("thread '") && l.contains("panicked at")));
+    let first = lines.next()?;
+    let rest = lines
+        .take_while(|l| {
+            !l.starts_with("stack backtrace:")
+                && !l.starts_with("note: run with `RUST_BACKTRACE")
+                && !l.starts_with("failures:")
+                && !l.starts_with("---- ")
+        })
+        .filter(|l| !l.trim().is_empty());
+    let shown: Vec<String> = std::iter::once(first).chain(rest).take(8).map(|l| l.chars().take(300).collect()).collect();
+    Some(shown.join("\n"))
+}
+
 fn judge_cargo(module: bool, ok: bool, out: &str) -> TestRun {
     if !ok {
         if out.contains("test result: FAILED") {
-            return TestRun::Failed(tail(out, 10));
+            return TestRun::Failed(match panic_excerpt(out) {
+                Some(why) => format!("{why}\n{}", tail(out, 10)),
+                None => tail(out, 10),
+            });
         }
         let compile = out.contains("could not compile") || out.contains("error[E");
         return TestRun::Broken { compile, tail: tail(out, 10) };
@@ -307,10 +375,16 @@ pub async fn run_plans(dir: &Path, at: Where<'_>, plans: &[Planned]) -> Vec<Test
         return Vec::new();
     }
     match at {
-        Where::Here => {
+        Where::Here | Where::HereBuildingInto(_) => {
             let mut out = Vec::with_capacity(plans.len());
             for p in plans {
-                let (ok, text) = crate::direct_exec::run_evidence(&p.cmd, dir).await;
+                let (ok, text) = match at {
+                    _ if p.unconfined.is_some() => crate::direct_exec::run_evidence_unconfined(&p.cmd, dir, None).await,
+                    Where::HereBuildingInto(target) => {
+                        crate::direct_exec::run_evidence_writing(&p.cmd, dir, target).await
+                    }
+                    _ => crate::direct_exec::run_evidence(&p.cmd, dir).await,
+                };
                 out.push(judge(p, ok, &text));
             }
             out
@@ -328,6 +402,17 @@ async fn run_remote(dir: &Path, template: &str, commit: &str, cmds: Vec<String>)
     run_remote_full(dir, template, commit, cmds).await.map(|(v, _)| v)
 }
 
+/// One gate for `commit` through `template`, from `dir`, in the same protocol as every remote run
+/// (ADR-2611191120 §3–§5): (exit 0, output), or why the runner proved nothing. For `hexa agent
+/// report --outcome passed` under `test.remote` (ADR-2612011643 decision 5); never runs it here.
+pub async fn run_remote_gate(dir: &Path, template: &str, commit: &str, gate: &str) -> Result<(bool, String), String> {
+    let mut segments = run_remote(dir, template, commit, vec![gate.to_string()]).await?;
+    if segments.is_empty() {
+        return Err("runner failure: the remote run returned no result for the gate".into());
+    }
+    Ok(segments.remove(0))
+}
+
 /// [`run_remote`], with the runner's whole output too: what it printed around
 /// the commands (which commit it checked out) is evidence as well.
 async fn run_remote_full(
@@ -337,9 +422,9 @@ async fn run_remote_full(
     cmds: Vec<String>,
 ) -> Result<(Vec<(bool, String)>, String), String> {
     let n = run_tag();
-    let full = remote_command(template, commit, &batch_script(&n, &cmds))?;
-    let (_, out) = crate::direct_exec::run_evidence(&full, dir).await;
-    if !runner_ran(&out, commit) {
+    let full = remote_command(template, commit, &batch_script_for(&n, commit, &cmds))?;
+    let (_, out) = crate::direct_exec::run_runner_template(&full, dir).await;
+    if !runner_ran(&out, &n, commit) {
         return Err(format!(
             "runner failure: the remote runner's output does not name commit {commit}, so it is not known to have run it \
              (unreachable, or it checked out something else). Nothing was run here instead. Its last lines:\n{}",
@@ -416,16 +501,139 @@ pub fn link_node_modules(root: &Path, wt: &Path) {
 /// Run a gate command for HEAD of `dir` (§4): here, or through the remote.
 /// `Err` is a refusal or a runner failure, never a gate result.
 pub async fn run_gate(dir: &Path, gate: &str, cfg: &TestConfig, local: bool) -> Result<(bool, String), String> {
+    run_gate_and(dir, gate, &[], cfg, local).await.map(|mut v| v.remove(0))
+}
+
+/// The code a refusal of an unpushed HEAD carries (ADR-2611240900 §4).
+const HEAD_NOT_PUSHED: &str = "head-not-pushed";
+
+/// Run `gate`, then each of `also`, for HEAD of `dir`: here one after another,
+/// or through the remote in **one** run (ADR-2611191120 §4, ADR-2611240900 §4).
+/// Under the remote, HEAD must be on the remote, as the remote itself reports
+/// it. One `(exit 0, output)` per command, the gate's first.
+pub async fn run_gate_and(dir: &Path, gate: &str, also: &[String], cfg: &TestConfig, local: bool) -> Result<Vec<(bool, String)>, String> {
+    let mut cmds = vec![gate.to_string()];
+    cmds.extend(also.iter().cloned());
     match cfg.remote.as_deref().filter(|_| !local) {
-        None => Ok(crate::direct_exec::run_evidence(gate, dir).await),
+        None => {
+            let mut out = Vec::with_capacity(cmds.len());
+            for c in &cmds {
+                out.push(crate::direct_exec::run_evidence(c, dir).await);
+            }
+            Ok(out)
+        }
         Some(template) => {
             let head = full_commit(dir, "HEAD").ok_or("HEAD is not a commit: there is nothing for the remote runner to check out")?;
+            remote_holds(dir, &head)?;
             remote_preflight(dir, &head, true)?;
             println!("  sending the gate to the remote runner for {}", &head[..12]);
-            let mut out = run_remote(dir, template, &head, vec![gate.to_string()]).await?;
-            Ok(out.remove(0))
+            run_remote(dir, template, &head, cmds).await
         }
     }
+}
+
+/// Refuse, with [`HEAD_NOT_PUSHED`], a `commit` the remote does not hold
+/// (ADR-2611240900 §4). The branch's upstream head is read from the remote
+/// itself (`git ls-remote`): it must be `commit`, or a commit `commit` is an
+/// ancestor of. A branch with no upstream falls back to the local
+/// remote-tracking refs (ADR-2611191120 §5).
+fn remote_holds(dir: &Path, commit: &str) -> Result<(), String> {
+    let short: String = commit.chars().take(12).collect();
+    let branch = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let upstream = branch.as_deref().and_then(|b| {
+        let remote = git(dir, &["config", &format!("branch.{b}.remote")])?;
+        let merge = git(dir, &["config", &format!("branch.{b}.merge")])?;
+        Some((b.to_string(), remote, merge))
+    });
+    let Some((branch, remote, merge)) = upstream else {
+        let tracked = git(dir, &["for-each-ref", "--contains", commit, "--count=1", "--format=%(refname)", "refs/remotes"])
+            .is_some_and(|s| !s.is_empty());
+        if tracked {
+            return Ok(());
+        }
+        return Err(format!(
+            "{HEAD_NOT_PUSHED}: {short} is on no remote branch, so the remote runner (test.remote) cannot check it out. \
+             Push it (`git push -u origin <branch>`), or run here with --local"
+        ));
+    };
+    let theirs = git(dir, &["ls-remote", &remote, &merge])
+        .ok_or_else(|| format!("{HEAD_NOT_PUSHED}: {remote} could not be read (`git ls-remote {remote} {merge}` failed), so it is not known to hold {short}. Check that {remote} is reachable, then run again"))?;
+    let theirs = theirs.split_whitespace().next().unwrap_or("").to_string();
+    let push = format!("`git push {remote} {branch}`");
+    if theirs.is_empty() {
+        return Err(format!(
+            "{HEAD_NOT_PUSHED}: {remote} has no {merge}, so the remote runner (test.remote) cannot check out {short}, whatever the local tracking ref says. {push}, or run here with --local"
+        ));
+    }
+    if theirs == commit {
+        return Ok(());
+    }
+    let ancestor = std::process::Command::new("git")
+        .args(["merge-base", "--is-ancestor", commit, &theirs])
+        .current_dir(dir)
+        .status()
+        .is_ok_and(|s| s.success());
+    if ancestor {
+        return Ok(());
+    }
+    let theirs_short: String = theirs.chars().take(12).collect();
+    Err(format!(
+        "{HEAD_NOT_PUSHED}: {remote} reports {merge} at {theirs_short}, which does not hold {short}. {push} \
+         (if {remote} moved on, `git pull --rebase` first), or run here with --local"
+    ))
+}
+
+/// The remote a scratch candidate is pushed to: the branch's upstream remote,
+/// else `origin` (ADR-2611240900 §1).
+pub fn scratch_remote(root: &Path) -> Option<String> {
+    let from_branch = git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).and_then(|b| git(root, &["config", &format!("branch.{b}.remote")]));
+    from_branch.or_else(|| git(root, &["remote"]).and_then(|r| r.lines().any(|l| l.trim() == "origin").then(|| "origin".to_string())))
+}
+
+/// Run `cmd` through `template` for the tree of `root` as it stands
+/// (ADR-2611240900 §1): a scratch candidate (HEAD's tree, every tracked change,
+/// and the untracked files not in `leave_out`, HEAD its parent) is built in a
+/// throwaway index, pushed to `refs/heads/hexa-gate/<first 12>` on
+/// [`scratch_remote`], run, and the ref deleted on every path. Nothing moves
+/// here: not the branch, not the index. `Ok` is the command's (exit 0, output)
+/// and the candidate's id; `Err` is a refusal or a runner failure, never a
+/// gate result.
+pub async fn run_tree_remote(
+    root: &Path,
+    template: &str,
+    cmd: &str,
+    leave_out: &std::collections::BTreeSet<String>,
+) -> Result<(bool, String, String), String> {
+    let remote = scratch_remote(root).ok_or_else(|| {
+        "runner failure: this repository has no remote to push the candidate to, so the remote runner (test.remote) cannot see it: `git remote add origin <url>`, or run here with --local".to_string()
+    })?;
+    let head = full_commit(root, "HEAD").ok_or("HEAD is not a commit: there is nothing to build a candidate on")?;
+    let index = git_ok(root, &["rev-parse", "--git-path", "hexa-tree-index"], &[])?;
+    let index = if Path::new(&index).is_absolute() { PathBuf::from(index) } else { root.join(index) };
+    let _ = std::fs::remove_file(&index);
+    let idx = index.to_string_lossy().to_string();
+    let env = [("GIT_INDEX_FILE", idx.as_str())];
+    let built = (|| -> Result<String, String> {
+        git_ok(root, &["read-tree", "HEAD"], &env)?;
+        git_ok(root, &["add", "-A", "--", "."], &env)?;
+        for p in leave_out {
+            git_ok(root, &["rm", "-q", "--cached", "--ignore-unmatch", "--", p], &env)?;
+        }
+        let tree = git_ok(root, &["write-tree"], &env)?;
+        // A scratch commit that is only pushed to the runner and never kept, so it names hexa, not the operator: a host
+        // with no git identity (a CI runner) must still be able to gate a fix (spec_author's scratch commits do the same).
+        git_ok(root, &["-c", "user.name=hexa-harden", "-c", "user.email=harden@hexa.local", "commit-tree", &tree, "-p", &head, "-m", "hexa harden: a scratch candidate of the tree, gated on the remote runner (ADR-2611240900 §1)"], &[])
+    })();
+    let _ = std::fs::remove_file(&index);
+    let candidate = built.map_err(|e| format!("the candidate commit could not be built: {e}"))?;
+    let short: String = candidate.chars().take(12).collect();
+    let temp = format!("refs/heads/hexa-gate/{short}");
+    git_ok(root, &["push", "-q", &remote, &format!("{candidate}:{temp}")], &[])
+        .map_err(|e| format!("runner failure: the candidate {short} could not be pushed to {remote} ({temp}): {e}"))?;
+    let ran = run_remote(root, template, &candidate, vec![cmd.to_string()]).await;
+    let _ = git_ok(root, &["push", "-q", &remote, "--delete", &temp], &[]);
+    let (ok, out) = ran?.remove(0);
+    Ok((ok, out, candidate))
 }
 
 /// How many lines of the remote run's output are kept as a gate's evidence.
@@ -583,7 +791,7 @@ pub async fn gate_patch_remote(
         let tree = git_ok(root, &["write-tree"], &env)?;
         let adr = if expect == Expect::Red { "ADR-2611231400 §4" } else { "ADR-2611221610 §7" };
         let msg = format!(
-            "{}\n\nGate: {evidence} ({}; remote: test.remote; hexa do gate, {adr})",
+            "{}\n\nGate: {evidence} ({}; remote: test.remote; confined: remote; hexa do gate, {adr})",
             message.trim(),
             crate::direct_exec::gate_how(uncounted, expect)
         );
@@ -671,6 +879,57 @@ pub async fn gate_patch_remote(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failed_cargo_test_says_why_it_failed() {
+        let out = "running 1 test\ntest s01 ... FAILED\n\nfailures:\n\n---- s01 stdout ----\n\nthread 's01' (7) panicked at tests/x.rs:9:5:\nthe first candidate stops after 4 failed calls:\n  left: 5\n right: 4\nstack backtrace:\n   0: x\n\nfailures:\n    s01\n\ntest result: FAILED. 0 passed; 1 failed\n   Compiling a\nerror: test failed\n";
+        let why = match super::judge_cargo(false, false, out) {
+            super::TestRun::Failed(why) => why,
+            _ => panic!("a failed test is Failed"),
+        };
+        assert!(why.starts_with("thread 's01' (7) panicked at tests/x.rs:9:5:"), "{why}");
+        assert!(why.contains("4 failed calls") && why.contains("left: 5"), "{why}");
+        let excerpt: Vec<&str> = why.lines().take(4).collect();
+        assert_eq!(
+            excerpt,
+            ["thread 's01' (7) panicked at tests/x.rs:9:5:", "the first candidate stops after 4 failed calls:", "  left: 5", " right: 4"],
+            "the panic and its message, then the last lines: {why}"
+        );
+        assert!(why.contains("test result: FAILED"), "the summary still follows: {why}");
+        let plain = "test result: FAILED. 0 passed; 1 failed\n";
+        assert!(matches!(super::judge_cargo(false, false, plain), super::TestRun::Failed(w) if w == super::tail(plain, 10)));
+    }
+
+
+    /// A plan its owner marked unconfined runs outside the confinement: it
+    /// may write beyond its checkout, which a confined run may not
+    /// (ADR-2611291346, `adr.unconfined`).
+    #[tokio::test]
+    async fn a_plan_marked_unconfined_runs_outside_the_confinement() {
+        let checkout = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let mark = outside.path().join("reached");
+        let plan = super::Planned {
+            cmd: format!("touch {}", super::shell_quote(&mark.display().to_string())),
+            judge: super::Judge::Script,
+            unconfined: None,
+        }
+        .unconfined("its tests start the confinement");
+        let runs = super::run_plans(checkout.path(), super::Where::Here, &[plan]).await;
+        assert!(matches!(runs[..], [super::TestRun::Passed]), "{runs:?}");
+        assert!(mark.exists(), "the unconfined plan wrote outside its checkout");
+    }
+
+    #[test]
+    fn a_not_proven_reason_carries_the_lines_that_say_what_was_missing() {
+        let out = "running 1 test\nthread 't' panicked at x.rs:1:\nnot proven here: landlock cannot confine: \u{2717} not committed\n\nhexa: confinement proxy: path too long\nnote: run with `RUST_BACKTRACE=1` to see a backtrace\n\nfailures:\n    t\n";
+        let line = out.lines().find(|l| l.contains(NOT_PROVEN_HERE)).unwrap();
+        assert_eq!(
+            with_context("landlock cannot confine: \u{2717} not committed", out, line),
+            "landlock cannot confine: \u{2717} not committed \u{b7} hexa: confinement proxy: path too long"
+        );
+        let bare = "not proven here: no frobnicator\n";
+        assert_eq!(with_context("no frobnicator", bare, bare.trim_end()), "no frobnicator");
+    }
     use super::*;
 
     #[test]

@@ -44,6 +44,18 @@ pub enum InsightAction {
         #[arg(long = "config-dir", value_name = "DIR")]
         config_dirs: Vec<std::path::PathBuf>,
     },
+    /// How often the hooks allowed and refused, by rule, which bypass markers fired, and the share of sessions that committed source by hand (ADR-2611291405)
+    Hooks {
+        /// The window's start: `7d`, `24h`, `30m`, or an RFC 3339 time
+        #[arg(long, default_value = "7d")]
+        since: String,
+        /// Count one project only: its root, as the hooks recorded it (`.` for this repository). Default: every project
+        #[arg(long)]
+        project: Option<String>,
+        /// Print JSON (the default when stdout is not a terminal)
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 pub async fn run(action: InsightAction) -> anyhow::Result<()> {
@@ -51,7 +63,76 @@ pub async fn run(action: InsightAction) -> anyhow::Result<()> {
         InsightAction::PunchList { json, all_projects, config_dirs } => {
             punch_list_run(json, all_projects, &config_dirs).await
         }
+        InsightAction::Hooks { since, project, json } => hooks_run(&since, project.as_deref(), json),
     }
+}
+
+/// The start of a window: `<n>d`, `<n>h` or `<n>m` back from now, or an
+/// RFC 3339 time.
+fn window_start(since: &str) -> anyhow::Result<DateTime<Utc>> {
+    let s = since.trim();
+    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+        return Ok(t.with_timezone(&Utc));
+    }
+    let (n, unit) = s.split_at(s.len().saturating_sub(1));
+    let n: i64 = n.parse().map_err(|_| anyhow::anyhow!("--since {since:?}: give `7d`, `24h`, `30m` or an RFC 3339 time"))?;
+    let d = match unit {
+        "d" => chrono::Duration::days(n),
+        "h" => chrono::Duration::hours(n),
+        "m" => chrono::Duration::minutes(n),
+        _ => anyhow::bail!("--since {since:?}: give `7d`, `24h`, `30m` or an RFC 3339 time"),
+    };
+    Ok(Utc::now() - d)
+}
+
+/// The hook event log summarised from `since` on, for one project or all
+/// (ADR-2611291405 §5, §7). Reads only. A line that is not an event fails
+/// the summary and names the line.
+pub fn hook_summary(since: DateTime<Utc>, project: Option<&str>) -> anyhow::Result<hexa_core::ports::hook_events::Summary> {
+    let files = hexa_exec::hook_events().read().map_err(|e| anyhow::anyhow!("the hook event log cannot be read: {e}"))?;
+    hexa_core::ports::hook_events::summarize(&files, since, project).map_err(|e| anyhow::anyhow!("the hook event log: {e}"))
+}
+
+/// `hexa insight hooks`.
+fn hooks_run(since: &str, project: Option<&str>, json: bool) -> anyhow::Result<()> {
+    use std::io::IsTerminal;
+    let start = window_start(since)?;
+    let project = project.map(|p| {
+        let path = if p == "." { repo_root().unwrap_or_else(|| std::path::PathBuf::from(p)) } else { std::path::PathBuf::from(p) };
+        path.canonicalize().unwrap_or(path).to_string_lossy().into_owned()
+    });
+    let s = hook_summary(start, project.as_deref())?;
+    if json || !std::io::stdout().is_terminal() {
+        println!("{}", serde_json::to_string_pretty(&s)?);
+        return Ok(());
+    }
+    let n = |k: &str| s.totals.get(k).copied().unwrap_or(0);
+    println!(
+        "hook decisions since {} ({}): {} allowed, {} refused, in {} session{}",
+        s.since.get(..16).unwrap_or(&s.since),
+        s.project.as_deref().unwrap_or("every project"),
+        n("allowed"),
+        n("refused"),
+        s.sessions,
+        if s.sessions == 1 { "" } else { "s" }
+    );
+    for (rule, by) in &s.by_rule {
+        let parts: Vec<String> = by.iter().map(|(d, c)| format!("{c} {d}")).collect();
+        println!("  {rule}: {}", parts.join(", "));
+    }
+    if s.markers.is_empty() {
+        println!("markers: none");
+    } else {
+        let parts: Vec<String> = s.markers.iter().map(|(l, c)| format!("{l} {c}")).collect();
+        println!("markers: {}", parts.join(", "));
+    }
+    println!(
+        "sessions that committed source by hand: {} of {} ({:.0}%)",
+        s.hand_commit_sessions,
+        s.sessions,
+        s.hand_commit_share * 100.0
+    );
+    Ok(())
 }
 
 /// The transcript roots to scan, deduplicated, in order: each `--config-dir`,

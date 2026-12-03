@@ -265,6 +265,11 @@ enum Commands {
         #[command(subcommand)]
         action: commands::pr::PrAction,
     },
+    /// The supervisor: one long-running service that drives every ADR to its end (systemd)
+    Supervise {
+        #[command(subcommand)]
+        action: commands::supervise::SuperviseAction,
+    },
     /// Where this project's work stands: Design → Decide → Gate → Build → Harden
     Loop {
         #[command(subcommand)]
@@ -307,7 +312,7 @@ prompt of the Elephant-Goldfish Model (EGM, https://github.com/google/elephant-g
 Apache-2.0; see docs/ATTRIBUTIONS.md). Writes docs/analysis/<YYYY-MM-DD>_DRIFT_REPORT.md and nothing else. \
 ADRs are history and are not checked.")]
     Drift(commands::design::DriftArgs),
-    /// The gate-first pipeline: draft an ADR's spec, a person accepts it, seal tests that fail first, verify them
+    /// The gate-first pipeline: draft an ADR's spec, a person (or the supervisor) accepts it, seal tests that fail first, verify them
     Spec {
         #[command(subcommand)]
         action: SpecAction,
@@ -334,6 +339,8 @@ ADRs are history and are not checked.")]
     },
     /// Where am I: the loop, what is in flight in this repo (--all: every project), and the next step. JSON when piped
     Status(commands::status::StatusArgs),
+    /// What the verbs a runner drives the work with take, write and answer, as JSON (ADR-2612011643)
+    Describe,
     /// The open work and the command that closes each item: uncommitted files, commits not pushed, tasks not done, branches not on main, worktrees to remove, plans never planned, the ADR not closed (ADR-2611161800)
     Finish(commands::finish::FinishArgs),
     /// The task ledger: register a task and the paths it may edit, report it done, list and release (JSON when piped)
@@ -357,6 +364,9 @@ ADRs are history and are not checked.")]
         /// Run a specific check only (e.g. "composition")
         #[arg(value_name = "CHECK")]
         check: Option<String>,
+        /// Print one JSON object: the project's checks, agent orientation and the hook summary (no inference probe)
+        #[arg(long)]
+        json: bool,
     },
     /// Install the newest published release (a binary built from a checkout is current only with it)
     #[command(name = "self-update")]
@@ -456,8 +466,19 @@ ADRs are history and are not checked.")]
     },
 }
 
+fn main() {
+    // The landlock adapter's launcher is this binary (ADR-2611291346 §3): it
+    // answers before any runtime starts or any argument is parsed, and exits
+    // as the confined gate does.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(hexa_exec::CONFINE_VERB) {
+        std::process::exit(hexa_exec::confine_main(&args[1..]));
+    }
+    tokio_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn tokio_main() {
     // `main` used to return `anyhow::Result<()>`, so Rust's Termination printed
     // the error with `Debug` — and anyhow's `Debug` appends a backtrace when
     // RUST_BACKTRACE is set. hexa's users are Rust developers, who commonly
@@ -582,6 +603,7 @@ async fn run() -> anyhow::Result<()> {
         Commands::Forge { action } => commands::forge::run(action).await,
         Commands::Issue { action } => commands::issue::run(action).await,
         Commands::Pr { action } => commands::pr::run(action).await,
+        Commands::Supervise { action } => commands::supervise::run(action).await,
         Commands::Loop { action } => commands::loop_cmd::run(action).await,
         Commands::Spend(args) => commands::spend_cmd::run(args).await,
         Commands::Eval { action } => commands::eval::run(action).await,
@@ -604,11 +626,13 @@ async fn run() -> anyhow::Result<()> {
         Commands::Skill { action } => commands::skill::run(action).await,
         Commands::Assets { action } => commands::assets_cmd::run(action).await,
         Commands::Status(args) => status::run(args).await,
+        Commands::Describe => commands::describe::run(),
         Commands::Finish(args) => commands::finish::run(args).await,
         Commands::Agent { action } => commands::agent::run(action).await,
         Commands::Docs { action } => commands::docs::run(action).await,
-        Commands::Doctor { verbose, fix, check } => {
+        Commands::Doctor { verbose, fix, check, json } => {
             match check.as_deref() {
+                _ if json => doctor::run_doctor_json(),
                 Some("composition") | Some("inference") => {
                     doctor::composition::run_composition_check().await;
                     Ok(())

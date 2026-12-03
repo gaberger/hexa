@@ -8,7 +8,19 @@
 //! An adapter or a caller reaches these here, not in the domain model
 //! (the convention hexa's own scaffold emits).
 
-pub use crate::model::{KnowledgeGraph, NodeKind};
+pub use crate::model::{EdgeKind, KnowledgeGraph, Node, NodeKind};
+
+/// Where a project's saved graph is read (ADR-2611291406 §4). A caller that
+/// reads the graph asks this port; it never opens the graph file itself.
+pub trait GraphStore: Send + Sync {
+    /// The graph saved for the project at `root`, or `None` when none was
+    /// built. An error says why a saved graph could not be read.
+    fn load(&self, root: &std::path::Path) -> Result<Option<KnowledgeGraph>, String>;
+    /// Whether `file`, project-relative, changed after the graph for `root`
+    /// was written: the rule `hexa graph` warns by. False when either time
+    /// cannot be read.
+    fn newer_than_graph(&self, root: &std::path::Path, file: &str) -> bool;
+}
 
 /// A declared entity (function, type, etc.).
 #[derive(Debug, Clone)]
@@ -16,6 +28,8 @@ pub struct Entity {
     pub name: String,
     pub kind: NodeKind,
     pub line: usize,
+    /// 1-based last line of the entity's syntax node (ADR-2611291406 §2).
+    pub end_line: usize,
 }
 
 /// How a file came to name another module.

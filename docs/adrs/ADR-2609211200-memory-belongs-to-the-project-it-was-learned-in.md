@@ -7,6 +7,7 @@ date: 2026-09-21
 
 **Status:** Accepted
 **Date:** 2026-09-21
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `hexa memory` wrote to one file per *user*. Two repositories worked on by the same operator shared one memory, and two sessions with the same `agent_id` in different repositories shared one restart checkpoint. Reproduced: a `adr:0007:why` stored in `/tmp/probe` was listed by `hexa memory list` in an unrelated directory that had never been scaffolded.
 
 ## Context

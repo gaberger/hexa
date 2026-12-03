@@ -21,11 +21,14 @@ use crate::ports::Worktrees;
 
 static RUN_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// A unique, filesystem- and ref-safe slug for one run: `<compact-utc>-<seq>`.
+/// A unique, filesystem- and ref-safe slug for one run: `<compact-utc>-<pid>-<seq>`.
+/// The pid keeps two processes that start runs in the same second apart: their
+/// worktrees share `<parent>/.hexa-autoruns/`, and `--samples` starts several at
+/// once (ADR-2611291404 §4).
 pub fn next_run_slug() -> String {
     let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
     let ts = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
-    format!("{ts}-{seq}")
+    format!("{ts}-{}-{seq}", std::process::id())
 }
 
 /// Where one run reads, edits, runs evidence, and commits.

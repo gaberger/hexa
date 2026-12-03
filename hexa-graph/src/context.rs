@@ -54,6 +54,8 @@ pub struct ContextBundle {
     pub used_by: Vec<UsedByRef>,
     /// Other files in the same community.
     pub community_siblings: Vec<String>,
+    /// The decisions that govern the file, active first (ADR-2611291407 §5).
+    pub decisions: Vec<crate::decisions::DecisionLink>,
     /// `(actual_count - shown)` per list, so truncation is never silent.
     pub truncated: HashMap<String, usize>,
 }
@@ -190,6 +192,8 @@ pub fn context_for(
         opts.max_each,
         &mut truncated,
     );
+    let mut decisions = crate::decisions::governing(graph, &file_id);
+    cap(&mut decisions, "decisions", opts.max_each, &mut truncated);
 
     Some(ContextBundle {
         target: file_id,
@@ -205,6 +209,7 @@ pub fn context_for(
         uses,
         used_by,
         community_siblings,
+        decisions,
         truncated,
     })
 }
@@ -371,6 +376,13 @@ pub fn render_markdown(b: &ContextBundle) -> String {
             more("community_siblings"),
             b.community_siblings.join(", ")
         ));
+    }
+    if !b.decisions.is_empty() {
+        out.push_str(&format!("Governed by{}:\n", more("decisions")));
+        for d in &b.decisions {
+            let retired = if d.retired { ", retired" } else { "" };
+            out.push_str(&format!("- {} ({}{retired}) {}\n", d.id, d.status, d.label));
+        }
     }
     out
 }

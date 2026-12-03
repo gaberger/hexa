@@ -119,6 +119,14 @@ mod compressor_config_tests {
 #[async_trait]
 impl Backends for RegistryBackends {
     async fn complete(&self, request: InferenceRequest) -> Result<InferenceResponse, InferenceError> {
+        self.complete_pinned(request, None).await
+    }
+
+    async fn complete_pinned(
+        &self,
+        request: InferenceRequest,
+        upstream: Option<&str>,
+    ) -> Result<InferenceResponse, InferenceError> {
         // Managed mode (ADR-2610281500 §3): every completion goes to the harness's URL, and a bad
         // setting stops here rather than falling through to another backend.
         match crate::managed::active_or_error() {
@@ -148,7 +156,7 @@ impl Backends for RegistryBackends {
             .await;
         }
         let model = request.model.clone();
-        adapter_for(&model).complete(request).await
+        adapter_for(&model, upstream).complete(request).await
     }
 
     fn record_spend(&self, model: &str, input_tokens: u64, output_tokens: u64) {
@@ -179,6 +187,13 @@ impl Backends for RegistryBackends {
             return;
         }
         crate::spend::record_usage(model, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cost_usd);
+    }
+
+    fn record_call(&self, model: &str, usage: &Usage, run_id: Option<&str>, source: &str) {
+        if command::configured().is_some() {
+            return;
+        }
+        crate::spend::record_call(model, usage, run_id, source);
     }
 
     /// `~/.hexa/cache/completions/`. Not for an operator-named completion
@@ -262,14 +277,17 @@ pub fn frontier_model_arg(model: &str) -> Option<String> {
 /// The prefix fallback is kept for the no-registry case, and it is the same
 /// reasoning weave's tier router settled on: ollama tags have no common form,
 /// so a rule like "contains a colon" misroutes anything vendor-prefixed.
-fn adapter_for(model: &str) -> Box<dyn IInferencePort> {
+///
+/// `upstream` pins a routing endpoint to one upstream for a run (ADR-2611300700 §7);
+/// any other endpoint ignores it.
+fn adapter_for(model: &str, upstream: Option<&str>) -> Box<dyn IInferencePort> {
     // An operator-named completion command serves every tool-less request
     // (ADR-2610271736); a tool-using one never reaches here with it.
     if let Some(cmd) = command::configured() {
         return Box::new(CommandCompletionAdapter::new(cmd));
     }
     if let Some(endpoint) = registry::serving(&registry::load(), model) {
-        return adapter_for_endpoint(&endpoint);
+        return pinned_adapter_for_endpoint(&endpoint, upstream);
     }
     if let Some(text_model) = claude_text_model(model) {
         Box::new(ClaudeCodeInferenceAdapter::text(text_model))
@@ -287,6 +305,11 @@ fn adapter_for(model: &str) -> Box<dyn IInferencePort> {
 /// time under a 3-second timeout — a distributed system standing in for
 /// `std::env::var`, for a single-user tool on one machine.
 pub fn adapter_for_endpoint(endpoint: &Endpoint) -> Box<dyn IInferencePort> {
+    pinned_adapter_for_endpoint(endpoint, None)
+}
+
+/// [`adapter_for_endpoint`], asking a router for `upstream` alone.
+fn pinned_adapter_for_endpoint(endpoint: &Endpoint, upstream: Option<&str>) -> Box<dyn IInferencePort> {
     let key = resolve_key(endpoint);
     match endpoint.provider.to_ascii_lowercase().as_str() {
         // The local runtime streams NDJSON of its own; its adapter speaks that.
@@ -298,12 +321,106 @@ pub fn adapter_for_endpoint(endpoint: &Endpoint) -> Box<dyn IInferencePort> {
         }
         // openrouter, openai, openai_compat, vllm, llama-cpp and anything else
         // registered: all of them speak the OpenAI chat-completions shape.
-        _ => Box::new(OpenAiCompatAdapter::new(
-            key,
-            endpoint.url.clone(),
-            endpoint.model.clone(),
-        )),
+        _ => Box::new(
+            OpenAiCompatAdapter::new(key, endpoint.url.clone(), endpoint.model.clone())
+                .with_upstream(upstream.map(str::to_string)),
+        ),
     }
+}
+
+/// What `hexa config inference test` found on an endpoint that answered
+/// (ADR-2609121710 §3).
+#[derive(Debug, Clone)]
+pub struct EndpointCheck {
+    /// The model the chat completion went to.
+    pub model: String,
+    /// The chat completion's round trip.
+    pub round_trip: Duration,
+}
+
+/// Will `hexa do` reach this endpoint? The credential goes on the models
+/// probe and on one minimal chat completion to the configured model (the
+/// first advertised one when none is configured), through the adapter
+/// dispatch uses. An `Err` names what failed (ADR-2609121710 §2, §3).
+pub async fn check_endpoint(endpoint: &Endpoint) -> Result<EndpointCheck, String> {
+    // §2: a reference that does not resolve is a named error, and nothing
+    // goes out unauthenticated in its place.
+    let key = if endpoint.secret_key.is_empty() {
+        String::new()
+    } else {
+        let k = resolve_key(endpoint);
+        if k.is_empty() {
+            let files = key_files().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+            return Err(format!("{} is not set in this shell, nor in {files}", endpoint.secret_key));
+        }
+        k
+    };
+    let provider = endpoint.provider.to_ascii_lowercase();
+    // Only the OpenAI-shaped and local runtimes list their models at a URL a
+    // bearer opens; the others are asked the chat completion alone.
+    let listing = match provider.as_str() {
+        "ollama" => Some(format!("{}/api/tags", endpoint.url.trim().trim_end_matches('/'))),
+        "anthropic" | "claude-code" | "claude_code" | "claude-text" | "claude_text" => None,
+        _ => Some(format!("{}/models", OpenAiCompatAdapter::base_url_for(&endpoint.url))),
+    };
+    let mut model = endpoint.model.clone();
+    if let Some(models_url) = listing {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| format!("http client: {e}"))?;
+        let mut probe = http.get(&models_url);
+        if !key.is_empty() {
+            probe = probe.bearer_auth(&key);
+        }
+        let resp = probe.send().await.map_err(|e| format!("GET {models_url}: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body: String = resp.text().await.unwrap_or_default().chars().take(200).collect();
+            return Err(format!("GET {models_url}: HTTP {} {body}", status.as_u16()));
+        }
+        if model.is_empty() {
+            let listed: serde_json::Value = resp.json().await.unwrap_or_default();
+            model = first_listed_model(&listed)
+                .ok_or_else(|| format!("no model is configured for {} and {models_url} lists none", endpoint.id))?;
+        }
+    }
+    if model.is_empty() {
+        return Err(format!("no model is configured for {}", endpoint.id));
+    }
+
+    let mut target = endpoint.clone();
+    target.model = model.clone();
+    let request = InferenceRequest {
+        model: model.clone(),
+        system_prompt: String::new(),
+        messages: vec![hexa_core::domain::messages::Message::user("Reply with only the word ok.")],
+        tools: Vec::new(),
+        max_tokens: 16,
+        temperature: 0.0,
+        thinking_budget: None,
+        cache_control: false,
+        priority: Default::default(),
+        grammar: None,
+    };
+    let start = std::time::Instant::now();
+    adapter_for_endpoint(&target)
+        .complete(request)
+        .await
+        .map_err(|e| format!("chat completion to {model}: {e}"))?;
+    Ok(EndpointCheck { model, round_trip: start.elapsed() })
+}
+
+/// The first model a models listing names: `data[].id` in the OpenAI shape,
+/// `models[].name` in the local runtime's.
+fn first_listed_model(listed: &serde_json::Value) -> Option<String> {
+    let first = |list: &str, field: &str| {
+        listed.get(list).and_then(|d| d.as_array()).and_then(|a| a.first()).and_then(|m| m.get(field)).cloned()
+    };
+    first("data", "id")
+        .or_else(|| first("models", "name"))
+        .and_then(|v| v.as_str().map(str::to_string))
+        .filter(|s| !s.is_empty())
 }
 
 /// Read an endpoint's key out of the environment variable it names.

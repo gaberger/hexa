@@ -92,6 +92,16 @@ pub struct HardenArgs {
     /// inference.tier_models.
     #[arg(long)]
     pub model: Option<String>,
+    /// Run every gate on this machine even when .hexa/project.json sets
+    /// test.remote, which otherwise gates each fix on the remote runner, as a
+    /// scratch candidate commit of the tree (ADR-2611240900 §1)
+    #[arg(long)]
+    pub local: bool,
+    /// What to look for, in place of the default lenses: words, or
+    /// `lesson:<key>` for a lesson stored in project memory
+    /// (ADR-2611152035 §5). Verify and the gates are kept.
+    #[arg(long)]
+    pub focus: Option<String>,
 }
 
 /// Can this run reach a model at all?
@@ -165,7 +175,11 @@ pub async fn run_build(args: BuildArgs) -> anyhow::Result<()> {
         b.designs,
         b.critiques,
         b.spec_chars,
-        if b.build_ok { "GREEN".green() } else { "FAILED".red() }
+        {
+            // The verdict carries the file count it implies (ADR-2609121843 §3).
+            let v = hexa_exec::adversarial::build_verdict(&b);
+            if b.build_ok { v.green() } else { v.red() }
+        }
     );
     for n in &b.notes {
         println!("  {} {}", "·".dimmed(), n.dimmed());
@@ -187,6 +201,8 @@ pub async fn run_build(args: BuildArgs) -> anyhow::Result<()> {
         let r = hexa_exec::adversarial::run_review_gated_with(hexa_exec::frontier_agent(), hexa_exec::default_git_history(), &args.target, &gates, &repo_root, reporter("harden", &repo_root)).await;
         running_done(&repo_root);
         print_review(&r, "    ");
+        write_deferred(&repo_root, &r, &args.target);
+        write_left_behind(&repo_root, &r);
     }
 
     // The receipt, written by the run that produced the code rather than
@@ -292,6 +308,21 @@ fn reporter(verb: &'static str, repo_root: &std::path::Path) -> hexa_exec::adver
     let root = repo_root.to_path_buf();
     let started = chrono::Utc::now().to_rfc3339();
     std::sync::Arc::new(move |p: hexa_exec::adversarial::Progress| {
+        use hexa_exec::adversarial::Mark;
+        // Phases are steps and agents are subagents on the event stream
+        // (ADR-2611161830 §3, §6); the terminal shows the lines as before.
+        // A phase named like the verb (build's `build`) would reopen the
+        // verb's own step, so it is named for what it is.
+        let step = if p.phase == verb { format!("{verb} agent") } else { p.phase.to_string() };
+        match &p.mark {
+            Mark::Started => crate::commands::events::step_start(&step),
+            Mark::Finished => crate::commands::events::step_end(&step),
+            Mark::Ended => return crate::commands::events::step_end(&step),
+            Mark::SubagentStarted { id, name, description } => return crate::commands::events::subagent_start(id, name, description),
+            Mark::SubagentFinished { id } => return crate::commands::events::subagent_end(id, Ok(())),
+            Mark::SubagentFailed { id, message } => return crate::commands::events::subagent_end(id, Err(message)),
+            Mark::Note => {}
+        }
         let secs = p.elapsed.as_secs();
         println!("  {}  {}: {}", format!("{:>2}m{:02}s", secs / 60, secs % 60).dimmed(), p.phase.cyan(), p.message);
         let _ = std::io::stdout().flush();
@@ -303,6 +334,71 @@ fn reporter(verb: &'static str, repo_root: &std::path::Path) -> hexa_exec::adver
             }}),
         );
     })
+}
+
+/// What the pass did not fix goes to `.hexa/harden/deferred.md`, written by
+/// every run that reviewed anything, and the run says where (ADR-2609160300
+/// §3). The latest run's record replaces the last one's.
+fn write_deferred(repo_root: &std::path::Path, report: &hexa_exec::adversarial::ReviewReport, target: &str) {
+    if report.lenses == 0 {
+        return;
+    }
+    let dir = repo_root.join(".hexa").join("harden");
+    let path = dir.join("deferred.md");
+    let record = report.deferred_record(target);
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &record)) {
+        Ok(()) => {
+            let n = report.confirmed.iter().filter(|f| !report.fixed.contains(&f.title)).count() + report.refuted.len();
+            if n == 0 {
+                println!("  nothing deferred · {}", ".hexa/harden/deferred.md".dimmed());
+            } else {
+                println!("  {n} deferred (not fixed or refuted) · {}", ".hexa/harden/deferred.md".dimmed());
+            }
+        }
+        Err(e) => eprintln!("  {} could not write .hexa/harden/deferred.md: {e}", "warning:".yellow()),
+    }
+}
+
+/// What each fixed group left behind (ADR-2611152035 §3): a rule is added to
+/// `.hexa/harden/proposed-rules.toml` for a person to review and move into
+/// `.hexa/ADR-rules.toml`, because a rule is policy; a lesson is stored in
+/// project memory, with the line proposed for CLAUDE.md; a group that left
+/// nothing is reported as a gap.
+fn write_left_behind(repo_root: &std::path::Path, report: &hexa_exec::adversarial::ReviewReport) {
+    use hexa_exec::adversarial::Kept;
+    use hexa_exec::ports::MemoryStore as _;
+    for left in &report.left_behind {
+        if let Some(why) = &left.dropped {
+            println!("  {} {}: {why}", "·".dimmed(), left.group);
+        }
+        match &left.kept {
+            Kept::Rule { id, toml } => {
+                let dir = repo_root.join(".hexa").join("harden");
+                let path = dir.join("proposed-rules.toml");
+                let mut text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+                    "# Rules proposed by hexa harden (ADR-2611152035 §3). Each fired on the code before its fix\n\
+                     # and not after. Review one, then move it into .hexa/ADR-rules.toml.\n"
+                        .to_string()
+                });
+                text.push('\n');
+                text.push_str(toml);
+                match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &text)) {
+                    Ok(()) => println!("  rule proposed for {}: {id} · {}", left.group, ".hexa/harden/proposed-rules.toml".dimmed()),
+                    Err(e) => eprintln!("  {} could not write .hexa/harden/proposed-rules.toml: {e}", "warning:".yellow()),
+                }
+            }
+            Kept::Lesson { key, text } => {
+                match hexa_exec::memory().put(hexa_exec::ports::MemoryScope::Project, key, text) {
+                    Ok(()) => {
+                        println!("  lesson stored for {}: {key}", left.group);
+                        println!("    {} {text}", "proposed for CLAUDE.md's lessons a rule cannot catch:".dimmed());
+                    }
+                    Err(e) => eprintln!("  {} could not store {key}: {e}", "warning:".yellow()),
+                }
+            }
+            Kept::Nothing(why) => println!("  {} {} left nothing behind: {why}", "⚠".yellow(), left.group),
+        }
+    }
 }
 
 /// The run is over; the loop no longer shows it running.
@@ -329,6 +425,19 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
             None => anyhow::bail!("the frontier adapter cannot be pinned to '{id}'"),
         },
     };
+    // A focus on a stored lesson is the lesson's text; one not stored is
+    // refused here, before anything is recorded or asked (ADR-2611152035 §5).
+    let focus = match args.focus.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) if f.starts_with("lesson:") => {
+            use hexa_exec::ports::MemoryStore as _;
+            match hexa_exec::memory().get(hexa_exec::ports::MemoryScope::Project, f) {
+                Some(text) => Some(format!("what the lesson [{f}] says must hold: {text}")),
+                None => anyhow::bail!("--focus {f}: no such lesson in project memory (`hexa memory get lesson:` lists them)"),
+            }
+        }
+        Some(f) => Some(f.to_string()),
+        None => None,
+    };
     if args.detach {
         return detach("harden", &args.target, Some(&args.gate));
     }
@@ -352,6 +461,11 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
         fast,
         model
     );
+    // The model's record sizes the fix batches; it and the decision are said
+    // before anything runs (ADR-2611152035 §6).
+    let model_key = args.model.clone().unwrap_or_else(|| "default".to_string());
+    let fix_record = read_fix_record(&repo_root, &model_key, "harden");
+    println!("  {}", sizing_line(&model_key, fix_record, args.batch, args.fast_gate.is_some()));
     println!("  hunt → skeptical-verify → fix-loop");
     let gates = hexa_exec::adversarial::HardenGates {
         gate: args.gate.clone(),
@@ -361,18 +475,37 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
         // What this project has learned reaches the hunt and the fix (ADR-2611152035 §4).
         lessons: hexa_exec::direct_exec::fetch_lessons(&hexa_exec::memory()).await,
     };
+    // Under test.remote each gate runs on the remote runner, unless --local
+    // (ADR-2611240900 §1); a test setting that cannot be read stops here.
+    let cfg = hexa_exec::test_exec::test_config(&repo_root).map_err(|e| anyhow::anyhow!(e))?;
+    let at = match cfg.remote.filter(|_| !args.local) {
+        Some(template) => {
+            println!("  every gate runs on the remote runner (test.remote), on a scratch candidate of the tree; --local runs them here");
+            hexa_exec::adversarial::GateAt::Remote(template)
+        }
+        None => hexa_exec::adversarial::GateAt::Here,
+    };
     let mut record = record;
-    let report = hexa_exec::adversarial::run_review_gated_with(
+    if let Some(f) = &focus {
+        println!("  focus: {f}");
+    }
+    let report = hexa_exec::adversarial::run_review_sized_at(
         frontier,
         hexa_exec::default_git_history(),
         &args.target,
         &gates,
+        focus.as_deref(),
+        fix_record.filter(|_| args.batch.is_none()),
+        at,
         &repo_root,
         reporter("harden", &repo_root),
     )
     .await;
     running_done(&repo_root);
     print_review(&report, "  ");
+    write_deferred(&repo_root, &report, &args.target);
+    write_left_behind(&repo_root, &report);
+    add_to_fix_record(&repo_root, &model_key, "harden", &report);
     // What the pass's last gate run said, for `hexa status` (ADR-2611151645 §6).
     if let Some(last) = report.gate_runs.last() {
         record.set_gate_result(last.passed, last.secs, &last.tail);
@@ -400,6 +533,85 @@ pub async fn run_harden(args: HardenArgs) -> anyhow::Result<()> {
     }
     record.finish(if report.gate_line() == "FAIL" { "failed" } else { "passed" });
     Ok(())
+}
+
+/// Where each model's record of fixes is kept, per project (ADR-2611152035 §6).
+const FIX_RECORD: &str = ".hexa/harden/record.jsonl";
+
+/// How many runs back the record reaches: a model's recent work, not its
+/// whole history on the project.
+const FIX_RECORD_RUNS: usize = 20;
+
+/// The record of `model` for `verb` on this project: the first-try passes and
+/// failures of its last [`FIX_RECORD_RUNS`] runs. `None` with no run on file.
+/// A line that cannot be read is said, never skipped in silence.
+fn read_fix_record(repo_root: &std::path::Path, model: &str, verb: &str) -> Option<hexa_exec::adversarial::FixRecord> {
+    let text = std::fs::read_to_string(repo_root.join(FIX_RECORD)).ok()?;
+    let mut runs = Vec::new();
+    for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            println!("  {} {FIX_RECORD} line {} is not a record: not counted", "⚠".yellow(), n + 1);
+            continue;
+        };
+        if v["model"] != model || v["verb"] != verb {
+            continue;
+        }
+        match (v["first_try_passed"].as_u64(), v["first_try_failed"].as_u64()) {
+            (Some(p), Some(f)) => runs.push((p as usize, f as usize)),
+            _ => println!("  {} {FIX_RECORD} line {} has no counts: not counted", "⚠".yellow(), n + 1),
+        }
+    }
+    let recent = &runs[runs.len().saturating_sub(FIX_RECORD_RUNS)..];
+    if recent.is_empty() {
+        return None;
+    }
+    Some(hexa_exec::adversarial::FixRecord {
+        passed: recent.iter().map(|r| r.0).sum(),
+        failed: recent.iter().map(|r| r.1).sum(),
+    })
+}
+
+/// The opening line on the record and the batch it decides.
+fn sizing_line(model: &str, record: Option<hexa_exec::adversarial::FixRecord>, batch: Option<usize>, fast: bool) -> String {
+    let who = if model == "default" { "the default model".to_string() } else { format!("model {model}") };
+    let decided = match (batch, fast, record) {
+        (Some(n), _, _) => format!("--batch {n} sets the batch"),
+        (None, false, _) => "no --fast-gate, so every fix gets the full gate".to_string(),
+        (None, true, None) => "one batch of every fix (hexa bench agentic is the cold start)".to_string(),
+        (None, true, Some(r)) if r.passed == 0 => "batches of one fix".to_string(),
+        (None, true, Some(r)) if r.failed == 0 => "the whole pool in one batch".to_string(),
+        (None, true, Some(r)) => format!("batches of {}% of the fixes, at least one", r.passed * 100 / (r.passed + r.failed)),
+    };
+    match record {
+        Some(r) => format!("record for {who}: {} of {} fixes passed the gate first time · {decided}", r.passed, r.passed + r.failed),
+        None => format!("no record for {who} yet · {decided}"),
+    }
+}
+
+/// Add this run's line to the record. A run that gated no fix adds nothing.
+fn add_to_fix_record(repo_root: &std::path::Path, model: &str, verb: &str, report: &hexa_exec::adversarial::ReviewReport) {
+    if report.first_try_passed + report.first_try_failed == 0 {
+        return;
+    }
+    let line = serde_json::json!({
+        "model": model,
+        "verb": verb,
+        "first_try_passed": report.first_try_passed,
+        "first_try_failed": report.first_try_failed,
+        "at": chrono::Utc::now().to_rfc3339(),
+    });
+    let path = repo_root.join(FIX_RECORD);
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(&path))
+        .and_then(|mut f| {
+            use std::io::Write as _;
+            writeln!(f, "{line}")
+        });
+    if let Err(e) = written {
+        println!("  {} the model's record was not written to {FIX_RECORD}: {e}", "⚠".yellow());
+    }
 }
 
 /// Render a review report. Shared so `hexa build --harden` and `hexa harden`

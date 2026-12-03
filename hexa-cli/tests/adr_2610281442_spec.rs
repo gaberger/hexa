@@ -151,6 +151,7 @@ impl Repo {
             .args(args)
             .current_dir(&self.root)
             .env(AGENT_ENV, &self.agent)
+            .env("HEXA_PERSON", "Test Person")
             .env("GIT_AUTHOR_NAME", GIT_NAME)
             .env("GIT_AUTHOR_EMAIL", GIT_EMAIL)
             .env("GIT_COMMITTER_NAME", GIT_NAME)

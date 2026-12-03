@@ -1,12 +1,14 @@
 ---
 id: ADR-2610281700
-status: proposed
+status: accepted
 date: 2026-10-28
 ---
 # ADR-2610281700: `hexa do apply`, a gated change without a model
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-11-29 Accepted: Accepted at the maintainer's instruction (2026-11-29). Built and its named gate passes; Completed waits on its workplan and every spec scenario bound to a passing test.
 **Date:** 2026-10-28
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** A project that routes every source change through hexa (parley's D1) pays for a model on edits that need no judgment. Moving a function above a test module, adding a type alias, or labelling a file in `.hexa/project.json`: the change is already known exactly, yet `hexa do run` spends a Claude delegate and many minutes writing it. `--fast` is no cheaper in practice: its single-shot edit appends, and on a change in the middle of a file it appended the whole file to itself (gary/hexa#18). The discipline people want from hexa is the gate, the commit only on green and the revert on red, not the model.
 
 ## Context
@@ -32,4 +34,4 @@ date: 2026-10-28
 
 Written first and shown failing before the code:
 
-- `cargo test -q -p hexa-cli --test adr_2610281700_spec` — `hexa do apply` against a fresh repository: green commits, red restores and deletes, refusals change nothing, no model is ever called.
+- `cargo test -q -p hexa-cli --test adr_2610281700_do_apply` — `hexa do apply` against a fresh repository: green commits, red restores and deletes, refusals change nothing, no model is ever called.

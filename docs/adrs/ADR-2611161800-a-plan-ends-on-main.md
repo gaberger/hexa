@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-20 Accepted: Accepted in bulk on 2026-11-20 at Gary Berger's instruction ("accept all adrs"); not individually reviewed by the agent
 **Date:** 2026-11-16
+**Built:** proven by its recorded gate passing on 2026-12-01 at `15be72b` (`hexa adr gates --record-built`).
 **Drivers:** "When looking at the work done by hexa, it often just leaves work in an unfinished state, hasn't completely finished all of the open plan records and merged them into the main branch. hexa has to go and make sure that all work is completed." Then: "hexa needs to create a plan, and the end of the plan is to finish all the tasks and then to close out the ADR and commit everything into the main branch. The goal should be always to have a continuous integration such that the branch can create all the updates from all the agents."
 **Supersedes:** none. Builds on the loop (ADR-2611160730 §4), `hexa do gate` (ADR-2611160730 §3), the task ledger and `hexa dev worktree merge`/`cleanup`, and `hexa adr complete`.
 
@@ -85,6 +86,27 @@ Slices, in order:
 3. `do gate` lands.
 4. The router stops drafting: already shipped in e5e91c5, and the test guards it.
 5. SubagentStop holds a subagent to its worktree, as the Stop hook holds a session.
+
+## Addendum, 2026-11-25: a pushed branch in review does not block a stop
+
+**Driver.** datum, 2026-11-24 and 25. Its main is protected and takes work only through pull requests. In a worktree whose branch was pushed and waiting on its pull request, or still being built by other agents, the Stop hook blocked every stop of every agent whose directory it was, including a subagent told not to touch that branch. It counted the branch against a local `main` that had not moved since the clone ("19 commits" for a branch one commit ahead of `origin/main`), and it named `hexa dev worktree merge <branch> --force` as the fix. Each agent had to refuse it, dozens of times; the owner asked for it to stop ("can we get rid of this error", "fix it").
+
+1. **A commit is on the base when the local base or origin's copy of it holds it.** `branch_items` counts a branch's commits that are on neither `refs/heads/<base>` nor `refs/remotes/origin/<base>`. A local base nobody moved after a fetch no longer makes merged work look unlanded.
+2. **A branch pushed as it stands is in review, and the Stop hook says so without sending the session back.** When the session's branch has an upstream other than the base and that upstream holds exactly the branch's head, §5's "its own branch, when that is not landed" is reported (`in-review`, with the upstream's name) and is not a reason to block. A merge can need someone's approval, as a push can. A branch never pushed, or with a commit its upstream does not hold, blocks as before.
+3. **`hexa finish` and `loop stage done` are unchanged by 2.** A pushed branch that is not on the base is still listed as `unlanded` and `Land on main` is still not done: the plan ends on main, and a pull request that is open has not ended.
+4. **A branch with an upstream is never told to merge by force.** Its `unlanded` item says to push and land through its pull request. Only a branch that exists nowhere else is offered `hexa dev worktree merge`.
+
+Gate: `cargo test -p hexa-cli --test stop_hook_pushed_branch --test a_plan_ends_on_main`.
+
+## Addendum, 2026-12-01: slice 5, SubagentStop holds a subagent to its worktree
+
+1. **The worktree is the task's, else the payload's `cwd`.** The SubagentStop hook takes the worktree from the ledger task the `agent_id` owns, and otherwise from the git top level of the payload's `cwd`. The main checkout is the session's, held by the Stop hook, and is not held here.
+2. **It blocks as the Stop hook does.** Tracked changes not committed in that worktree, or its branch with commits on no base and never pushed, answer `block` with the list, three times in a row at most for one agent; the fourth stop goes through and prints the list. A branch pushed as it stands is said as in review, and commits not pushed are said, never blocked on (the 2026-11-25 addendum).
+3. **The task closes when the stop goes through.** A sent-back subagent's task stays open; the stop that goes through closes it by its gate, as before.
+
+Red at `c9f8fd6`, green at `d8b1a3e`.
+
+Gate: `cargo test -p hexa-cli --test subagent_stop_holds_its_worktree --test a_plan_ends_on_main --test stop_hook_pushed_branch`.
 
 ## References
 

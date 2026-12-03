@@ -20,7 +20,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::ports::{Frontier, FrontierError, SpendLog};
+use crate::ports::{Frontier, FrontierError, Scope, SpendLog};
+use hexa_core::ports::run_cost::{outcome_of_subtype, Outcome, RunCaps};
 
 /// The arguments that make `claude -p` report its usage.
 const OUTPUT_JSON: [&str; 2] = ["--output-format", "json"];
@@ -31,37 +32,164 @@ fn claude_binary() -> String {
     std::env::var("HEXA_CLAUDE_BINARY").unwrap_or_else(|_| "claude".to_string())
 }
 
-/// The arguments of one `claude -p` call. With a model, `--model` pins the
-/// run to the model the operator named instead of the CLI's default.
+/// The arguments of one `claude -p` call, as a completion. With a model,
+/// `--model` pins the run to the model the operator named.
+#[cfg(test)]
 fn claude_args(model: Option<&str>, prompt: &str) -> Vec<String> {
-    let mut args = vec!["-p".to_string()];
+    claude_args_capped(model, None, &Scope::Complete, prompt)
+}
+
+/// [`claude_args`] with `--max-turns` and `--max-budget-usd` (ADR-2611300700
+/// §4) and the call's scope (ADR-2610161730 §1). hexa adds nothing about
+/// caching: the CLI manages its own. The prompt follows `-p` at once, ahead
+/// of `--tools` and `--allowedTools`, which take every word after them.
+fn claude_args_capped(model: Option<&str>, caps: Option<RunCaps>, scope: &Scope, prompt: &str) -> Vec<String> {
+    let mut args = vec!["-p".to_string(), prompt.to_string()];
     args.extend(OUTPUT_JSON.iter().map(|a| a.to_string()));
     if let Some(m) = model {
         args.push("--model".to_string());
         args.push(m.to_string());
     }
-    args.push("--dangerously-skip-permissions".to_string());
-    args.push(prompt.to_string());
+    if let Some(c) = caps {
+        args.extend(c.args());
+    }
+    args.extend(scope_args(scope));
     args
+}
+
+/// The flags that hold a call to `scope`: anything not allowed is denied,
+/// never prompted, and nothing is skipped (ADR-2610161730 §1).
+fn scope_args(scope: &Scope) -> Vec<String> {
+    let mut args = vec!["--permission-mode".to_string(), "dontAsk".to_string(), "--tools".to_string()];
+    let read = ["Read", "Grep", "Glob"].map(str::to_string);
+    match scope {
+        Scope::Complete => args.push(String::new()),
+        Scope::Review => {
+            args.push(read.join(","));
+            args.push("--allowedTools".to_string());
+            args.push(read.join(","));
+        }
+        Scope::Edit { target, extra, evidence } => {
+            args.push("Read,Grep,Glob,Edit,Write,Bash".to_string());
+            let mut rules: Vec<String> = read.to_vec();
+            for p in std::iter::once(target).chain(extra) {
+                rules.push(format!("Edit({p})"));
+                rules.push(format!("Write({p})"));
+            }
+            for c in evidence_commands(evidence) {
+                rules.push(format!("Bash({c})"));
+            }
+            args.push("--allowedTools".to_string());
+            args.push(rules.join(","));
+        }
+    }
+    args
+}
+
+/// The evidence, word for word, and each command of a chain in it: the CLI
+/// judges a chained command one part at a time.
+fn evidence_commands(evidence: &str) -> Vec<String> {
+    let mut out = vec![evidence.trim().to_string()];
+    for part in evidence.split("&&").flat_map(|p| p.split("||")).flat_map(|p| p.split(';')) {
+        let part = part.trim().to_string();
+        if !part.is_empty() && !out.contains(&part) {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// The run ticket the repository's hooks read while an edit runs
+/// (ADR-2610161730 §2), removed when dropped: after a pass, a failure or a
+/// timeout alike. A ticket a crash left names a dead pid.
+struct Ticket {
+    path: Option<std::path::PathBuf>,
+}
+
+impl Ticket {
+    fn open(cwd: &Path, run_id: &str, target: &str, extra: &[String]) -> Ticket {
+        let git_dir = std::process::Command::new("git")
+            .args(["rev-parse", "--absolute-git-dir"])
+            .current_dir(cwd)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|d| !d.is_empty());
+        let Some(git_dir) = git_dir else { return Ticket { path: None } };
+        let dir = Path::new(&git_dir).join("hexa").join("runs");
+        let path = dir.join(format!("{run_id}.json"));
+        let body = serde_json::json!({
+            "target": target,
+            "extra": extra,
+            "pid": std::process::id(),
+            "startedAt": chrono::Utc::now().to_rfc3339(),
+        });
+        let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, body.to_string()));
+        if let Err(e) = written {
+            tracing::warn!(path = %path.display(), error = %e, "could not write the run ticket");
+            return Ticket { path: None };
+        }
+        Ticket { path: Some(path) }
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if let Some(p) = &self.path {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// A fresh id for one delegate call.
+fn new_run_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("delegate-{}-{nanos:x}", std::process::id())
+}
+
+/// Whether `claude` refused the call because it does not know
+/// `--permission-mode dontAsk`: an older CLI exits non-zero naming the flag
+/// or its choices. Read from the call's own failure, not from a `--help`
+/// probe first, so a call costs one process and a double that answers every
+/// call alike still sees exactly the calls hexa makes.
+fn refuses_dont_ask(status_ok: bool, stderr: &str) -> bool {
+    !status_ok && (stderr.contains("dontAsk") || (stderr.contains("permission-mode") && (stderr.contains("invalid") || stderr.contains("choice"))))
+}
+
+/// What hexa says when the CLI cannot run on an allowlist.
+fn needs_dont_ask(binary: &str) -> FrontierError {
+    FrontierError::Spawn(format!(
+        "{binary} does not offer `--permission-mode dontAsk`. hexa runs every delegate on an allowlist, never with \
+         permissions skipped, and needs Claude Code 2.1.302 or later"
+    ))
 }
 
 /// One `claude -p` call: the budget asked first, the answer's usage recorded
 /// under `source`. `model` is passed as `--model` when given.
+#[cfg(test)]
 async fn run_claude(
     model: Option<&str>,
+    caps: Option<RunCaps>,
     prompt: &str,
     cwd: &Path,
     timeout: Duration,
     source: &str,
     spend: &dyn SpendLog,
 ) -> Result<String, FrontierError> {
-    run_claude_with(&claude_binary(), model, prompt, cwd, timeout, source, spend).await
+    run_claude_with(&claude_binary(), model, caps, &Scope::Complete, prompt, cwd, timeout, source, spend).await
 }
 
 /// [`run_claude`] on a named binary.
+#[allow(clippy::too_many_arguments)]
 async fn run_claude_with(
     binary: &str,
     model: Option<&str>,
+    caps: Option<RunCaps>,
+    scope: &Scope,
     prompt: &str,
     cwd: &Path,
     timeout: Duration,
@@ -70,8 +198,19 @@ async fn run_claude_with(
 ) -> Result<String, FrontierError> {
     // Refuse to spend when the project's daily budget is reached.
     spend.check_budget().map_err(FrontierError::OverBudget)?;
-    let fut = tokio::process::Command::new(binary)
-        .args(claude_args(model, prompt))
+    let mut cmd = tokio::process::Command::new(binary);
+    // An edit is visible to the repository's hooks: its run id, its target,
+    // and a ticket naming both while it runs (ADR-2610161730 §2).
+    let _ticket = match scope {
+        Scope::Edit { target, extra, .. } => {
+            let run_id = new_run_id();
+            cmd.env("HEXA_RUN_ID", &run_id).env("HEXA_TARGET_FILE", target);
+            Some(Ticket::open(cwd, &run_id, target, extra))
+        }
+        _ => None,
+    };
+    let fut = cmd
+        .args(claude_args_capped(model, caps, scope, prompt))
         // hexa's own prompt. The project's hooks run inside this claude and must
         // not treat it as a person's work: `route` once drafted workplans from the
         // harden reviewer prompts. `hexa hook` returns early when this is set.
@@ -93,9 +232,16 @@ async fn run_claude_with(
         .output();
     match tokio::time::timeout(timeout, fut).await {
         // Its usage and cost are recorded either way: they were spent.
-        Ok(Ok(o)) => Ok(take_answer(&String::from_utf8_lossy(&o.stdout), source, spend)),
+        // An older CLI refuses the allowlist before it runs anything.
+        Ok(Ok(o)) if refuses_dont_ask(o.status.success(), &String::from_utf8_lossy(&o.stderr)) => Err(needs_dont_ask(binary)),
+        Ok(Ok(o)) => take_answer(&String::from_utf8_lossy(&o.stdout), source, spend),
         Ok(Err(e)) => Err(FrontierError::Spawn(format!("{binary}: {e}"))),
-        Err(_) => Err(FrontierError::Timeout(timeout)),
+        Err(_) => {
+            // A run that ends for any reason leaves its record (ADR-2611300700 §1);
+            // what it spent before the deadline is not known, so it is absent.
+            spend.record_frontier_run(&Value::Object(Default::default()), source, Outcome::Error);
+            Err(FrontierError::Timeout(timeout))
+        }
     }
 }
 
@@ -105,23 +251,69 @@ async fn run_claude_with(
 /// spends goes to `spend`.
 pub struct ClaudeCli {
     spend: Arc<dyn SpendLog>,
+    caps: RunCaps,
+    binary: Option<String>,
 }
 
 impl ClaudeCli {
+    /// Started with the ADR's default caps (ADR-2611300700 §4).
     pub fn new(spend: Arc<dyn SpendLog>) -> Self {
-        Self { spend }
+        Self { spend, caps: RunCaps::default(), binary: None }
+    }
+
+    /// Run `binary` in place of the `claude` on PATH (or `HEXA_CLAUDE_BINARY`).
+    pub fn with_binary(mut self, binary: impl Into<String>) -> Self {
+        self.binary = Some(binary.into());
+        self
+    }
+
+    /// The project's caps, which every run starts with.
+    pub fn with_caps(mut self, caps: RunCaps) -> Self {
+        self.caps = caps;
+        self
     }
 }
 
 #[async_trait]
 impl Frontier for ClaudeCli {
     async fn run(&self, prompt: &str, cwd: &Path, timeout: Duration, source: &str) -> Result<String, FrontierError> {
-        run_claude(None, prompt, cwd, timeout, source, self.spend.as_ref()).await
+        self.run_scoped(prompt, cwd, timeout, source, None, &Scope::Complete).await
+    }
+
+    /// A call that names no scope is a completion: no tools at all.
+    async fn run_capped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+    ) -> Result<String, FrontierError> {
+        self.run_scoped(prompt, cwd, timeout, source, task_turns, &Scope::Complete).await
+    }
+
+    async fn run_scoped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+        scope: &Scope,
+    ) -> Result<String, FrontierError> {
+        let caps = self.caps.lowered_by(task_turns, None);
+        let binary = self.binary.clone().unwrap_or_else(claude_binary);
+        run_claude_with(&binary, None, Some(caps), scope, prompt, cwd, timeout, source, self.spend.as_ref()).await
     }
 
     /// A [`PinnedClaudeCli`] on `model`.
     fn on_model(&self, model: &str) -> Option<Arc<dyn Frontier>> {
-        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone() }))
+        Some(Arc::new(PinnedClaudeCli {
+            model: model.to_string(),
+            spend: self.spend.clone(),
+            caps: self.caps,
+            binary: self.binary.clone(),
+        }))
     }
 }
 
@@ -131,31 +323,78 @@ impl Frontier for ClaudeCli {
 pub struct PinnedClaudeCli {
     model: String,
     spend: Arc<dyn SpendLog>,
+    caps: RunCaps,
+    binary: Option<String>,
 }
 
 #[async_trait]
 impl Frontier for PinnedClaudeCli {
     async fn run(&self, prompt: &str, cwd: &Path, timeout: Duration, source: &str) -> Result<String, FrontierError> {
-        run_claude(Some(&self.model), prompt, cwd, timeout, source, self.spend.as_ref()).await
+        self.run_scoped(prompt, cwd, timeout, source, None, &Scope::Complete).await
+    }
+
+    async fn run_capped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+    ) -> Result<String, FrontierError> {
+        self.run_scoped(prompt, cwd, timeout, source, task_turns, &Scope::Complete).await
+    }
+
+    async fn run_scoped(
+        &self,
+        prompt: &str,
+        cwd: &Path,
+        timeout: Duration,
+        source: &str,
+        task_turns: Option<u32>,
+        scope: &Scope,
+    ) -> Result<String, FrontierError> {
+        let caps = self.caps.lowered_by(task_turns, None);
+        let binary = self.binary.clone().unwrap_or_else(claude_binary);
+        run_claude_with(&binary, Some(&self.model), Some(caps), scope, prompt, cwd, timeout, source, self.spend.as_ref())
+            .await
     }
 
     fn on_model(&self, model: &str) -> Option<Arc<dyn Frontier>> {
-        Some(Arc::new(PinnedClaudeCli { model: model.to_string(), spend: self.spend.clone() }))
+        Some(Arc::new(PinnedClaudeCli {
+            model: model.to_string(),
+            spend: self.spend.clone(),
+            caps: self.caps,
+            binary: self.binary.clone(),
+        }))
     }
 }
 
 /// The text of a `claude -p --output-format json` answer, with its usage
-/// recorded under `source`. Plain text is returned as is: an older CLI, or
-/// a run that printed something else, still yields its output.
-fn take_answer(stdout: &str, source: &str, spend: &dyn SpendLog) -> String {
+/// recorded under `source` as one run (ADR-2611300700 §1). Plain text is
+/// returned as is: an older CLI, or a run that printed something else, still
+/// yields its output. An answer that stopped at a cap is that cap's error
+/// (§4), recorded first: it was spent.
+fn take_answer(stdout: &str, source: &str, spend: &dyn SpendLog) -> Result<String, FrontierError> {
     let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) else {
-        return stdout.to_string();
+        // Not a JSON answer: the run still happened, with nothing reported.
+        spend.record_frontier_run(&Value::Object(Default::default()), source, Outcome::Success);
+        return Ok(stdout.to_string());
     };
-    let input = v.get("usage").and_then(|u| u.get("input_tokens")).and_then(Value::as_u64).unwrap_or(0);
-    let output = v.get("usage").and_then(|u| u.get("output_tokens")).and_then(Value::as_u64).unwrap_or(0);
-    let cost = v.get("total_cost_usd").and_then(Value::as_f64);
-    spend.record_frontier(&v, input, output, cost, source);
-    v.get("result").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| stdout.to_string())
+    let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+    let outcome = match v.get("subtype").and_then(Value::as_str) {
+        Some(subtype) => outcome_of_subtype(subtype, is_error),
+        None if is_error => Outcome::Error,
+        None => Outcome::Success,
+    };
+    spend.record_frontier_run(&v, source, outcome);
+    let turns = v.get("num_turns").and_then(Value::as_u64).map_or(String::new(), |t| format!(" after {t} turns"));
+    match outcome {
+        Outcome::TurnCap => Err(FrontierError::TurnCap(format!("claude stopped at its turn cap{turns}"))),
+        Outcome::RunBudget => Err(FrontierError::RunBudget(format!("claude stopped at its dollar cap{turns}"))),
+        Outcome::Success | Outcome::Error => {
+            Ok(v.get("result").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| stdout.to_string()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -169,6 +408,27 @@ mod tests {
             Ok(())
         }
         fn record_frontier(&self, _: &Value, _: u64, _: u64, _: Option<f64>, _: &str) {}
+    }
+
+    /// Remembers the outcome of each run it is told of.
+    #[derive(Default)]
+    struct Runs(std::sync::Mutex<Vec<Outcome>>);
+    impl SpendLog for Runs {
+        fn check_budget(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn record_frontier(&self, _: &Value, _: u64, _: u64, _: Option<f64>, _: &str) {}
+        fn record_frontier_run(&self, _: &Value, _: &str, outcome: Outcome) {
+            self.0.lock().unwrap().push(outcome);
+        }
+    }
+
+    /// ADR-2611300700 §1: a run leaves its record whatever it printed.
+    #[test]
+    fn an_answer_that_is_not_json_still_leaves_a_run() {
+        let runs = Runs::default();
+        assert_eq!(take_answer("plain text", "test", &runs).unwrap(), "plain text");
+        assert_eq!(*runs.0.lock().unwrap(), vec![Outcome::Success]);
     }
 
     /// ADR-2611160730 §1: a commit made by a claude hexa started carries
@@ -186,7 +446,7 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("HEXA_CLAUDE_BINARY", &fake);
-        let r = run_claude(None, "p", dir.path(), Duration::from_secs(20), "test", &NoSpend).await;
+        let r = run_claude(None, None, "p", dir.path(), Duration::from_secs(20), "test", &NoSpend).await;
         std::env::remove_var("HEXA_CLAUDE_BINARY");
         assert!(r.is_ok(), "{r:?}");
         let ident = std::fs::read_to_string(dir.path().join("ident.txt")).unwrap();
@@ -208,15 +468,18 @@ mod tests {
         // A fork in a parallel test can briefly hold the script open for
         // writing (ETXTBSY, "Text file busy"): that is the test's race, not
         // the spawn under test, so try again.
+        let runs = Runs::default();
         let mut r = Err(FrontierError::Spawn(String::new()));
         for _ in 0..20 {
-            r = run_claude_with(&fake.display().to_string(), None, "p", dir.path(), Duration::from_millis(1500), "test", &NoSpend).await;
+            r = run_claude_with(&fake.display().to_string(), None, None, &Scope::Complete, "p", dir.path(), Duration::from_millis(1500), "test", &runs).await;
             if !matches!(&r, Err(FrontierError::Spawn(e)) if e.contains("os error 26")) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(matches!(r, Err(FrontierError::Timeout(_))), "{r:?}");
+        // The run that timed out is recorded, its spend unknown (ADR-2611300700 §1).
+        assert_eq!(runs.0.lock().unwrap().last(), Some(&Outcome::Error));
         let pid = std::fs::read_to_string(dir.path().join("pid.txt")).unwrap().trim().to_string();
         assert!(!pid.is_empty());
         // gone, or a zombie waiting to be reaped: either way it runs no more
@@ -238,19 +501,28 @@ mod tests {
     #[test]
     fn the_answer_text_comes_out_of_the_json_envelope() {
         let out = r#"{"type":"result","is_error":false,"result":"the review","total_cost_usd":0.0123,"usage":{"input_tokens":1200,"output_tokens":300}}"#;
-        assert_eq!(take_answer(out, "test", &NoSpend), "the review");
+        assert_eq!(take_answer(out, "test", &NoSpend).unwrap(), "the review");
     }
 
     #[test]
     fn plain_text_passes_through() {
-        assert_eq!(take_answer("not json\n", "test", &NoSpend), "not json\n");
+        assert_eq!(take_answer("not json\n", "test", &NoSpend).unwrap(), "not json\n");
     }
 
     #[test]
-    fn no_model_passes_no_model_flag_and_ends_with_the_prompt() {
+    fn no_model_passes_no_model_flag_and_the_prompt_follows_print() {
         let args = claude_args(None, "p");
         assert!(!args.iter().any(|a| a == "--model"));
-        assert_eq!(args.last().map(String::as_str), Some("p"));
+        assert_eq!(args[..2], ["-p".to_string(), "p".to_string()]);
+    }
+
+    #[test]
+    fn a_chained_evidence_is_allowed_whole_and_by_its_parts() {
+        assert_eq!(
+            evidence_commands("cargo fmt --check && cargo test; echo done"),
+            vec!["cargo fmt --check && cargo test; echo done", "cargo fmt --check", "cargo test", "echo done"]
+        );
+        assert_eq!(evidence_commands("cargo test"), vec!["cargo test"]);
     }
 
     #[test]

@@ -675,6 +675,9 @@ pub(crate) fn scan_repo_citations(root: &Path) -> Vec<CitingSite> {
     // is (ADR-2609221830 §2): an id in a scenario is data, not a citation.
     let specs = Path::new("docs").join("specs");
     let index = Path::new("docs").join("adrs").join("INDEX.md");
+    // The code graph is generated from the tree: an id in it repeats a
+    // citation already counted where it was written.
+    let graph = Path::new(".hexa").join("graph");
 
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -692,7 +695,7 @@ pub(crate) fn scan_repo_citations(root: &Path) -> Vec<CitingSite> {
                 // So is a nested project with its own ledger: an example under
                 // `examples/` cites its own `docs/adrs/`, not this one's.
                 let own_ledger = path.join("docs").join("adrs").is_dir();
-                if SKIP_DIRS.contains(&name) || rel == historical || rel == specs || path.join(".git").exists() || own_ledger {
+                if SKIP_DIRS.contains(&name) || rel == historical || rel == specs || rel == graph || path.join(".git").exists() || own_ledger {
                     continue;
                 }
                 stack.push(path);
@@ -765,8 +768,8 @@ fn strip_test_modules(text: &str) -> String {
             continue;
         }
         if in_test {
-            depth += line.matches('{').count() as i32;
-            depth -= line.matches('}').count() as i32;
+            depth += i32::try_from(line.matches('{').count()).unwrap_or(i32::MAX);
+            depth -= i32::try_from(line.matches('}').count()).unwrap_or(i32::MAX);
             out.push('\n');
             if depth <= 0 && line.contains('}') {
                 in_test = false;
@@ -1917,6 +1920,19 @@ mod tests {
         std::fs::create_dir_all(root.join("docs/specs")).unwrap();
         std::fs::write(root.join("docs/specs/ADR-1.json"), "{\"given\": \"a ledger with ADR-2610010000\"}\n").unwrap();
         assert!(scan_repo_citations(root).is_empty());
+    }
+
+    /// The code graph is generated from the tree and git-ignored: an id in it
+    /// is a copy of a citation that is already counted where it was written.
+    #[test]
+    fn adr_citations_skip_the_generated_code_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".hexa/graph")).unwrap();
+        std::fs::write(root.join(".hexa/graph/graph.json"), "{\"doc\": \"cites ADR-2610010001\"}\n").unwrap();
+        std::fs::write(root.join(".hexa/project.json"), "{\"adr\": \"ADR-2610010002\"}\n").unwrap();
+        let ids: Vec<String> = scan_repo_citations(root).into_iter().map(|(_, _, id)| id).collect();
+        assert_eq!(ids, ["ADR-2610010002"], "the graph is skipped, the project file is not");
     }
 
     #[test]

@@ -1,0 +1,126 @@
+{
+  "adr": "ADR-2610281500",
+  "created_at": "2026-11-29",
+  "created_by": "hexa-coder",
+  "description": "Managed mode (HEXA_MANAGED and its variables) and hexa do run --json. Built; Completed waits on the accepted spec and every scenario bound to a passing test.",
+  "feature": "Managed mode: hexa run under a harness",
+  "id": "wp-adr-2610281500-managed-mode",
+  "phases": [
+    {
+      "description": "The implementation merged in 47b9c33 and its named gate tests pass on main.",
+      "gate": {
+        "blocking": true,
+        "command": "cargo test -p hexa-infer --test adr_2610281500_spec --test adr_2610281500_wiring_spec && cargo test -p hexa-cli --test adr_2610281500_spec",
+        "type": "test"
+      },
+      "id": "P1",
+      "name": "Built and gated",
+      "tasks": [
+        {
+          "description": "Gate: hexa-infer/tests/adr_2610281500_spec.rs (14 pass) and adr_2610281500_wiring_spec.rs (1 pass).",
+          "files": [
+            "hexa-infer/src/managed.rs",
+            "hexa-infer/src/wiring.rs"
+          ],
+          "id": "P1.1",
+          "layer": "secondary",
+          "name": "Managed-mode resolution in hexa-infer",
+          "status": "done"
+        },
+        {
+          "description": "Gate: hexa-cli/tests/adr_2610281500_spec.rs (6 pass).",
+          "files": [
+            "hexa-cli/src/commands/direct.rs"
+          ],
+          "id": "P1.2",
+          "layer": "primary",
+          "name": "hexa do run --json and the managed refusals",
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "description": "An agent never accepts a spec. A person reads the scenarios and runs hexa spec accept.",
+      "id": "P2",
+      "name": "Spec accepted by the maintainer",
+      "tasks": [
+        {
+          "agent": "human",
+          "description": "docs/specs/ADR-2610281500.json was drafted by hexa spec draft --model claude-text from the ADR alone (37 scenarios). It needs a person's acceptance. Accepted by the maintainer (5b13c8c).",
+          "files": [
+            "docs/specs/ADR-2610281500.json"
+          ],
+          "id": "P2.1",
+          "layer": "ports",
+          "name": "Maintainer runs hexa spec accept ADR-2610281500",
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "description": "Each accepted scenario is bound to a test that was red before the code, or a new sealed test is generated for it.",
+      "gate": {
+        "blocking": true,
+        "command": "hexa spec verify ADR-2610281500",
+        "type": "test"
+      },
+      "id": "P3",
+      "name": "Every scenario bound to a test, then sealed",
+      "tasks": [
+        {
+          "deps": [
+            "P2.1"
+          ],
+          "description": "All 37 scenarios sealed in hexa-cli/tests/adr_2610281500_spec_2.rs by hexa spec tests, each proved red at 36ade1d (before the code). S30 found a real leak: git children saw HEXA_MANAGED_TOKEN_FD; fixed in hexa-infer/src/managed.rs.",
+          "files": [
+            "hexa-cli/tests/adr_2610281500_spec_2.rs",
+            "hexa-infer/src/managed.rs"
+          ],
+          "id": "P3.1",
+          "layer": "primary",
+          "name": "Bind the 37 scenarios to tests",
+          "status": "done"
+        },
+        {
+          "deps": [
+            "P3.1"
+          ],
+          "description": "hexa spec verify ADR-2610281500: 37 passed, 0 pending.",
+          "files": [
+            "docs/specs/ADR-2610281500.json"
+          ],
+          "id": "P3.2",
+          "layer": "primary",
+          "name": "Seal the bound tests",
+          "status": "done"
+        }
+      ]
+    },
+    {
+      "description": "Only when P1 to P3 are done and every test passes.",
+      "gate": {
+        "blocking": true,
+        "command": "cargo test --workspace",
+        "type": "test"
+      },
+      "id": "P4",
+      "name": "Completed",
+      "tasks": [
+        {
+          "deps": [
+            "P3.2"
+          ],
+          "description": "Phases, date, commit and test count from the passing run.",
+          "files": [
+            "docs/adrs/ADR-2610281500-managed-mode.md"
+          ],
+          "id": "P4.1",
+          "layer": "ports",
+          "name": "Add the Built line to the ADR",
+          "status": "done"
+        }
+      ]
+    }
+  ],
+  "status": "done"
+}

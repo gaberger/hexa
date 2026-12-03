@@ -7,6 +7,7 @@ date: 2026-09-21
 
 **Status:** Accepted
 **Date:** 2026-09-21
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** `[[import_policy]]` (ADR-2609211430) judged only import *declarations*. Rust lets code name a crate inline with no `use` line, and TypeScript loads modules through expressions. Every inline form passed the shipped domain policy on `main` at `996628f`, including `std::fs::read`, which the policy explicitly denies. The rule the README states ("domain imports only domain") was walkable in one line.
 
 ## Context

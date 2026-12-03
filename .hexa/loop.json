@@ -176,6 +176,62 @@
       "stage": "done",
       "updated": "2026-10-28T21:25:33.484195644+00:00"
     },
+    "773f2dae-7ef0-4e14-8915-19ce7ee57513": {
+      "adr": "ADR-2612011643",
+      "pid": 1598664,
+      "pid_start": 10280962,
+      "stage": "decide",
+      "tasks": [
+        {
+          "done_at": "2026-12-01T18:24:50.582755787+00:00",
+          "status": "done",
+          "title": "Owner accepts ADR and spec"
+        },
+        {
+          "done_at": "2026-12-01T18:24:50.587499431+00:00",
+          "status": "done",
+          "title": "hexa spec tests (red) for phase 1"
+        },
+        {
+          "done_at": "2026-12-01T18:24:50.591688689+00:00",
+          "status": "done",
+          "title": "Phase 1: ledger and status (decisions 3, 5)"
+        },
+        {
+          "done_at": "2026-12-01T18:24:50.595704700+00:00",
+          "status": "done",
+          "title": "Phase 2: session state (decision 2)"
+        },
+        {
+          "done_at": "2026-12-01T18:24:50.599848853+00:00",
+          "status": "done",
+          "title": "Phase 3: decision kinds and acceptance (decisions 1, 4)"
+        },
+        {
+          "done_at": "2026-12-01T18:24:50.603652703+00:00",
+          "status": "done",
+          "title": "Phase 4: plan add and plan ready (decisions 6-8)"
+        },
+        {
+          "done_at": "2026-12-01T22:32:10.463531856+00:00",
+          "status": "done",
+          "title": "Replay the datum route; addendum"
+        },
+        {
+          "closeout": "land",
+          "status": "doing",
+          "title": "Land on main"
+        },
+        {
+          "adr": "ADR-2612011643",
+          "closeout": "close",
+          "status": "todo",
+          "title": "Close ADR-2612011643"
+        }
+      ],
+      "updated": "2026-12-01T22:32:10.466044639+00:00",
+      "worktree": "/var/home/gary/.t3/worktrees/hexa/t3-hexa-drives-work"
+    },
     "95efe401-bfb7-42d7-bc40-3f3c95f1296f": {
       "files": [
         ".claude/scripts/billion-context-shim.js",

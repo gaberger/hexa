@@ -7,6 +7,7 @@ date: 2026-09-16
 
 **Status:** Accepted
 **Date:** 2026-09-16
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** The build trial's defect probes were ad-hoc scripts. One destroyed the data it then reported missing, producing a published number that was wrong against this project's own tool. When the probes were rebuilt with a self-test, it immediately found two of six could not fail at all, and fixing one of those found a real defect in an implementation the broken probe had cleared.
 
 ## Context

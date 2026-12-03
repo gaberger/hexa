@@ -19,6 +19,7 @@
 <p align="center">
   <a href="#the-problem">The problem</a> &middot;
   <a href="#quick-start">Quick start</a> &middot;
+  <a href="#the-workflow-verb-by-verb">Every verb</a> &middot;
   <a href="#why-hexagonal">Why hexagonal</a> &middot;
   <a href="#why-rust-go-and-typescript">Why static languages</a> &middot;
   <a href="#evidence">Evidence</a> &middot;
@@ -30,7 +31,8 @@
 hexa is for anyone who uses an AI agent to write code and wants to know that the
 result is still the system they designed. It builds projects in the
 ports-and-adapters style, checks that the boundaries held, and ships in one
-binary with no daemon and no database.
+binary with no database and no daemon anything depends on. The one long-running
+process, the opt-in supervisor (`hexa supervise serve`), is optional.
 
 ## The problem
 
@@ -73,9 +75,10 @@ and [`docs/EVIDENCE.md`](docs/EVIDENCE.md) carries the command.
 A gate is executable, so it fails the moment it stops being true. That is the
 whole difference, and it is why a spec in hexa is not prose. A decision record
 is compiled to given/when/then scenarios by a model that sees the decision and
-its ports, never the code. A person reads and accepts them. Each becomes a
-sealed test that must fail before the code exists, and no agent commit may edit
-it:
+its ports, never the code. A person reads and accepts them (or the opt-in
+supervisor does, where the project delegates it). Each becomes a sealed test
+that must fail before the code exists, and no agent commit may edit it except
+through `hexa spec amend`:
 
 ```bash
 hexa spec draft <ADR>                 # scenarios from the ADR and its ports alone
@@ -181,7 +184,7 @@ reach, so a tier naming a model nothing serves fails rather than printing the
 config back.
 
 With the hooks installed, a session opens by printing where the work stands,
-a feature-sized edit with no recorded gate is stopped, and a code-writing
+any edit to project source with no recorded gate is stopped, and a code-writing
 subagent must run in its own worktree.
 
 It scaffolds Rust, Go and TypeScript. `hexa --help` lists every verb.
@@ -224,9 +227,9 @@ run in flight, rather than silently overwriting it. The ADR is the durable
 record; the loop file points at it, and `hexa loop stage done` writes the
 evidence command's output into it. `hexa do`, `hexa build` and `hexa harden`
 record their gate as they run. The hooks `hexa init` installs read that
-record: a session opens with it, a feature-sized prompt repeats it, and an
-edit for feature-sized work with no gate recorded is stopped until the gate is
-written.
+record: a session opens with it, a feature-sized prompt repeats it, and any
+edit to project source, of any size, with no gate recorded is stopped until the
+gate is written.
 
 **Design comes before the decision; drift is checked after the docs.**
 `hexa design brainstorm`, `draft`, `review` and `resolve` run the
@@ -236,6 +239,112 @@ one tool-less completion that sees only the document and the source it names.
 `hexa drift` reports where the docs and the code disagree. EGM is Google LLC's,
 Apache-2.0, vendored at a pinned commit; see
 [docs/ATTRIBUTIONS.md](docs/ATTRIBUTIONS.md).
+
+---
+
+## The workflow, verb by verb
+
+Pick the path by the size of the change. Each step names the verb that does it.
+
+**Set up, once per machine and once per project**
+
+1. `hexa bootstrap` installs prerequisites, the inference server and config;
+   `hexa doctor` checks the install, and `hexa self-update` keeps it current.
+2. `hexa init` adds `.hexa/`, `CLAUDE.md`, hooks and skills to a project
+   (`--scaffold` writes the floor too), or `hexa scaffold` builds a described
+   project onto the floor.
+3. `hexa config` names the inference providers and model tiers;
+   `hexa bench agentic` measures which models pass the loop here.
+
+**Orient, at the start of every session**
+
+4. `hexa status` says where the work stands; `hexa go` prints the next step
+   alone; `hexa finish` lists every open item with the command that closes it.
+5. `hexa adr board` and `hexa agent list` say which decisions are built and
+   who holds which paths; `hexa agent register` claims your task and paths.
+6. `hexa graph build`, then `hexa graph context <path>` before an edit and
+   `hexa graph consumers <path>` before a delete. `hexa memory search` finds
+   the lessons that apply.
+
+**A small change: one fix, one behaviour**
+
+7. `hexa loop gate '<command>'` records the gate before the code.
+8. `hexa do run` has a model make the edit, or you make it and
+   `hexa do gate` commits it. Either way, nothing commits on a red gate.
+
+**A feature: a new port, adapter or dependency**
+
+9. `hexa design brainstorm`, `draft`, `review` and `resolve` stress-test the
+   idea; `hexa design adr` turns the committed draft into a proposed ADR.
+10. `hexa loop adr <ID>` records the decision the work is under.
+11. `hexa spec draft <ADR>` writes scenarios from the ADR alone;
+    `hexa spec check` requires an example and a negative case per decision.
+12. A person runs `hexa spec accept <ADR>`. An agent other than the supervisor (`hexa supervise`) never does.
+13. `hexa spec tests <ADR> --crate <dir>` writes sealed tests that fail first;
+    `hexa spec red` records the red commit.
+14. `hexa build` builds to the gate; `hexa plan` keeps the workplan for a
+    larger change.
+
+**Check it, then ship it**
+
+15. `hexa harden <path> --gate '<command>'` hunts for bugs and fixes each
+    under the gate; `hexa verify "<claim>"` checks one claim about the repo.
+16. `hexa analyze . --grade A --exit-code` grades the architecture;
+    `hexa gate coverage` shows which module the gate would not miss.
+17. `hexa spec verify --ci`, `hexa adr gates` and `hexa drift --since <base>`
+    check the specs, the decision gates and the docs.
+18. `hexa loop stage done` writes the evidence into the ADR;
+    `hexa pr open --send` opens the pull request; `hexa agent report` closes
+    the task.
+
+### Every verb
+
+`hexa --help` lists them; `hexa <verb> --help` gives each one's flags.
+Verbs that send anything to a forge print what they would send unless given
+`--send`.
+
+| Verb | What it does | Subcommands |
+|---|---|---|
+| `bootstrap` | Install prerequisites, the inference server, models and config | |
+| `doctor` | Check the install: PATH, toolchain, inference, whether this binary is behind | |
+| `self-update` | Install the newest published release | |
+| `init` | Add `.hexa/`, `CLAUDE.md`, hooks and skills to a project | |
+| `scaffold` | Build a described project onto the deterministic floor, gated on the build and the grade | |
+| `config` | Inference providers and model tiers | `inference`, `model` |
+| `refresh` | Rewrite the hexa-managed sections of `CLAUDE.md` in place | |
+| `status` | The loop, what is in flight, and the next step | |
+| `go` | The next step alone | |
+| `finish` | Every open item and the command that closes it | |
+| `hey` | Plain English in, the matching verb out, run on confirmation | |
+| `loop` | Where the work stands: Design → Decide → Gate → Build → Harden | `show`, `line`, `adr`, `gate`, `stage`, `design`, `evidence`, `clear`, `resume`, `task` |
+| `do` | One gated change: edit, run your command, commit only on exit 0 | `run`, `apply`, `gate`, `runs` |
+| `build` | Cooperative build: diverge, red-team, synthesize, build to a gate | |
+| `harden` | Adversarial pass: hunt for bugs, verify each, fix under a gate | |
+| `verify` | Adversarially check a claim about the repo | |
+| `analyze` | Grade the architecture: violations, cycles, dead exports | |
+| `graph` | The code and docs knowledge graph | `build`, `query`, `path`, `explain`, `context`, `consumers`, `status` |
+| `gate` | Check the gate itself | `coverage` |
+| `design` | Design before the ADR, with the Elephant-Goldfish Model | `brainstorm`, `draft`, `review`, `resolve`, `adr` |
+| `adr` | Decision records: list, search, accept, and check every citation and gate | `list`, `status`, `board`, `features`, `search`, `abandoned`, `gates`, `schema`, `specs`, `governing`, `doctor`, `accept`, `complete`, `supersede`, `reindex` |
+| `spec` | The gate-first pipeline: draft, accept, seal, verify | `list`, `show`, `workplan`, `draft`, `tests`, `red`, `check`, `accept`, `seal`, `amend`, `verify` |
+| `plan` | Workplans for a larger change | `create`, `execute`, `list`, `status`, `reconcile`, `schema`, `draft`, `drafts`, `lint`, `integrity`, `layers`, `ready`, `tests` |
+| `drift` | Where the docs and the code disagree | |
+| `docs` | Check the docs: freshness, terminology, module READMEs | `check`, `glossary`, `readmes`, `migrate-adr` |
+| `api` | The API contract: OpenAPI from tagged driving ports | `spec`, `check`, `test`, `adapter`, `list` |
+| `agent` | The task ledger: who holds which paths | `register`, `report`, `list`, `release` |
+| `memory` | This project's lessons, gaps and decisions (`--global` for the shared store) | `store`, `get`, `search`, `list`, `delete` |
+| `insight` | Follow-ups mentioned in recent transcripts and routed nowhere | `punch-list` |
+| `gap` | The dead ends hexa knows, and the pull request that closes one | `list`, `add`, `pr` |
+| `forge` | Record the repository's host and check its target | `add`, `status` |
+| `issue` | File recorded `bug:` and `gap:` keys as issues | `file`, `sync` |
+| `pr` | Open a pull request for the current, pushed branch | `open` |
+| `bench` | Measure which models pass the agent loop here | `agentic` |
+| `eval` | Score how well a model uses hexa, through `claude -p` (real runs cost money) | `run`, `report` |
+| `spend` | Tokens and dollars, by source and model | |
+| `skill` | The skills embedded in the binary | `list`, `sync`, `show` |
+| `assets` | Templates, provider presets and schemas embedded in the binary | `list`, `sync` |
+| `dev` | Development tools | `analyze`, `validate`, `test`, `ci`, `build-keys`, `worktree`, `init`, `refresh`, `new` |
+| `hook` | The Claude Code hook handler, called from `.claude/settings.json` | `session-start`, `session-end`, `pre-edit`, `post-edit`, `pre-bash`, `route`, `pre-agent`, `subagent-start`, `subagent-stop`, `observe-pre`, `observe-post`, `observe-stop`, `stop` |
 
 ---
 
@@ -308,8 +417,8 @@ That trade is the point. A gate a model cannot pass is doing its job.
 
 ## Evidence
 
-Six projects, each from a single sentence, every gate re-run independently from
-a clean build:
+Seven projects, every gate re-run independently from a clean build. The first
+six each came from a single sentence:
 
 | Project | Lang | Tests | Proves |
 |---|---|---:|---|
@@ -319,6 +428,7 @@ a clean build:
 | [`game-life-rs`](examples/game-life-rs) | Rust | 36 | Pure logic, no I/O, from one sentence |
 | [`ratelimiter-proof`](examples/ratelimiter-proof) | Rust | 18 | `hexa harden` found three bugs behind fourteen passing tests |
 | [`game-ttt-go`](examples/game-ttt-go) | Go | ✓ | A perfect minimax player |
+| [`habit-streak-rs`](examples/habit-streak-rs) | Rust | 78 | Built end to end through hexa: design, ADR, accepted spec, sealed tests each red first, then code |
 
 **The tests were broken on purpose to prove they can fail.** Breaking the HTTP
 status in `linkstore-svc` failed 4 tests. Breaking a domain rule failed 3 more.
@@ -474,8 +584,8 @@ Measure your own with `hexa bench agentic`.
 
 ## Architecture
 
-Seven crates, one binary, about 67k lines of Rust. hexa obeys its own rules:
-**A+, 100 of 100 — zero boundary violations, zero cycles** — with all 165 of its
+Seven crates, one binary, about 99k lines of Rust. hexa obeys its own rules:
+**A+, 100 of 100 — zero boundary violations, zero cycles** — with all 233 of its
 source files in a layer and every import between its crates checked, `super::`
 and inline Rust paths included. A ratchet test fails on any new violation. It
 excludes two paths, its embedded scaffold templates and its benchmark fixtures,

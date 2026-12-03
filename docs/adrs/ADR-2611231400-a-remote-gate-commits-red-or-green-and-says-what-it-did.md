@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-11-23 Accepted: the owner asked for it (gary, 2026-11-23: "build the hexa verb for remote gated commits"). Accepted under his standing instruction to accept the ADRs and specs and land the work, recorded by the implementing agent on his behalf
 **Date:** 2026-11-23
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** datum, 2026-11-23. Four datum builders could not commit source: the commit hook sent them to `hexa do gate`, and the hexa they had (26.11.15) still refused `do gate` under `test.remote` without `--local` (ADR-2611191120 §6). `--local` builds on the Mac, which datum's owner forbids. The lead committed around the hook by hand. ADR-2611221610 §7 (released in 26.11.16) already sends `do gate` to the remote runner. Four gaps are left, and this ADR decides them. The gate-first pipeline needs a **red** commit: the tests alone, failing for the right reason. `do gate` commits only on a pass. A remote gate cannot be tried before it pushes. Its result is prose that an agent has to parse. A branch push that the remote refused was a warning and exit 0, and no step read the remote head back.
 **Supersedes:** none. Amends ADR-2611221610 §7 (the branch push and its read-back, and the result object) and §9 (the hook names `--expect-red`), and ADR-2611160730 §3 (`do gate` can commit a red).
 

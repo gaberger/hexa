@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-09-13
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Epoch:** hexa
 **Drivers:** *"Why can't we drop into localai?"* `hexa harden` consults no endpoint, no tier map and no registry. It shells out to `claude -p`, and when that account hit its monthly limit the pass could not run at all (ADR-2609131646), on a machine with a reachable 120b model and a tier map pointing at it.
 

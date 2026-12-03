@@ -7,6 +7,7 @@ date: 2026-10-10
 
 **Status:** Accepted
 **Date:** 2026-10-10
+**Built:** proven by its recorded gate passing in CI on main at `06c92f5` on 2026-11-30 (workflow CI, job gates, step "Every ADR's gate"). Backfilled: this decision predates `**Built:**` lines.
 **Drivers:** ADR-2610092245 makes a tagged driving port the API contract, and ADR-2610092329 proves a server against it. Between them sits the code a person still writes by hand: the primary adapter that turns HTTP into port calls. That is exactly what Encore generates, and it is mechanical. Each route, extractor, status code and error mapping is already decided by the contract. Writing it by hand is where a route gets mistyped (`:id` panics axum 0.8 at startup, as `linkstore-svc`'s own comments record).
 
 ## Context

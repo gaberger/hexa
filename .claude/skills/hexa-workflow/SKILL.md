@@ -77,6 +77,13 @@ Write an ADR in `docs/adrs/` with numbered decisions (`1.`, `2.` …) under
 `## Decision`. Name the port and domain files it decides in backquotes, and
 write new signatures into them now — they are what the spec author is shown.
 
+A numbered decision is **behaviour**: the spec turns it into sealed tests. A
+decision about measurement or process (a model run, a threshold applied to
+results, a review) ends its bold lead with `(process)`; a rule on later
+decisions ends it with `(constraint)`. `spec check` lists those as prose and
+needs no scenario for them; `spec draft` does not give them to the author
+(ADR-2612011643).
+
 ```bash
 hexa adr doctor              # every cited ADR id resolves to a file
 hexa loop adr ADR-<id>       # record the decision this work is under
@@ -92,13 +99,21 @@ hexa spec show ADR-<id>      # what "correct" will mean
 
 `spec draft` refuses an agent model, because an agent can read the code. Use
 a completion model; `--model claude-text` is the logged-in `claude` CLI with no
-tools.
+tools. It warns on a scenario whose `when` names nothing the ADR names: read
+those first. A scenario that cannot run comes out of an unaccepted draft with
+`hexa spec drop ADR-<id> <S> --reason "<why>"`, recorded in the spec.
 
-**A person accepts the spec. An agent never does.** Stop and ask:
+**A person accepts the spec. An agent never does,** except the supervisor
+(`hexa supervise`) where the project turns on `supervise.delegate.accept_spec`.
+Any other agent stops and asks:
 
 ```bash
 hexa spec accept ADR-<id>
 ```
+
+The acceptance records the person: `--by`, else `HEXA_PERSON`, else
+`git config hexa.person`, and refuses with `person_unknown` when none is set.
+Set `git config hexa.person "<your name>"` once.
 
 ## 3. Seal the tests, red
 
@@ -155,14 +170,22 @@ hexa loop gate "hexa analyze . --exit-code" --uncounted
 The commit and every report then say `uncounted`, so a reader knows no test
 was counted.
 
-vitest's summary and JSON report are counted too, and a gate that is exactly
-one bash script (`bash ci/check-x.sh`) counts as one test.
+vitest's summary and JSON report are counted too, and so is cargo-nextest's
+`Summary [ … ] N tests run: P passed, F failed, S skipped`. Colour codes are
+stripped first. A gate that is exactly one bash script (`bash ci/check-x.sh`)
+counts as one test.
 
 **Where tests run.** A project that builds elsewhere sets `test.remote` in
 `.hexa/project.json` to a template with `{commit}` and `{cmd}`. `spec verify`,
 `spec red` and `loop stage done` then send every test for the commit concerned
 through it, in one run, and refuse an unpushed commit or a tree that differs
 from HEAD. They never fall back to running here; `--local` runs here, on purpose.
+`loop stage done` reads the remote itself (`git ls-remote`) to check that HEAD
+is pushed, refusing with `head-not-pushed`, and sends the recorded evidence
+command with the gate. `hexa harden` gates each fix on the runner as a scratch
+candidate commit of the tree (`refs/heads/hexa-gate/<id>`, deleted after) and
+keeps a fix only when it passed there. A hexa verb that runs on the runner
+itself (its batch exports `HEXA_ON_RUNNER=<commit>`) runs its tests in place.
 `hexa do gate` sends its gate there too: it pushes a candidate commit of the
 named files to `refs/heads/hexa-gate/<id>`, runs the gate on the remote runner
 for that commit, and moves the branch only on a verdict it accepts, then pushes
@@ -195,6 +218,7 @@ hexa loop stage done                    # writes the evidence into the ADR
 | The steps this work is made of | `hexa loop task` |
 | A plain-English request, routed to the verb it names | `hexa hey "who uses src/parser.rs"` — exits 1 when no verb matches; asks before anything that changes the tree, every time |
 | Which decisions are done, how far each is built (from evidence, not status), who is on it | `hexa adr board` (`--text` for a table, `--html <file>` for a page, `--strict` to fail when a status is behind its evidence) |
+| Every feature the decisions name, and where each stands (proposed, accepted, completed, retired) and in which release | `hexa adr features` (`--md` for a fact sheet, `--md --check <file>` to fail when the committed sheet is stale, `--state`, `--adr`, `--all`, `--strict`); `hexa adr features extract <ADR>` drafts an ADR's `## Features` table |
 | Several agents in one repo: claim a task and the paths it may edit, close it, merge in order | `hexa agent register --task <name> --lease <path>`, `hexa agent report --id <id> --outcome passed --commit <sha>`, `hexa dev worktree merge-order` |
 | Whether a native C/C++ dependency (DuckDB, say) is rebuilt by each cargo command | `hexa dev build-keys` (`--selection "<cargo args>"` to compare commands) |
 | A lesson you will otherwise forget | `hexa memory store lesson:<topic> "<text>"` |
@@ -238,6 +262,31 @@ moments.
    then points at them. A list that exists only in the conversation is lost
    with it. Then close your claim:
    `hexa agent report --id <id> --outcome <passed|failed|killed> --commit <sha>`.
+
+A task with no gate (docs, an ADR, a plan) closes with
+`--outcome done --commit <pushed sha>`, recorded as `done (uncounted)`. When
+the project sets `test.remote`, `--outcome passed --commit <pushed sha>` sends
+the gate to the remote runner and never runs it here. `hexa agent release`
+records `released`, never `abandoned`.
+
+## Driving the work from a plan
+
+hexa states the work; a runner (a lead session, a supervisor, a person) starts
+it. hexa never spawns or schedules an agent (ADR-2611051850).
+
+```bash
+hexa plan add <plan> --adr ADR-<id> --phase P1 --task T1 --name "<step>" --files <paths> --gate '<cmd>'   # a task from an accepted ADR
+hexa plan ready <plan>                  # the pool: tasks that may start now, and why the rest wait
+hexa agent register --plan <plan> --task T1   # claim it: its files become leases, it leaves the pool
+hexa agent report --task T1 --outcome passed --commit <sha>
+hexa describe                           # every verb above, its output and its error codes, as JSON
+```
+
+`plan ready` holds a task back for `deps`, `leased-by <task>`,
+`adr-not-accepted` or `spec-not-accepted`, and changes nothing. `hexa status`
+lists every loop in the repository, with its worktree, and its `next` is your
+session's step wherever your worktree is. Lessons you store follow your
+session to its work checkout.
 
 Do not end a turn with a menu, or a question about work you were already asked
 to do: take the next item. If the next item needs a decision that is not yours,

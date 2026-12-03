@@ -6,7 +6,9 @@
 //!
 //! - the project and git state (branch, head, dirty, ahead/behind; `--remote`
 //!   also asks the remote, opt-in because it touches the network),
-//! - the loop (ADR, stage, gate, checklist),
+//! - the loop (ADR, stage, gate, checklist) of this session wherever its
+//!   worktree is, and under `loop.loops` every loop recorded in the
+//!   repository (ADR-2612011643 §3),
 //! - the runs in progress, from `~/.hexa/runs/<id>.json`,
 //! - the subagents in progress, from the start/stop rows the hooks already
 //!   append to `~/.hexa/agent-runs.jsonl`,
@@ -167,7 +169,29 @@ fn stage_after(stage: &str) -> &'static str {
 /// this order: a loop that cannot be read; the recorded design draft's step;
 /// no gate recorded; the gate red; the task in progress or next; otherwise
 /// the next stage. Pure in its inputs.
+///
+/// It is this session's loop's step wherever its worktree is
+/// (ADR-2612011643 §3): a step of a recorded loop names the loop's ADR and
+/// worktree, in its text and as `adr` and `worktree`. Another session's loop
+/// is only ever the `resume` step, labelled with that session, its worktree
+/// and its age.
 pub fn next_step(lp: &Value, design: Option<&str>, gates: &Value) -> Value {
+    let mut n = loop_step(lp, design, gates);
+    if lp["recorded"] == true && !matches!(n["kind"].as_str(), Some("resume") | Some("loop-unreadable")) {
+        if let Some(adr) = lp["adr"].as_str().filter(|a| !a.is_empty() && *a != "none") {
+            let text = match lp["worktree"].as_str() {
+                Some(w) => format!("{adr} (worktree {w}): {}", show(&n["text"])),
+                None => format!("{adr}: {}", show(&n["text"])),
+            };
+            n["text"] = json!(text);
+            n["adr"] = json!(adr);
+            n["worktree"] = lp["worktree"].clone();
+        }
+    }
+    n
+}
+
+fn loop_step(lp: &Value, design: Option<&str>, gates: &Value) -> Value {
     let step = |kind: &str, text: String, command: Option<String>| json!({ "kind": kind, "text": text, "command": command });
     if lp["readable"] == false {
         return step("loop-unreadable", format!("the loop file cannot be read: {} — fix or remove .hexa/loop.json", show(&lp["error"])), None);
@@ -182,22 +206,34 @@ pub fn next_step(lp: &Value, design: Option<&str>, gates: &Value) -> Value {
     if prev.is_object() {
         let tasks = prev["checklist"].as_array().cloned().unwrap_or_default();
         let pending = tasks.iter().find(|t| t["status"] == "doing").or_else(|| tasks.iter().find(|t| t["status"] != "done"));
-        let who = show(&prev["session"]);
-        let who = who.get(..8).unwrap_or(&who);
+        // Labelled with that session, its worktree and its age (ADR-2612011643 §3).
+        let who = match prev["label"].as_str() {
+            Some(label) => label.to_string(),
+            None => {
+                let s = show(&prev["session"]);
+                format!("the previous session ({})", s.get(..8).unwrap_or(&s))
+            }
+        };
         let text = match pending {
             Some(t) => format!(
-                "the previous session ({who}) left task {}: {} open, under gate {} — carry its work into this session, then do it",
+                "{who} left task {}: {} open, under ADR {} and gate {} — carry its work into this session, then do it",
                 show(&t["n"]),
                 show(&t["title"]),
+                show(&prev["adr"]),
                 show(&prev["gate"])
             ),
             None => format!(
-                "the previous session ({who}) left work at stage {} under gate {} — carry it into this session",
+                "{who} left work at stage {} under ADR {} and gate {} — carry it into this session",
                 show(&prev["stage"]),
+                show(&prev["adr"]),
                 show(&prev["gate"])
             ),
         };
-        return step("resume", text, Some("hexa loop resume".into()));
+        let mut s = step("resume", text, Some("hexa loop resume".into()));
+        s["session"] = prev["session"].clone();
+        s["worktree"] = prev["worktree"].clone();
+        s["age_secs"] = prev["age_secs"].clone();
+        return s;
     }
     let gate = lp["gate"].as_str().filter(|g| lp["recorded"] == true && !g.is_empty() && *g != "none");
     let Some(gate) = gate else {
@@ -283,6 +319,14 @@ pub fn build_report(i: &Inputs) -> Value {
     let mine = |dir: Option<&str>| i.scope.as_deref().is_none_or(|roots| in_scope(dir, roots));
     // The last finished run of each gate here: (sort key, entry).
     let mut gates: std::collections::BTreeMap<String, (String, Value)> = std::collections::BTreeMap::new();
+    // How many tests a task's `passed` close counted, by ledger id (ADR-2612011643 §5): shown
+    // wherever status shows that task's run, while its outcome stays `passed`.
+    let tests_by_task: std::collections::BTreeMap<String, u64> = i
+        .ledger
+        .as_ref()
+        .map(|l| l.tasks.iter().filter_map(|t| t.tests_passed.map(|n| (t.id.clone(), n))).collect())
+        .unwrap_or_default();
+    let tests_of = |rec: &RunRecord| rec.task.as_ref().and_then(|t| tests_by_task.get(t).copied());
     let mut earliest_record: Option<String> = None;
     let runs_count: Value = match run_record::read_all(&i.runs_dir) {
         Err(e) => {
@@ -327,13 +371,19 @@ pub fn build_report(i: &Inputs) -> Value {
                 if let (Some(g), Some(passed)) = (rec.gate.as_deref().filter(|g| !g.is_empty()), passed) {
                     let key = rec.ended.clone().unwrap_or_else(|| rec.started.clone());
                     if gates.get(g).is_none_or(|(k, _)| *k < key) {
-                        let e = json!({ "passed": passed, "at": key, "verb": rec.verb, "target": rec.target, "id": rec.id });
+                        let mut e = json!({ "passed": passed, "at": key, "verb": rec.verb, "target": rec.target, "id": rec.id });
+                        if let Some(n) = tests_of(rec) {
+                            e["tests_passed"] = json!(n);
+                        }
                         gates.insert(g.to_string(), (key, e));
                     }
                 }
                 let started = parse_ts(Some(&json!(rec.started)));
                 let mut entry = run_entry(rec, &state);
                 entry["age_secs"] = age_secs(started, i.now);
+                if let Some(n) = tests_of(rec) {
+                    entry["tests_passed"] = json!(n);
+                }
                 match state.as_str() {
                     "running" => running.push(entry),
                     other => {
@@ -458,6 +508,10 @@ pub fn build_report(i: &Inputs) -> Value {
                     "started": t.created, "updated": t.updated,
                     "age_secs": age_secs(parse_ts(Some(&json!(t.created))), i.now),
                 }));
+                // A count only where a `passed` close earned one (ADR-2612011643 §5).
+                if let (Some(n), Some(last)) = (t.tests_passed, tasks.last_mut()) {
+                    last["tests_passed"] = json!(n);
+                }
             }
             json!(l.active().count())
         }
@@ -505,6 +559,12 @@ fn run_entry(rec: &RunRecord, state: &str) -> Value {
         "gate": rec.gate,
         "worktree": rec.worktree,
         "log": rec.log,
+        // What a `hexa do run`'s candidates did (ADR-2611291404 §7).
+        "escalated": rec.escalated,
+        "handoff_bytes": rec.handoff_bytes,
+        "samples": rec.samples,
+        "passing_samples": rec.passing_samples,
+        "picked": rec.picked,
     })
 }
 
@@ -663,10 +723,14 @@ pub fn render_text(r: &Value) -> String {
         let p = &l["previous"];
         let who = show(&p["session"]);
         let _ = writeln!(o, "\n  Loop:    {}", "nothing recorded in this session".dimmed());
+        // Labelled with that session, its worktree and its age (ADR-2612011643 §3).
+        let label = match p["label"].as_str() {
+            Some(label) => label.to_string(),
+            None => format!("session {} (ended)", who.get(..8).unwrap_or(&who)),
+        };
         let _ = writeln!(
             o,
-            "  Previous session {} (ended): stage {} · ADR {} · gate {}",
-            who.get(..8).unwrap_or(&who),
+            "  Previous work, {label}: stage {} · ADR {} · gate {}",
             show(&p["stage"]),
             show(&p["adr"]),
             show(&p["gate"]),
@@ -706,6 +770,32 @@ pub fn render_text(r: &Value) -> String {
         }
     } else {
         let _ = writeln!(o, "\n  Loop:    {}", "nothing recorded".dimmed());
+    }
+    if l["recorded"] == true {
+        if let Some(w) = l["worktree"].as_str() {
+            let _ = writeln!(o, "           {}", format!("worktree {w}").dimmed());
+        }
+    }
+    // Every loop in the repository, this session's marked (ADR-2612011643 §3).
+    let loops = l["loops"].as_array().cloned().unwrap_or_default();
+    if loops.iter().any(|e| e["this_session"] != true) {
+        let _ = writeln!(o, "  Loops in this repository:");
+        for e in &loops {
+            let who = show(&e["session"]);
+            let mark = if e["this_session"] == true { "this session" } else if e["alive"] == true { "live" } else { "ended" };
+            let _ = writeln!(
+                o,
+                "    {} ({mark}) · stage {} · ADR {} · gate {} · tasks {}/{} · {} · {} ago",
+                who.get(..12).unwrap_or(&who),
+                show(&e["stage"]),
+                show(&e["adr"]),
+                show(&e["gate"]),
+                show(&e["checklist_done"]),
+                show(&e["checklist_total"]),
+                show(&e["worktree"]).dimmed(),
+                show(&e["age"]),
+            );
+        }
     }
 
     // 2. What is in flight in this repository.
@@ -840,6 +930,11 @@ mod tests {
             log: None,
             task: None,
             gate_result: None,
+            escalated: None,
+            handoff_bytes: None,
+            samples: 1,
+            passing_samples: None,
+            picked: None,
         };
         run_record::write(dir, &rec).unwrap();
     }
@@ -1028,6 +1123,7 @@ mod tests {
             status,
             run: None,
             outcome: None,
+            tests_passed: None,
             commit: None,
             note: None,
             created: "2026-11-06T10:00:00Z".into(),
@@ -1119,6 +1215,11 @@ mod tests {
             log: None,
             task: Some("a".into()),
             gate_result: None,
+            escalated: None,
+            handoff_bytes: None,
+            samples: 1,
+            passing_samples: None,
+            picked: None,
         };
         run_record::write(d.path(), &rec).unwrap();
         let alive = |_: u64, _: Option<u64>| false;

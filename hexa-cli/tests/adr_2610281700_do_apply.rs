@@ -50,6 +50,8 @@ impl Repo {
             .current_dir(&self.root)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap())
+            // Inside a confined gate only its own TMPDIR is writable (ADR-2611291346).
+            .env("TMPDIR", std::env::temp_dir())
             .env("HOME", &self.home)
             .env("GIT_AUTHOR_NAME", "hexa").env("GIT_AUTHOR_EMAIL", "hexa@test")
             .env("GIT_COMMITTER_NAME", "hexa").env("GIT_COMMITTER_EMAIL", "hexa@test")
@@ -153,7 +155,9 @@ fn the_patch_can_come_from_a_file_and_json_is_one_result() {
     assert_eq!(v["commit"].as_str().unwrap(), r.head());
     assert_eq!(v["attempts"], 1);
     assert_eq!(v["code"], serde_json::Value::Null);
-    // And red, as JSON.
+    // And red, as JSON: a diff that still applies, so the evidence runs.
+    // (Re-applying the same diff is refused with exit 2, §3.)
+    std::fs::write(&p, "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,3 +1,3 @@\n one\n-TWO\n+Two\n three\n").unwrap();
     let o = r.apply(&["Red", "--file", "notes.txt", "--patch", p.to_str().unwrap(), "--evidence", "false", "--json"], "");
     let v: serde_json::Value = serde_json::from_str(String::from_utf8_lossy(&o.stdout).trim()).unwrap();
     assert_eq!(v["code"], "gate_failed");
@@ -169,6 +173,8 @@ fn it_is_listed_in_do_runs() {
         .current_dir(&r.root)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap())
+        // Inside a confined gate only its own TMPDIR is writable (ADR-2611291346).
+        .env("TMPDIR", std::env::temp_dir())
         .env("HOME", &r.home)
         .output()
         .unwrap();

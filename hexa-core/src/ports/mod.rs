@@ -27,6 +27,7 @@ pub mod claude_mods;
 pub mod ledger;
 // What an ADR says it has built: units, evidence, state, drift (ADR-2611151030).
 pub mod adr_board;
+pub mod adr_features;
 // Whether a native build script is keyed the same under every cargo command (ADR-2611151330).
 pub mod build_keys;
 // State port contract (IStatePort + focused sub-traits + DTOs). Relocated from
@@ -34,3 +35,18 @@ pub mod build_keys;
 // rest (ADR-2606071340 P1). Implemented by the STDB/SQLite adapters.
 // How a model used hexa, scored from a transcript (ADR-2611160910).
 pub mod usage_eval;
+// What the supervisor may do about each unfinished ADR, and what it refuses (ADR-2611290029).
+pub mod supervisor;
+// Repeated evals compared against a measured noise floor (ADR-2611291345).
+pub mod eval_stats;
+// What a gate command may reach, and what it ran under (ADR-2611291346).
+pub mod confinement;
+pub mod run_cost;
+// ADR-2611291404: the handoff between candidates and the consensus pick.
+pub mod handoff;
+// ADR-2611291405: the hook event log.
+pub mod hook_events;
+pub mod symbol_read;
+pub mod adr_decisions;
+pub mod canary;
+pub mod consensus;

@@ -1,6 +1,7 @@
 //! Value objects shared across the workspace. Pure data, no I/O.
 
 pub mod adr_board;
+pub mod adr_features;
 // AG-UI events and the rules a producer keeps (ADR-2611161830).
 pub mod agui;
 pub mod api_optimization;
@@ -26,3 +27,17 @@ pub mod workflow;
 pub mod validation;
 // How a model used hexa, scored from a transcript (ADR-2611160910).
 pub mod usage_eval;
+pub mod supervisor;
+// Repeated evals compared against a measured noise floor (ADR-2611291345).
+pub mod eval_stats;
+// What a gate command may reach, and what it ran under (ADR-2611291346).
+pub mod confinement;
+pub mod run_cost;
+// What a failed candidate hands the next one, and the pick among samples (ADR-2611291404).
+pub mod handoff;
+// ADR-2611291405: the hook event log.
+pub mod hook_events;
+pub mod symbol_read;
+pub mod adr_decisions;
+pub mod canary;
+pub mod consensus;

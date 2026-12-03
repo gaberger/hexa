@@ -204,10 +204,26 @@ const SPEND: &str = "inference-log.jsonl";
 const MEMORY: &str = "memory.jsonl";
 
 
+/// The directory project-scope memory resolves from in place of the working
+/// directory, once pinned (ADR-2612011643 §2).
+static MEMORY_PROJECT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Resolve project-scope memory from `dir` instead of the working directory,
+/// for the rest of this process: the session's work checkout, when its loop
+/// lives in another checkout than the one the command ran in (ADR-2612011643
+/// §2). `$HEXA_HOME` and `$HEXA_PROJECT_ROOT` still win, being explicit. The
+/// first pin holds; a later one is ignored.
+pub fn pin_memory_project(dir: PathBuf) {
+    let _ = MEMORY_PROJECT.set(dir);
+}
+
 /// The directory a scope's `memory.jsonl` lives in. Internal: callers outside
 /// the crate want the file, which is [`memory_path`].
 fn memory_dir(scope: MemoryScope) -> PathBuf {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cwd = MEMORY_PROJECT
+        .get()
+        .cloned()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     // A managed run treats HEXA_HOME as HEXA_STATE_DIR (ADR-2610281500 §6).
     if let Some(m) = hexa_infer::managed::active() {
         return m.state_dir.clone();
