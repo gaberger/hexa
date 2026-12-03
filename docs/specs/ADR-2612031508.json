@@ -9,6 +9,9 @@
   "adr": "ADR-2612031508",
   "description": "The supervisor writes and seals an accepted spec's tests",
   "feature": "supervisor-seals-tests",
+  "sealed": {
+    "hexa-cli/tests/adr_2612031508_spec.rs": "e1e146abe27d28c9c848ddef53946932b4382f6b1d7fc40d54e5c4bdf226c0a3"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +21,8 @@
       "given": "An ADR with spec in `SpecState::Accepted`, a gate that names a crate, and `supervise.delegate.seal_spec` is on",
       "id": "S01",
       "kind": "example",
+      "red": "23c0798",
+      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s01_an_accepted_unsealed_spec_with_a_crate_in_its_gate_is_sealed",
       "then": "It yields `Action::SealSpec { adr, krate }`",
       "when": "The supervisor classifies the ADR"
     },
@@ -29,6 +34,8 @@
       "given": "An ADR with spec in `SpecState::Accepted` and `supervise.delegate.seal_spec` is off",
       "id": "S02",
       "kind": "negative",
+      "red": "23c0798",
+      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s02_with_the_switch_off_the_seal_is_the_persons_and_says_why",
       "then": "It yields a `Class::Person` item with a refusal naming the switch",
       "when": "The supervisor classifies the ADR"
     },
@@ -40,6 +47,8 @@
       "given": "Any `Config` and `AdrReading`",
       "id": "S03",
       "kind": "property",
+      "red": "23c0798",
+      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s03_the_guard_allows_only_when_every_condition_holds",
       "then": "It returns `Ok(krate)` only if: the switch is on, the spec is `Accepted`, the ADR has a gate naming a crate, no task holds the ADR, and no budget refuses the run",
       "when": "`guard_seal_spec(cfg, a)` is called"
     },
@@ -51,6 +60,8 @@
       "given": "An ADR with gate `cargo test -p foo -p bar`",
       "id": "S04",
       "kind": "example",
+      "red": "23c0798",
+      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s04_the_first_crate_the_gate_names_is_taken",
       "then": "It returns `Ok(\"foo\")`",
       "when": "`guard_seal_spec(cfg, a)` is called"
     },
@@ -62,6 +73,8 @@
       "given": "An ADR with gate `hexa spec verify`",
       "id": "S05",
       "kind": "negative",
+      "red": "23c0798",
+      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s05_a_gate_that_names_no_crate_is_refused_with_the_command",
       "then": "It returns `Err(Refusal)` naming `hexa spec tests <ADR> --crate <dir>`",
       "when": "`guard_seal_spec(cfg, a)` is called"
     },
@@ -128,6 +141,8 @@
       "given": "An ADR with spec in `SpecState::Accepted` and no budget left",
       "id": "S11",
       "kind": "negative",
+      "red": "23c0798",
+      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s11_with_todays_budget_spent_there_is_no_seal_and_the_refusal_names_the_budget",
       "then": "It yields a `Class::Person` item with a refusal naming the budget",
       "when": "The supervisor classifies the ADR"
     }
