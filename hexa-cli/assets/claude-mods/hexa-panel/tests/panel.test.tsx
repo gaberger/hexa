@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, headline, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -705,5 +705,28 @@ test('the running command shows the project as . and drifted ADRs say what drift
     adrs: [{ id: 'ADR-1', state: 'built', drift: ['status-behind-evidence'] }, { id: 'ADR-2', state: 'built', drift: [] }],
   })
   expect(board?.adrs).toBe(2)
-  expect(board?.drifted).toEqual([{ id: 'ADR-1', why: 'built by its evidence, but its status still says otherwise: hexa adr complete closes it' }])
+  expect(board?.drifted).toEqual([{ id: 'ADR-1', why: 'work is built from it, but its status has not caught up: if it is still Proposed, it needs your acceptance; if every part is built, hexa adr complete closes it' }])
+})
+
+test('hexa\'s own state files are not counted as uncommitted work', () => {
+  expect(workCount(' M .hexa/loop.json\n M .hexa/memory.jsonl\n')).toBe(0)
+  expect(workCount(' M .hexa/loop.json\n M src/a.rs\n?? docs/x.md\n')).toBe(2)
+})
+
+test('CI names the job and step that failed, and says when it is still running', () => {
+  const runs = [
+    { name: 'CI', status: 'in_progress', conclusion: '', url: 'u1', databaseId: 1 },
+    { name: 'CodeQL', status: 'completed', conclusion: 'success', url: 'u2', databaseId: 2 },
+  ]
+  const jobs = { u1: { jobs: [
+    { name: 'lint', status: 'completed', conclusion: 'failure', steps: [{ name: 'Lint', conclusion: 'failure' }] },
+    { name: 'gates', status: 'in_progress', conclusion: null, steps: [] },
+  ] } }
+  const ci = parseCi('ba4300c', runs, jobs)
+  expect(ci?.state).toBe('failing')
+  expect(ci?.runs[0]).toMatchObject({ name: 'CI', failed: ['lint: Lint'], running: ['gates'] })
+  expect(parseCi('abc', [runs[1]], {})?.state).toBe('passing')
+  expect(parseCi('abc', [{ ...runs[0], conclusion: '' }], { u1: { jobs: [{ name: 'gates', status: 'in_progress', steps: [] }] } })?.state).toBe('running')
+  expect(parseCi('abc', [], {})?.state).toBe('none')
+  expect(parseCi('abc', null, {})).toBeNull()
 })

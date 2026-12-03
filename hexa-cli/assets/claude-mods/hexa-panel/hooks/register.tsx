@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type {
+  Ci,
   Board,
   Detail,
   Feature,
@@ -225,6 +226,43 @@ export function parsePorcelain(out: string): { staged: string[]; unstaged: strin
     if (y !== ' ') unstaged.push(path)
   }
   return { staged, unstaged, untracked }
+}
+
+/** hexa's own state, rewritten as it works: never the person's uncommitted work. */
+export const isHexaState = (path: string) => /^\.hexa\//.test(path)
+
+/** Changed paths in `git status --porcelain` output, hexa's own state left out. */
+export function workCount(porcelain: string): number {
+  return porcelain
+    .split('\n')
+    .filter(l => l.length > 3)
+    .map(l => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, ''))
+    .filter(p => !isHexaState(p)).length
+}
+
+/**
+ * What CI says about one commit, from `gh run list --commit <sha> --json name,status,conclusion,url`
+ * and, for a run that failed, its jobs. `null` when gh gave nothing (not installed, not signed in).
+ */
+export function parseCi(sha: string, runs: J, jobs: Record<string, J>): Ci | null {
+  if (!Array.isArray(runs)) return null
+  const items = runs.map((r: J) => {
+    const failed = (jobs[str(r.url)]?.jobs ?? [])
+      .filter((j: J) => j.conclusion === 'failure')
+      .map((j: J) => `${str(j.name)}${(j.steps ?? []).find((x: J) => x.conclusion === 'failure') ? `: ${str((j.steps ?? []).find((x: J) => x.conclusion === 'failure').name)}` : ''}`)
+    const running = (jobs[str(r.url)]?.jobs ?? []).filter((j: J) => j.status !== 'completed').map((j: J) => str(j.name))
+    return { name: str(r.name), status: str(r.status), conclusion: str(r.conclusion ?? ''), url: str(r.url), failed, running }
+  })
+  const state: Ci['state'] = !items.length
+    ? 'none'
+    : items.some(i => i.conclusion === 'failure' || i.failed.length)
+      ? 'failing'
+      : items.some(i => i.status !== 'completed')
+        ? 'running'
+        : items.every(i => ['success', 'skipped', 'neutral'].includes(i.conclusion))
+          ? 'passing'
+          : 'failing'
+  return { sha, state, runs: items }
 }
 
 /** ADR and spec ids whose uncommitted change records an acceptance, from `git diff -U0`. */
@@ -507,6 +545,31 @@ async function workState($: J, project: string, adr: string): Promise<WorkState 
   return { adr, title, status, spec, scenarios, sealed }
 }
 
+/** CI for the commit last pushed, kept until every run on it has finished: gh reaches the network. */
+let ciCache: { sha: string; ci: Ci | null; at: number } | null = null
+const CI_EVERY_MS = 60_000
+
+async function readCi($: J): Promise<Ci | null> {
+  const up = await run($, ['git', '--no-optional-locks', 'rev-parse', '@{u}'])
+  const sha = up?.exitCode === 0 ? up.stdout.trim() : ''
+  if (!sha) return null
+  const nowMs = (await $.clock.now()) * 1000
+  if (ciCache && ciCache.sha === sha && (ciCache.ci?.state === 'passing' || ciCache.ci?.state === 'failing' && !ciCache.ci.runs.some(r => r.status !== 'completed') || nowMs - ciCache.at < CI_EVERY_MS))
+    return ciCache.ci
+  const r = await run($, ['gh', 'run', 'list', '--commit', sha, '--json', 'name,status,conclusion,url,databaseId'], undefined, 30_000)
+  const runs = r?.exitCode === 0 ? json(r) : null
+  const jobs: Record<string, J> = {}
+  if (Array.isArray(runs))
+    for (const x of runs) {
+      if (x.conclusion === 'success') continue
+      const j = await run($, ['gh', 'run', 'view', String(x.databaseId), '--json', 'jobs'], undefined, 30_000)
+      if (j?.exitCode === 0) jobs[str(x.url)] = json(j)
+    }
+  const ci = parseCi(sha.slice(0, 7), runs, jobs)
+  ciCache = { sha, ci, at: nowMs }
+  return ci
+}
+
 async function gather($: J): Promise<Snapshot> {
   const [statusR, boardR, wtR, psR, featR, finR] = await Promise.all([
     run($, ['hexa', 'status', '--json']),
@@ -540,7 +603,7 @@ async function gather($: J): Promise<Snapshot> {
         ...w,
         behind: m ? Number(m[0]) : null,
         ahead: m ? Number(m[1]) : null,
-        dirty: dirty?.exitCode === 0 ? dirty.stdout.split('\n').filter(Boolean).length : null,
+        dirty: dirty?.exitCode === 0 ? workCount(dirty.stdout) : null,
       }
     }),
   )
@@ -564,12 +627,14 @@ async function gather($: J): Promise<Snapshot> {
   const amends = tree ? pendingAmends(sealedFiles, [...tree.staged, ...tree.unstaged]) : []
 
   const work = await workState($, st.project, st.loop?.adr ?? '')
+  const ci = await readCi($)
 
   return {
     at: await $.clock.now(),
     person,
     tree,
     work,
+    ci,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1389,7 +1454,7 @@ export function worktreeNote(w: Worktree, base: string): { text: string; tone: '
 
 /** What each drift hexa adr board reports means, for the person. */
 const DRIFT: Record<string, string> = {
-  'status-behind-evidence': 'built by its evidence, but its status still says otherwise: hexa adr complete closes it',
+  'status-behind-evidence': 'work is built from it, but its status has not caught up: if it is still Proposed, it needs your acceptance; if every part is built, hexa adr complete closes it',
 }
 
 /**
@@ -1706,7 +1771,10 @@ export const register: Register = on => {
             <Text wrap="truncate-end">
               <Text bold>{g.branch}</Text>
               <Text dimColor>{` @ ${g.head}`}</Text>
-              {g.dirty ? <Text color="warning">{` · ${g.dirty} uncommitted`}</Text> : <Text color="success"> · clean</Text>}
+              {(() => {
+                const n = s.worktrees.find(w => w.isMain)?.dirty ?? g.dirty
+                return n ? <Text color="warning">{` · ${n} uncommitted`}</Text> : <Text color="success"> · clean</Text>
+              })()}
               {g.upstream && (g.ahead || g.behind) ? (
                 <Text dimColor>
                   {` · ${[g.ahead ? `${g.ahead} to push` : '', g.behind ? `${g.behind} to pull` : ''].filter(Boolean).join(', ')}`}
@@ -1925,6 +1993,30 @@ export const register: Register = on => {
                 {t.leases.length > 0 && <Text dimColor wrap="truncate-end">{`   holds ${t.leases.join(', ')}`}</Text>}
               </Box>
             ))}
+          </Section>
+
+          <Section
+            title="CI"
+            about="GitHub's checks on the commit last pushed; the pane reads them with gh."
+            note={!s.ci ? 'unavailable' : s.ci.state === 'none' ? `nothing ran on ${s.ci.sha}` : `${s.ci.state} on ${s.ci.sha}`}
+          >
+            {!s.ci && <Text dimColor wrap="wrap">gh gave nothing: install it and run gh auth login, or there is no upstream to push to.</Text>}
+            {s.ci?.runs.map(r => (
+              <Box flexDirection="column">
+                <Text wrap="truncate-end">
+                  <Text color={r.conclusion === 'success' ? 'success' : r.failed.length || r.conclusion === 'failure' ? 'error' : 'suggestion'}>
+                    {r.conclusion === 'success' ? '✓ ' : r.failed.length || r.conclusion === 'failure' ? '✗ ' : '● '}
+                  </Text>
+                  <Text bold>{r.name}</Text>
+                  <Text dimColor>{`  ${r.status === 'completed' ? r.conclusion : 'running'}`}</Text>
+                </Text>
+                {r.failed.map(f => <Text color="error" wrap="truncate-end">{`   failed: ${f}`}</Text>)}
+                {r.running.length > 0 && <Text dimColor wrap="truncate-end">{`   still running: ${r.running.join(', ')}`}</Text>}
+              </Box>
+            ))}
+            {s.ci?.state === 'failing' && (
+              <Text dimColor wrap="wrap">Ask Claude to fix it from the failing job, then push again.</Text>
+            )}
           </Section>
 
           {s.tree && (

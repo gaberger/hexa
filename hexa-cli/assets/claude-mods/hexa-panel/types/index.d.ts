@@ -97,7 +97,12 @@ export type Snapshot = {
   tree: TreeReport | null
   /** How far the loop's ADR has come through the pipeline, read from its files. */
   work: WorkState | null
+  /** GitHub's checks on the commit last pushed (null: gh gave nothing). */
+  ci?: Ci | null
 }
+
+export type CiRun = { name: string; status: string; conclusion: string; url: string; failed: string[]; running: string[] }
+export type Ci = { sha: string; state: 'passing' | 'failing' | 'running' | 'none'; runs: CiRun[] }
 
 /** The loop's ADR as its files record it. */
 export type WorkState = {
