@@ -84,3 +84,44 @@ fn main_and_unknown_branches_are_refused() {
     }
     assert!(has_branch(&repo, "main"));
 }
+
+/// `--discard` drops a branch whose commits are not on main: a superseded
+/// branch (an agent's or the supervisor's) has no other way out but a merge.
+/// The copy on the remote main tracks goes too, or the next fetch brings it
+/// back, and the output names the commit so it can be restored.
+#[test]
+fn discard_drops_a_branch_with_commits_not_on_main_here_and_on_the_remote() {
+    let (root, repo, wt) = repo_with_worktree("supervise/x");
+    let bare = root.path().join("remote.git");
+    git(root.path(), &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "github", bare.to_str().unwrap()]);
+    git(&repo, &["push", "-q", "-u", "github", "main"]);
+    std::fs::write(wt.join("c.txt"), "c\n").unwrap();
+    git(&wt, &["add", "c.txt"]);
+    git(&wt, &["commit", "-q", "-m", "c"]);
+    let head = git(&wt, &["rev-parse", "--short", "HEAD"]);
+    git(&wt, &["push", "-q", "github", "supervise/x"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_hexa"))
+        .args(["dev", "worktree", "remove", "supervise/x", "--discard"])
+        .current_dir(&repo)
+        .env("HEXA_OUTPUT", "text")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!wt.exists() && !has_branch(&repo, "supervise/x"), "gone here: {}", text(&out));
+    assert!(git(&bare, &["branch", "--list", "supervise/x"]).is_empty(), "gone on the remote: {}", text(&out));
+    assert!(text(&out).contains(&head), "it names the commit to restore: {}", text(&out));
+}
+
+/// `--discard` still never drops uncommitted files.
+#[test]
+fn discard_still_refuses_uncommitted_files() {
+    let (_root, repo, wt) = repo_with_worktree("agent/dirty2");
+    std::fs::write(wt.join("b.txt"), "unsaved\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_hexa"))
+        .args(["dev", "worktree", "remove", "agent/dirty2", "--discard"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && wt.join("b.txt").exists(), "{}", text(&out));
+}
