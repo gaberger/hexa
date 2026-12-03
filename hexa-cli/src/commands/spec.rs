@@ -10,7 +10,11 @@ use crate::fmt::{status_badge, truncate, HexTable};
 #[derive(Subcommand)]
 pub enum SpecAction {
     /// List all behavioral specs in docs/specs/
-    List,
+    List {
+        /// One JSON array: each spec's ADR, feature, scenario count, and whether its acceptance holds (`none`, `holds`, `stale`)
+        #[arg(long)]
+        json: bool,
+    },
     /// Show all scenarios for a feature spec
     Show {
         /// Feature name (e.g. declarative-swarm-agents) or partial match
@@ -171,7 +175,7 @@ pub enum SpecAction {
 
 pub async fn run(action: SpecAction) -> anyhow::Result<()> {
     match action {
-        SpecAction::List => list().await,
+        SpecAction::List { json } => if json { list_json() } else { list().await },
         SpecAction::Show { feature, check } => show(&feature, check).await,
         SpecAction::Workplan { feature } => workplan(&feature).await,
         SpecAction::Draft { adr, model, force, dry_run } => {
@@ -355,6 +359,34 @@ struct WorkplanLinkRow {
 }
 
 // ── Commands ─────────────────────────────────────────────────────────────────
+
+/// Each spec with its acceptance: `none` (never accepted), `holds`, or
+/// `stale` (changed since it was accepted, so it needs accepting again).
+fn list_json() -> anyhow::Result<()> {
+    use hexa_core::ports::spec::Spec;
+    let mut out = Vec::new();
+    if let Some(dir) = find_specs_dir() {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        paths.sort();
+        for p in paths {
+            let Ok(spec) = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Spec>(&t).map_err(|e| e.to_string())) else { continue };
+            let acceptance = match (&spec.accepted, hexa_exec::spec_author::acceptance_holds(&spec)) {
+                (None, _) => "none",
+                (Some(_), Ok(())) => "holds",
+                (Some(_), Err(_)) => "stale",
+            };
+            out.push(serde_json::json!({
+                "adr": spec.adr,
+                "feature": spec.feature,
+                "scenarios": spec.specs.len(),
+                "acceptance": acceptance,
+                "accepted_by": spec.accepted.as_ref().map(|a| a.by.clone()),
+            }));
+        }
+    }
+    println!("{}", serde_json::to_string(&out)?);
+    Ok(())
+}
 
 async fn list() -> anyhow::Result<()> {
     println!("{} Behavioral Specs", "\u{2b21}".cyan());

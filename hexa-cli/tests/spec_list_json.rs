@@ -29,28 +29,41 @@ fn each_spec_says_whether_its_acceptance_holds() {
     assert!(Command::new("git").args(["init", "-q"]).current_dir(d).status().unwrap().success());
     let spec = |id: &str| {
         serde_json::json!({"adr": id, "feature": "f", "description": "d", "specs": [
-            {"id": "S01", "decision": ["§1"], "kind": "example", "description": "x", "given": "g", "when": "w", "then": "t"}
+            {"id": "S01", "decision": ["§1"], "kind": "example", "description": "x", "given": "g", "when": "w", "then": "t"},
+            {"id": "S02", "decision": ["§1"], "kind": "negative", "description": "y", "given": "g", "when": "w", "then": "u"}
         ]})
     };
-    for id in ["ADR-1", "ADR-2", "ADR-3"] {
+    std::fs::create_dir_all(d.join("docs/adrs")).unwrap();
+    std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    // Ids are assembled at run time: a literal id would claim a decision exists.
+    let (a1, a2, a3) = (format!("ADR-{}", 2701010001u64), format!("ADR-{}", 2701010002u64), format!("ADR-{}", 2701010003u64));
+    for id in [&a1, &a2, &a3] {
         std::fs::write(d.join(format!("docs/specs/{id}.json")), spec(id).to_string()).unwrap();
+        std::fs::write(
+            d.join(format!("docs/adrs/{id}-x.md")),
+            format!("# {id}: X\n\n**Status:** Accepted\n**Date:** 2026-12-03\n\n## Decision\n\n1. **It holds.** Always.\n"),
+        )
+        .unwrap();
     }
-    for id in ["ADR-2", "ADR-3"] {
-        let o = Command::new(env!("CARGO_BIN_EXE_hexa")).args(["spec", "accept", id, "--by", "Gary"]).current_dir(d).env("HOME", d.join("home")).output().unwrap();
+    let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(d).status().unwrap().success());
+    git(&["-c", "user.name=p", "-c", "user.email=p@e", "add", "-A"]);
+    git(&["-c", "user.name=p", "-c", "user.email=p@e", "commit", "-qm", "seed"]);
+    for id in [&a2, &a3] {
+        let o = Command::new(env!("CARGO_BIN_EXE_hexa")).args(["spec", "accept", id.as_str(), "--by", "Gary"]).current_dir(d).env("HOME", d.join("home")).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
     // ADR-3 changes after its acceptance.
-    let p = d.join("docs/specs/ADR-3.json");
+    let p = d.join(format!("docs/specs/{a3}.json"));
     let mut j: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
     j["specs"][0]["then"] = "something else".into();
     std::fs::write(&p, j.to_string()).unwrap();
 
     let got = list(d);
     let state = |id: &str| got.iter().find(|s| s["adr"] == id).map(|s| s["acceptance"].clone()).unwrap_or_else(|| panic!("{id} in {got:?}"));
-    assert_eq!(state("ADR-1"), "none");
-    assert_eq!(state("ADR-2"), "holds");
-    assert_eq!(state("ADR-3"), "stale");
-    let s3 = got.iter().find(|s| s["adr"] == "ADR-3").unwrap();
+    assert_eq!(state(&a1), "none");
+    assert_eq!(state(&a2), "holds");
+    assert_eq!(state(&a3), "stale");
+    let s3 = got.iter().find(|s| s["adr"] == a3.as_str()).unwrap();
     assert_eq!(s3["accepted_by"], "Gary");
-    assert_eq!(s3["scenarios"], 1);
+    assert_eq!(s3["scenarios"], 2);
 }
