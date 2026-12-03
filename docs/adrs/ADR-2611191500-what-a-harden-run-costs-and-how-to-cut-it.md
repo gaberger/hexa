@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 > 2026-12-03 Accepted: Reviewed and approved (by Gary via other, recorded by Gary)
+**Built:** §1 only, on 2026-12-03 at `8b6a2c5`: `cargo test -p hexa-exec --lib frontier::tests::a_claude_past_its_timeout_is_killed_not_abandoned` passes; that is this ADR's gate, and it covers §1 alone. §2-§5 are proposals and are not built; the spec's scenarios for them (S03-S14) have no tests yet.
 **Date:** 2026-11-19
 **Drivers:** Strata's telemetry (`strata-tools/telemetry/run4.json`, the week to 2026-11-19) puts `hexa.inference_by_source.harden` at 258 calls and $89.51, out of $95.72 for all of hexa's inference. That is 94% of the spend on one verb.
 
