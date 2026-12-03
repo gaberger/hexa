@@ -629,6 +629,25 @@ async function pendingSpecs($: J, project: string): Promise<Pending[]> {
 let person = ''
 
 /** The loop's ADR and its spec, as their files say: the guide's facts. */
+/** A spec file's state. Sealed once a file is sealed and a red commit is
+ *  recorded: on the spec (older records) or on its scenarios (`spec red`). */
+export function specState(j: J): { spec: WorkState['spec']; scenarios: number; sealed: string[]; pending: number } {
+  const specs: J[] = Array.isArray(j?.specs) ? j.specs : []
+  const sealed = sealedOf(j?.sealed)
+  const red = !!j?.red || specs.some(x => x && typeof x.red === 'string' && x.red)
+  return {
+    spec: !j?.accepted ? 'draft' : sealed.length && red ? 'sealed' : 'accepted',
+    scenarios: specs.length,
+    sealed,
+    pending: specs.filter(x => x && !x.test).length,
+  }
+}
+
+/** The crate a gate tests: its first `cargo test -p <crate>` (or `--package`). */
+export function crateOfGate(gate: string): string | null {
+  return gate.match(/cargo\s+test\b[^|;&]*?(?:-p|--package)[\s=]+([A-Za-z0-9_-]+)/)?.[1] ?? null
+}
+
 async function workState($: J, project: string, adr: string): Promise<WorkState | null> {
   if (!project || !/^ADR-\S+$/.test(adr)) return null
   let title = adr
@@ -647,15 +666,14 @@ async function workState($: J, project: string, adr: string): Promise<WorkState 
   let spec: WorkState['spec'] = 'none'
   let scenarios = 0
   let sealed: string[] = []
+  let pending = 0
   try {
     const j = JSON.parse(await $.fs.read(`${project}/docs/specs/${adr}.json`))
-    scenarios = Array.isArray(j.specs) ? j.specs.length : 0
-    sealed = sealedOf(j.sealed)
-    spec = !j.accepted ? 'draft' : sealed.length && j.red ? 'sealed' : 'accepted'
+    ;({ spec, scenarios, sealed, pending } = specState(j))
   } catch {
     // No spec yet.
   }
-  return { adr, title, status, spec, scenarios, sealed }
+  return { adr, title, status, spec, scenarios, sealed, pending }
 }
 
 /** CI for the commit last pushed, kept until every run on it has finished: gh reaches the network. */
@@ -1639,13 +1657,31 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
       {
         label: 'Seal failing tests',
         who: 'agent',
-        done: w.spec === 'sealed',
-        now: {
-          text: 'Generate one test per scenario. Every one must fail now, before the code exists.',
-          why: 'A test that passes before the code is written proves nothing. Once sealed, no one edits them.',
-          who: 'agent',
-          action: { kind: 'copy', label: 'Copy the command', cmd: `hexa spec tests ${w.adr} --crate <crate dir>` },
-        },
+        done: w.spec === 'sealed' && !w.pending,
+        now:
+          w.spec === 'sealed' && w.pending
+            ? {
+                // Some are sealed already: `spec tests` would replace that file, so the rest are written apart.
+                text: `${w.pending} of ${w.scenarios} scenarios have no test yet. Write them in a new test file from those scenarios only, commit them failing, then bind and seal them.`,
+                why: '`hexa spec tests` regenerates the sealed file, which is a new seal: the tests already sealed stay as they are.',
+                who: 'agent',
+                action: {
+                  kind: 'ask',
+                  label: 'Ask Claude to write them',
+                  text: `${w.adr} has ${w.pending} scenarios with no test. Write them by hand in a new test file from the accepted scenarios only, commit them red with \`hexa do gate --expect-red\`, bind them with \`hexa spec red\`, and seal with \`hexa spec seal\`. Do not regenerate the sealed file.`,
+                },
+              }
+            : (() => {
+                const krate = crateOfGate(s.loop?.gate ?? '')
+                return {
+                  text: 'Generate one test per scenario. Every one must fail now, before the code exists.',
+                  why: 'A test that passes before the code is written proves nothing. Once sealed, no one edits them.',
+                  who: 'agent' as const,
+                  action: krate
+                    ? { kind: 'run' as const, label: 'Generate the tests', argv: ['hexa', 'spec', 'tests', w.adr, '--crate', krate] }
+                    : { kind: 'copy' as const, label: 'Copy the command', cmd: `hexa spec tests ${w.adr} --crate <crate>` },
+                }
+              })(),
       },
       {
         label: 'Build to the tests',
@@ -2302,6 +2338,8 @@ export const register: Register = on => {
                       <Button key="guide-act" label={a.label} variant="primary" onPress={() => (a.doc === 'adr' ? openAdr($, a.id) : openSpec($, a.id))} />
                     ) : a.kind === 'tab' ? (
                       <Button key="guide-act" label={a.label} variant="primary" onPress={() => openTab($, a.tab)} />
+                    ) : a.kind === 'ask' ? (
+                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => askClaudeText($, a.text)} />
                     ) : (
                       <Box flexDirection="row" gap={1}>
                         <Button key="guide-ask" label="Ask Claude to run it" variant="primary" onPress={() => askClaude($, splitArgs(a.cmd))} />

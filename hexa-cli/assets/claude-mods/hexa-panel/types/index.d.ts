@@ -184,6 +184,8 @@ export type WorkState = {
   spec: 'none' | 'draft' | 'accepted' | 'sealed'
   scenarios: number
   sealed: string[]
+  /** Scenarios with no test bound yet; a sealed spec can still have some. */
+  pending?: number
 }
 
 /** One step of the pipeline, and whose it is. */
@@ -195,6 +197,8 @@ export type GuideAction =
   | { kind: 'open'; label: string; doc: 'adr' | 'spec'; id: string }
   | { kind: 'tab'; label: string; tab: Tab }
   | { kind: 'copy'; label: string; cmd: string }
+  /** Work Claude does from a request in words: no single command does it. */
+  | { kind: 'ask'; label: string; text: string }
 
 /** Where the work stands and the one thing to do now, in plain words. */
 /** One thing hexa says is open, with whose it is and what deals with it. */

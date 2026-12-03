@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, parseRelease, releasedPath, homePath, acceptTarget, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, specState, crateOfGate, parseRelease, releasedPath, homePath, acceptTarget, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -572,7 +572,7 @@ test('the guide walks the pipeline: each step names whose it is and why', () => 
 
   const accepted = at(WORK())
   expect(accepted.now.who).toBe('agent')
-  expect(accepted.now.action).toEqual({ kind: 'copy', label: 'Copy the command', cmd: 'hexa spec tests ADR-7 --crate <crate dir>' })
+  expect(accepted.now.action).toEqual({ kind: 'copy', label: 'Copy the command', cmd: 'hexa spec tests ADR-7 --crate <crate>' })
 
   const sealed = at(WORK({ spec: 'sealed', sealed: ['t.rs'] }))
   expect(sealed.now.action).toEqual({ kind: 'run', label: 'Check the tests', argv: ['hexa', 'spec', 'verify', 'ADR-7'] })
@@ -982,4 +982,34 @@ test('the ADR file a scope or defer wrote is read from what hexa printed', () =>
   expect(releasedPath('✓ ADR-1 is in release 26.12.2 (docs/adrs/ADR-1-x.md)\n')).toBe('docs/adrs/ADR-1-x.md')
   expect(releasedPath('✓ ADR-1 moved from release 26.12.2 to 26.12.3 (docs/adrs/ADR-1-x.md)')).toBe('docs/adrs/ADR-1-x.md')
   expect(releasedPath('nothing')).toBeNull()
+})
+
+test('a spec whose scenarios record their red commit is sealed, and its scenarios with no test are counted', () => {
+  const j = {
+    accepted: { by: 'G' },
+    sealed: ['hexa-cli/tests/adr_1_spec.rs'],
+    specs: [{ id: 'S01', test: 'a::b', red: 'abc' }, { id: 'S02', test: null, red: null }],
+  }
+  expect(specState(j)).toEqual({ spec: 'sealed', scenarios: 2, sealed: ['hexa-cli/tests/adr_1_spec.rs'], pending: 1 })
+  expect(specState({ ...j, specs: [{ id: 'S01' }] }).spec).toBe('accepted')
+  expect(specState({ ...j, red: 'abc', specs: [] }).spec).toBe('sealed')
+  expect(specState({ specs: [] }).spec).toBe('draft')
+})
+
+test('a gate names the crate its tests go in', () => {
+  expect(crateOfGate('cargo test -p hexa-cli --test adr_1')).toBe('hexa-cli')
+  expect(crateOfGate('cargo test --package hexa-core')).toBe('hexa-core')
+  expect(crateOfGate('npm test')).toBeNull()
+})
+
+test('a sealed spec with scenarios left asks for them by hand, never a regeneration with a placeholder', () => {
+  const g = guide({ ...SNAP, tree: null, work: WORK({ spec: 'sealed', sealed: ['t.rs'], pending: 4, scenarios: 24 }) })
+  expect(g.now.text).toContain('4 of 24')
+  expect(g.now.action?.kind).toBe('ask')
+  const fresh = guide({ ...SNAP, tree: null, work: WORK(), loop: { ...(SNAP as any).loop, gate: 'cargo test -p hexa-cli' } })
+  const a = fresh.now.action as any
+  expect(a.kind).toBe('run')
+  expect(a.argv).toEqual(['hexa', 'spec', 'tests', 'ADR-7', '--crate', 'hexa-cli'])
+  const none = guide({ ...SNAP, tree: null, work: WORK(), loop: null }).now.action as any
+  if (none?.kind === 'copy') expect(none.cmd).not.toContain('<crate dir>')
 })
