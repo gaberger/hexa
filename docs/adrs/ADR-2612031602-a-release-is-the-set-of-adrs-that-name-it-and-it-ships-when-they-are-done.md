@@ -3,6 +3,8 @@
 **Status:** Accepted
 > 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-03
+**Release:** 26.12.2
+> 2026-12-03 Scoped to 26.12.2 by Gary, in the hexa panel ("Scope 26.12.2 as proposed").
 **Drivers:** On 2026-12-03 the operator asked "how do we finish hexa", then: "we need to decide what ADRs belong to which release so we have some stopping point; this has to be built into hexa framework". Earlier the same day: "Why are we creating new ADRs when we haven't finished the ones we have?" At the time, 13 accepted ADRs were unbuilt or part-built, none was tied to a release, and v26.12.0 and v26.12.1 were cut with no record of what either was meant to hold.
 
 ## Context
