@@ -1,6 +1,7 @@
 # ADR-2612030826: Setup also installs the hexa-panel mod, which opens itself only in a hexa project
 
-**Status:** Accepted
+**Status:** Completed
+> 2026-12-03 Completed: landed on main at 2b644c5; gate `cargo test -p hexa-cli --test adr_2610301129_spec` passed (hexa loop stage done)
 > 2026-12-03 Accepted: Reviewed and approved (by Gary via other, recorded by Gary)
 **Date:** 2026-12-03
 **Built:** §1-§3 on 2026-12-03 at `07feeb4`: `hexa spec verify ADR-2612030826` 9 of 9 (§1-§2 in `hexa-cli/tests/adr_2612030826_spec.rs`, red at `c7bd17c` and rewritten through `hexa spec amend` at `edb236a`; §3 in the pane's own `tests/adr_2612030826.test.tsx`, red at `5744b8e`, run one test at a time by `scripts/test-mod-one.sh`). §3's tests need the `claude` binary, so they run on a machine with Claude Code, not in CI.
