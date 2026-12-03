@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, svAction, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -895,4 +895,13 @@ test('each item the supervisor hands the person has a way to act on it from the 
   } finally {
     await ui.unmount()
   }
+})
+
+test('a suggested command with a placeholder is never run as it stands; Claude is asked to fill it in', () => {
+  expect(hasPlaceholder(['hexa', 'spec', 'tests', 'ADR-7', '--crate', '<dir>'])).toBe(true)
+  // The shape that reached hexa: a placeholder with a space, split in two.
+  expect(hasPlaceholder(['hexa', 'spec', 'tests', 'ADR-7', '--crate', '<crate', 'dir>'])).toBe(true)
+  expect(hasPlaceholder(['hexa', 'spec', 'tests', 'ADR-7', '--crate', 'hexa-cli'])).toBe(false)
+  expect(hasPlaceholder(['hexa', 'loop', 'gate', 'cargo test 2>&1 | head'])).toBe(false)
+  expect(fillInText(['hexa', 'spec', 'tests', 'ADR-7', '--crate', '<dir>'])).toMatch(/hexa spec tests ADR-7 --crate .<dir>.*placeholder to fill in/)
 })

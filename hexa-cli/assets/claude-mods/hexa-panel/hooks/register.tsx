@@ -1208,6 +1208,18 @@ export function svAction(x: { adr: string; why: string; next: string }): { kind:
   }
 }
 
+/** Whether a command still holds a placeholder for someone to fill in, such as
+ *  `--crate <dir>`: run as it stands, its words reach hexa as `'<dir>'`, or
+ *  split as `'<crate' 'dir>'`. Such a command is never run; Claude fills it in. */
+export function hasPlaceholder(argv: string[]): boolean {
+  return /<[^<>]+>/.test(argv.join(' ')) || argv.some(a => a.startsWith('<') || a.endsWith('>'))
+}
+
+/** What Claude is asked when a suggested command holds a placeholder. */
+export function fillInText(argv: string[]): string {
+  return `hexa suggests \`${joinArgs(argv)}\`, which has a placeholder to fill in. Work out the right value from this project, run it, and tell me what it did.`
+}
+
 /** Hand Claude a request in words, as the person's own message. */
 async function askClaudeText($: J, text: string) {
   await setView($, { confirm: null, tab: 'overview' })
@@ -1785,6 +1797,9 @@ export const register: Register = on => {
     const guideOffersNext =
       !!s.next?.command && topGuide.now.action?.kind === 'run' && joinArgs(topGuide.now.action.argv) === joinArgs(splitArgs(s.next.command))
     const RunAction = (p: { k: string; label: string; argv: string[]; hotkey?: string; variant?: 'primary' | 'secondary'; plain?: boolean; dimColor?: boolean; inClaude?: boolean }) => {
+      if (hasPlaceholder(p.argv)) {
+        return <Button key={p.k} label={`${p.label} (ask Claude)`} hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => askClaudeText($, fillInText(p.argv))} />
+      }
       const why = blockedReason(p.argv, s, rn.refusals ?? [], nowMs)
       return why ? (
         <Text dimColor wrap="wrap">{`⊘ ${p.label}: ${why}`}</Text>
