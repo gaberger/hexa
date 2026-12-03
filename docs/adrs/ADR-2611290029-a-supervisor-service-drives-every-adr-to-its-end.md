@@ -239,17 +239,9 @@ The `agent` class: `hexa do run`, `hexa build` and `hexa harden` from the superv
 
 **Built:** red `d37894d`, green `ca74c0f` (PR #97); `hexa-cli/tests/adr_2611290029_spec.rs` passes 62 of 62 on 2026-12-01; S14, S20 to S24 and S47 to S60 cover this phase. Its step is `hexa do run`; `hexa build` and `hexa harden` are not steps yet.
 
-### S5. Drive its pull requests
+### S5 and S6: moved
 
-Forge reads and wakes, red CI and change requests as `agent` items.
-
-Partly built: it reads its pull requests, merges its own green ones (S26, S27, S38) and reports red CI and change requests (S25). Fixing red CI and answering change requests are not built.
-
-### S6. Managed mode and launchd
-
-Decision 10, once ADR-2610281500 is accepted, and the launchd agent of decision 7.
-
-Partly built: managed mode passes S53 to S55. The launchd agent is not built and is not in the spec.
+On 2026-12-03, at the operator's choice ("Split and close"), phases S5 (driving its pull requests) and S6 (managed mode and launchd) moved to ADR-2612031807, which is Proposed. This ADR is S1 to S4, all built.
 
 ## Features
 

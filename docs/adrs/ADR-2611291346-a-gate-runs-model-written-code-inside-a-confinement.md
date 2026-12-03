@@ -80,9 +80,9 @@ Decisions 1, 2, 4 and 5 with the `none` adapter: the port, `confinement.rs` in `
 
 Decision 3's `landlock` adapter, `auto`, and decision 9's change of default.
 
-### S3. The supervisor and the eval
+### S3: moved
 
-Decisions 6 and 7: the eval and bench run confined, and the supervisor's dispatch and merge guards.
+On 2026-12-03, at the operator's choice ("Split and close"), phase S3 (the supervisor and the eval) moved to ADR-2612031808, which is Proposed. This ADR is S1, S2 and S4, all built.
 
 ### S4. Heavier and other platforms
 
