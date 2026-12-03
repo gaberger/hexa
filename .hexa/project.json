@@ -159,7 +159,7 @@
     "write_allow": ["~/.npm"]
   },
   "supervise": {
-    "mode": "report",
+    "mode": "dispatch",
     "push": true,
     "open_pr": true,
     "max_dispatch_per_wake": 1,
