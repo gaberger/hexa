@@ -1034,7 +1034,7 @@ async function startRun($: J, argv: string[]) {
     let code: number | null = null
     try {
       await learnSession($)
-      const stream = $.process.spawn({ argv, cwd: s?.project || undefined, env: hostEnv })
+      const stream = $.process.spawn({ argv, cwd: s?.project || undefined, env: { ...hostEnv, HEXA_OUTPUT: 'text' } })
       current = stream
       for await (const chunk of stream) {
         const parts = toLines(tail + chunk.text)
