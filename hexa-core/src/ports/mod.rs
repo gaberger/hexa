@@ -2,6 +2,7 @@
 // Where AG-UI events go (ADR-2611161830).
 pub mod agui;
 pub mod ask;
+pub mod release_scope;
 pub mod worktree_staleness;
 pub mod inference;
 // What an editing adapter may not touch (the domain's critical-path rule).
