@@ -1,4 +1,11 @@
 {
+  "accepted": {
+    "at": "2026-12-03T13:33:11.396250977+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "44024e76f343f14c2b22e1a6afe62856f48909889f6a02a08a3bb99d65d488c9",
+    "via": "other"
+  },
   "adr": "ADR-2612030826",
   "description": "Setup installs hexa-panel mod and it opens only in hexa projects",
   "feature": "hexa-panel installation and behavior",
