@@ -14,6 +14,7 @@ This section is written by hexa and kept current by `hexa refresh`. Every agent 
 
 - **The full gate:** not declared. Declare the command that proves the whole project as `gate.full` in `.hexa/project.json`.
 - **Tests run on this machine.** A project that builds elsewhere names its runner as `test.remote` in `.hexa/project.json` (a command template with `{commit}` and `{cmd}`).
+- **Test runners configured here** (`test.runners`): `.tsx`.
 
 ### Find your place
 
