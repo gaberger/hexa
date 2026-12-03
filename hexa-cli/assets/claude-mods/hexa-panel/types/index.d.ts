@@ -224,7 +224,7 @@ export type Verb = { verb: string; does: string; usage: string; writes: boolean 
 /** How much running a command changes. */
 export type Risk = { level: 'read' | 'local' | 'git' | 'outward' | 'blocked'; why: string; confirm: boolean }
 
-export type Confirm = { argv: string[]; risk: Risk; dryRun: boolean }
+export type Confirm = { argv: string[]; risk: Risk; dryRun: boolean; /** Confirmed, it goes to Claude in the chat, not to the Run tab. */ inClaude?: boolean }
 
 export type RunRecord = { cmd: string; code: number | null; at: number; secs: number }
 

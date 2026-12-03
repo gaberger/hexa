@@ -838,3 +838,25 @@ test('the footer names the hexa version and the commit it was built from', async
   expect(parseVersion('hexa 26.11.19')).toEqual({ version: '26.11.19', commit: null, dirty: false })
   expect(parseVersion('nope')).toBeNull()
 })
+
+test('Run it on the overview hands the command to Claude in the chat, not to the Run tab', async ($, on) => {
+  const spawned: string[] = []
+  const asked: string[] = []
+  engine(on, [], [], spawned)
+  on('prompt.submit', async (_$: any, e: any) => {
+    asked.push(e.text)
+    return { drop: 'test' } as any
+  })
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
+  try {
+    const key = (await ui.find({ type: 'Button', key: 'guide-act' } as any)) ? 'guide-act' : 'run-next-ov'
+    await ui.press({ key })
+    for (let i = 0; i < 10 && !asked.length; i++) await settle()
+    expect(asked.length).toBe(1)
+    expect(asked[0]).toMatch(/^Run `hexa .+` and tell me what it did\.$/)
+    expect(spawned.filter(c => !/--json|--version|^git /.test(c))).toEqual([])
+  } finally {
+    await ui.unmount()
+  }
+})

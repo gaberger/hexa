@@ -1195,16 +1195,29 @@ let current: J = null
 let stopped = false
 
 /** Asks first when the command changes anything; runs at once when it only reads. */
-async function requestRun($: J, argv: string[]) {
+/** Hand a hexa command to Claude in the chat: it runs there, in the terminal, and Claude reads what it prints. */
+async function askClaude($: J, argv: string[]) {
+  const cmd = joinArgs(argv)
+  await setView($, { confirm: null, tab: 'overview' })
+  try {
+    await $.prompt.submit({ text: `Run \`${cmd}\` and tell me what it did.`, asUser: true })
+    $.ui.toast(`Sent to Claude: ${cmd}`)
+  } catch {
+    $.ui.toast(`Claude could not take it: ${cmd}`)
+  }
+}
+
+async function requestRun($: J, argv: string[], inClaude = false) {
   const cat = await read($, catalog)
   const full = argv[0] === 'hexa' ? argv : ['hexa', ...argv]
   const blocked = blockedReason(full, await read($, snapshot), (await read($, runner)).refusals ?? [], await $.clock.now())
   const r = blocked ? { level: 'blocked' as const, why: blocked, confirm: false } : risk(argv, cat)
   if (r.level === 'blocked' || r.confirm) {
     const desc = cat.find(x => x.verb === full.slice(1, 3).join(' ')) ?? cat.find(x => x.verb === full[1])
-    await setView($, { confirm: { argv: full, risk: r, dryRun: !!desc?.dryRun && !full.includes('--dry-run') }, tab: 'run' })
+    await setView($, { confirm: { argv: full, risk: r, dryRun: !!desc?.dryRun && !full.includes('--dry-run'), inClaude }, tab: 'run' })
     return
   }
+  if (inClaude) return askClaude($, full)
   await setView($, { tab: 'run', confirm: null })
   await startRun($, full)
 }
@@ -1748,12 +1761,12 @@ export const register: Register = on => {
     const topGuide = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
     const guideOffersNext =
       !!s.next?.command && topGuide.now.action?.kind === 'run' && joinArgs(topGuide.now.action.argv) === joinArgs(splitArgs(s.next.command))
-    const RunAction = (p: { k: string; label: string; argv: string[]; hotkey?: string; variant?: 'primary' | 'secondary'; plain?: boolean; dimColor?: boolean }) => {
+    const RunAction = (p: { k: string; label: string; argv: string[]; hotkey?: string; variant?: 'primary' | 'secondary'; plain?: boolean; dimColor?: boolean; inClaude?: boolean }) => {
       const why = blockedReason(p.argv, s, rn.refusals ?? [], nowMs)
       return why ? (
         <Text dimColor wrap="wrap">{`⊘ ${p.label}: ${why}`}</Text>
       ) : (
-        <Button key={p.k} label={p.label} hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => requestRun($, p.argv)} />
+        <Button key={p.k} label={p.label} hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => requestRun($, p.argv, !!p.inClaude)} />
       )
     }
 
@@ -1995,7 +2008,7 @@ export const register: Register = on => {
                 {a && (
                   <Box flexDirection="row" gap={1} marginTop={1}>
                     {a.kind === 'run' ? (
-                      <RunAction k="guide-act" label={a.label} variant="primary" argv={a.argv} />
+                      <RunAction k="guide-act" label={a.label} variant="primary" argv={a.argv} inClaude />
                     ) : a.kind === 'open' ? (
                       <Button key="guide-act" label={a.label} variant="primary" onPress={() => (a.doc === 'adr' ? openAdr($, a.id) : openSpec($, a.id))} />
                     ) : a.kind === 'tab' ? (
@@ -2120,7 +2133,7 @@ export const register: Register = on => {
               <Text bold wrap="truncate-end">{s.next.command}</Text>
               <Text dimColor wrap="wrap">{tidyText(s.next.text.replace(/session [0-9a-f-]{36}/, 'the last session'), s.project)}</Text>
               <Box flexDirection="row" gap={1}>
-                <RunAction k="run-next-ov" label="Run it" hotkey="g" variant="primary" argv={splitArgs(s.next!.command)} />
+                <RunAction k="run-next-ov" label="Run it" hotkey="g" variant="primary" argv={splitArgs(s.next!.command)} inClaude />
                 <Button key="copy" label="copy" hotkey="c" plain dimColor onPress={(p: J) => copy($, s.next!.command, p.surface)} />
               </Box>
             </Box>
@@ -2399,9 +2412,9 @@ export const register: Register = on => {
               <Text dimColor wrap="wrap">{c.risk.why}</Text>
               <Box flexDirection="row" gap={1} marginTop={1}>
                 {c.risk.level !== 'blocked' && (
-                  <Button key="confirm-run" label="Run" variant="primary" onPress={() => startRun($, c.argv)} />
+                  <Button key="confirm-run" label={c.inClaude ? 'Send to Claude' : 'Run'} variant="primary" onPress={() => (c.inClaude ? askClaude($, c.argv) : startRun($, c.argv))} />
                 )}
-                {c.dryRun && (
+                {c.dryRun && !c.inClaude && (
                   <Button key="confirm-dry" label="Dry run first" onPress={() => startRun($, [...c.argv, '--dry-run'])} />
                 )}
                 <Button key="confirm-cancel" label="Cancel" onPress={() => setView($, { confirm: null })} />
