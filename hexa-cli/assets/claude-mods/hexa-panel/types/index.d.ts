@@ -99,6 +99,22 @@ export type Snapshot = {
   work: WorkState | null
   /** GitHub's checks on the commit last pushed (null: gh gave nothing). */
   ci?: Ci | null
+  /** hexa's supervisor: whether it runs, and its last pass (null: status gave nothing). */
+  supervisor?: Supervisor | null
+}
+
+export type Supervisor = {
+  running: boolean
+  pid: string | null
+  pass: number
+  at: string | null
+  trigger: string | null
+  spent: number | null
+  acted: number
+  errors: string[]
+  budgetAlert: boolean
+  forYou: { adr: string; why: string; next: string }[]
+  waiting: number
 }
 
 export type CiRun = { name: string; status: string; conclusion: string; url: string; failed: string[]; running: string[] }

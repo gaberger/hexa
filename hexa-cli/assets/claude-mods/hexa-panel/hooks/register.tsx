@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type {
+  Supervisor,
   Ci,
   Board,
   Detail,
@@ -263,6 +264,28 @@ export function parseCi(sha: string, runs: J, jobs: Record<string, J>): Ci | nul
           ? 'passing'
           : 'failing'
   return { sha, state, runs: items }
+}
+
+/** What `hexa supervise status --json` says: the service, and its last pass. `null` when it gave nothing. */
+export function parseSupervisor(j: J): Supervisor | null {
+  if (!j || typeof j !== 'object' || !j.service) return null
+  const last = j.last ?? null
+  const items: J[] = Array.isArray(last?.items) ? last.items : []
+  return {
+    running: j.service.running === true,
+    pid: j.service.pid ? str(j.service.pid) : null,
+    pass: num(j.pass) ?? 0,
+    at: last?.at ? str(last.at) : null,
+    trigger: last?.trigger ? str(last.trigger) : null,
+    spent: num(last?.spent_today_usd),
+    acted: Array.isArray(last?.actions) ? last.actions.length : 0,
+    errors: Array.isArray(last?.errors) ? last.errors.map((e: J) => (typeof e === 'string' ? e : str(e.message ?? e.why ?? JSON.stringify(e)))) : [],
+    budgetAlert: last?.budget_alert === true,
+    forYou: items
+      .filter(i => i.class === 'person')
+      .map(i => ({ adr: str(i.adr), why: str(i.why), next: str(i.action?.command ?? '') })),
+    waiting: items.filter(i => i.class === 'waiting').length,
+  }
 }
 
 /** ADR and spec ids whose uncommitted change records an acceptance, from `git diff -U0`. */
@@ -628,6 +651,8 @@ async function gather($: J): Promise<Snapshot> {
 
   const work = await workState($, st.project, st.loop?.adr ?? '')
   const ci = await readCi($)
+  const supR = await run($, ['hexa', 'supervise', 'status', '--json'])
+  const supervisor = supR?.exitCode === 0 ? parseSupervisor(json(supR)) : null
 
   return {
     at: await $.clock.now(),
@@ -635,6 +660,7 @@ async function gather($: J): Promise<Snapshot> {
     tree,
     work,
     ci,
+    supervisor,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1101,6 +1127,10 @@ export function risk(argvIn: readonly string[], verbs: readonly Verb[] = []): Ri
   if (v1 === 'self-update') return { level: 'outward', why: 'downloads and installs a new hexa binary', confirm: true }
   if (argv.includes('--dry-run')) return { level: 'read', why: 'a dry run: shows what it would do', confirm: false }
   const described = verbs.find(x => x.verb === v2) ?? verbs.find(x => x.verb === v1)
+  if (v2 === 'supervise wake') return { level: 'local', why: 'asks the running supervisor for a pass now', confirm: false }
+  if (v2 === 'supervise install')
+    return { level: 'local', why: 'installs and starts a systemd service in your account that drives every ADR; it can push, open pull requests and spend up to its daily budget', confirm: true }
+  if (v2 === 'supervise uninstall') return { level: 'local', why: 'stops the supervisor and takes its systemd service out; its record of past passes is kept', confirm: true }
   if (argv.slice(0, 3).join(' ') === 'dev worktree remove')
     return { level: 'git', why: `removes the worktree on ${argv[3] ?? 'that branch'} and its branch; hexa refuses, removing nothing, if it holds uncommitted files or commits not on main`, confirm: true }
   const git = GIT[v2] ?? GIT[v1]
@@ -2104,6 +2134,58 @@ export const register: Register = on => {
                 {t.leases.length > 0 && <Text dimColor wrap="truncate-end">{`   holds ${t.leases.join(', ')}`}</Text>}
               </Box>
             ))}
+          </Section>
+
+          <Section
+            title="Supervisor"
+            about="hexa's own agent (hexa supervise): it reads every ADR on each pass, does what its guards allow, and lists what needs a person."
+            note={!s.supervisor ? 'unavailable' : s.supervisor.running ? `running · pass ${s.supervisor.pass}` : 'off'}
+          >
+            {(() => {
+              const sv = s.supervisor
+              if (!sv) return <Text dimColor wrap="wrap">hexa supervise status gave nothing.</Text>
+              const shown = sv.forYou.slice(0, 6)
+              return (
+                <Box flexDirection="column">
+                  {!sv.running && (
+                    <Text dimColor wrap="wrap">Off: nothing drives the ADRs between your sessions. Starting it installs a systemd service in your account.</Text>
+                  )}
+                  {sv.at && (
+                    <Text dimColor wrap="truncate-end">
+                      {`last pass ${ago(Math.max(0, now - Date.parse(sv.at) / 1000))} ago${sv.trigger ? ` (${sv.trigger})` : ''} · acted on ${sv.acted}${sv.spent != null ? ` · $${sv.spent.toFixed(2)} spent today` : ''}`}
+                    </Text>
+                  )}
+                  {sv.budgetAlert && <Text color="warning">It is near its daily budget: it stops spending at the cap.</Text>}
+                  {sv.errors.map(e => <Text color="error" wrap="wrap">{`error: ${e}`}</Text>)}
+                  {sv.forYou.length > 0 && (
+                    <Box flexDirection="column" marginTop={1}>
+                      <Text bold color="permission">{`${sv.forYou.length} need${sv.forYou.length === 1 ? 's' : ''} you`}</Text>
+                      {shown.map(x => (
+                        <Box flexDirection="column">
+                          <Button key={`sv-${x.adr}-${x.why}`} plain onPress={() => openAdr($, x.adr)}>
+                            {x.adr}
+                            <Text dimColor>{`  ${x.why}`}</Text>
+                          </Button>
+                          {x.next && <Text dimColor wrap="truncate-end">{`    → ${x.next}`}</Text>}
+                        </Box>
+                      ))}
+                      {sv.forYou.length > shown.length && <Text dimColor>{`… and ${sv.forYou.length - shown.length} more: hexa supervise status lists them all`}</Text>}
+                    </Box>
+                  )}
+                  {sv.waiting > 0 && <Text dimColor>{`${sv.waiting} waiting on something else (a gate not run this pass, another step first)`}</Text>}
+                  <Box flexDirection="row" gap={1} marginTop={1}>
+                    {sv.running ? (
+                      <Box flexDirection="row" gap={1}>
+                        <RunAction k="sv-wake" label="run a pass now" plain argv={['hexa', 'supervise', 'wake']} />
+                        <RunAction k="sv-stop" label="stop it" plain dimColor argv={['hexa', 'supervise', 'uninstall']} />
+                      </Box>
+                    ) : (
+                      <RunAction k="sv-start" label="start it" variant="primary" argv={['hexa', 'supervise', 'install', '--enable']} />
+                    )}
+                  </Box>
+                </Box>
+              )
+            })()}
           </Section>
 
           <Section

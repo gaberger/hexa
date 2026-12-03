@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, parseSupervisor, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -66,6 +66,19 @@ const WT = 'worktree /p/hexa\nHEAD abc1234ffff\nbranch refs/heads/main\n\nworktr
 /** The agent/x worktree: how far it is from main, and its uncommitted files. A test sets them. */
 const AGENT_X = { revList: '180\t11\n', status: ' M a\n M b\n' }
 
+/** What hexa supervise status --json says; a test changes it. */
+const SUPERVISE: any = {
+  service: { running: true, pid: '42', state: 'running' },
+  pass: 4,
+  last: {
+    at: '1970-01-12T13:45:00Z', trigger: 'local change', spent_today_usd: 3.4066, actions: [], errors: [], budget_alert: false,
+    items: [
+      { adr: 'ADR-5', class: 'person', why: 'it records no gate', action: { kind: 'report', command: 'add a `## Gate` section to ADR-5' } },
+      { adr: 'ADR-6', class: 'waiting', why: 'its gate was not run this pass', action: { kind: 'report', command: '' } },
+    ],
+  },
+}
+
 /** Lets the pane's background run move on: a few turns of the promise queue. */
 const settle = async () => {
   for (let i = 0; i < 50; i++) await Promise.resolve()
@@ -80,6 +93,7 @@ function answer(argv: readonly string[], ran: string[]) {
   if (cmd === 'hexa adr board') return ok(JSON.stringify(BOARD))
   if (cmd === 'hexa adr features') return ok(JSON.stringify(FEATURES))
   if (cmd === 'hexa finish --json') return ok(JSON.stringify(FINISH))
+  if (cmd === 'hexa supervise status --json') return ok(JSON.stringify(SUPERVISE))
   if (cmd === 'git --no-optional-locks worktree list --porcelain') return ok(WT)
   if (cmd === 'git config hexa.person') return ok('Gary\n')
   if (cmd.startsWith('ps ')) return ok(PS.text)
@@ -785,4 +799,27 @@ test('a spec reads as Markdown: a section per decision, each scenario with Given
   expect(specMarkdown({ adr: 'x', accepted: { by: 'Gary', at: '2026-12-03T17:53:22Z' }, specs: [{ id: 'S1', decision: ['§1'], description: 'd', given: 'g', when: 'w', then: 't' }] }))
     .toContain('Accepted by Gary on 2026-12-03.')
   expect(specMarkdown({})).toBeNull()
+})
+
+test('the supervisor section says whether it runs, what its last pass did, and what needs you', async ($, on) => {
+  const spawned: string[] = []
+  engine(on, [], [], spawned)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
+  try {
+    expect(await ui.find({ type: 'Text', text: /running · pass 4/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /acted on 0 · \$3\.41 spent today/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^1 needs you$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /add a `## Gate` section to ADR-5/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^1 waiting on something else/ })).toBeDefined()
+    // A pass now runs at once; stopping it is confirmed first.
+    await ui.press({ key: 'sv-wake' })
+    await settle()
+    expect(spawned).toContain('hexa supervise wake')
+  } finally {
+    await ui.unmount()
+  }
+  const off = parseSupervisor({ service: { running: false, pid: null }, pass: 0, last: null })
+  expect(off).toMatchObject({ running: false, pass: 0, at: null, forYou: [], waiting: 0 })
+  expect(parseSupervisor({})).toBeNull()
 })
