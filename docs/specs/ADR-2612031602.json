@@ -9,6 +9,9 @@
   "adr": "ADR-2612031602",
   "description": "An ADR names its release in one header line, and a release is exactly the ADRs that name it.",
   "feature": "Release scope",
+  "sealed": {
+    "hexa-cli/tests/adr_2612031602_spec.rs": "fd50a094d7c02d4ece3435c66679660648de6da6402560accb7318ba0ac977fe"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +21,8 @@
       "given": "An ADR file with the header line `**Release:** 26.12.2`",
       "id": "S01",
       "kind": "example",
+      "red": "f0c4754",
+      "test": "hexa-cli/tests/adr_2612031602_spec.rs::s01_the_release_header_line_is_read",
       "then": "It returns `Some(Version { major: 26, minor: 12, patch: 2 })`",
       "when": "`hexa-core/src/domain/release_scope.rs` reads the ADR"
     },
@@ -29,6 +34,8 @@
       "given": "An ADR file with no `**Release:**` line",
       "id": "S02",
       "kind": "negative",
+      "red": "f0c4754",
+      "test": "hexa-cli/tests/adr_2612031602_spec.rs::s02_no_release_line_names_no_release",
       "then": "It returns `None`",
       "when": "`hexa-core/src/domain/release_scope.rs` reads the ADR"
     },
@@ -40,6 +47,8 @@
       "given": "ADRs naming versions [26.12.1, 26.12.2, 26.12.3] and the latest tag is 26.12.1",
       "id": "S03",
       "kind": "example",
+      "red": "f0c4754",
+      "test": "hexa-cli/tests/adr_2612031602_spec.rs::s03_the_open_release_is_the_lowest_named_above_the_tag",
       "then": "It returns `Some(Version { major: 26, minor: 12, patch: 2 })`",
       "when": "`hexa-core/src/ports/release_scope.rs` calls `open_release`"
     },
@@ -51,6 +60,8 @@
       "given": "ADRs naming versions [26.12.1, 26.12.2] and the latest tag is 26.12.2",
       "id": "S04",
       "kind": "negative",
+      "red": "f0c4754",
+      "test": "hexa-cli/tests/adr_2612031602_spec.rs::s04_no_release_is_open_when_every_named_one_is_tagged",
       "then": "It returns `None`",
       "when": "`hexa-core/src/ports/release_scope.rs` calls `open_release`"
     },
@@ -172,6 +183,8 @@
       "given": "Any set of named versions and a latest tag",
       "id": "S15",
       "kind": "property",
+      "red": "f0c4754",
+      "test": "hexa-cli/tests/adr_2612031602_spec.rs::s15_open_release_is_the_smallest_above_the_tag_for_any_input",
       "then": "It returns the smallest version greater than the latest tag, or `None` if none exists",
       "when": "`hexa-core/src/ports/release_scope.rs` calls `open_release`"
     },
@@ -194,6 +207,8 @@
       "given": "Any set of ADRs, each with a `**Release:**` line naming some version or with none, and any version V",
       "id": "S17",
       "kind": "property",
+      "red": "f0c4754",
+      "test": "hexa-cli/tests/adr_2612031602_spec.rs::s17_a_release_holds_exactly_the_adrs_that_name_it",
       "then": "Every ADR whose `release_of` is V appears in exactly one of done, open or deferred-from, and no ADR whose `release_of` is not V appears in done or open",
       "when": "`scope(V, adrs)` is computed"
     },
@@ -271,6 +286,8 @@
       "given": "Any ADRs, each with or without a `**Release:**` line, and any workplans, each naming one of them or none",
       "id": "S24",
       "kind": "property",
+      "red": "f0c4754",
+      "test": "hexa-cli/tests/adr_2612031602_spec.rs::s24_a_workplan_counts_against_its_adrs_release_only",
       "then": "A workplan's open phases count against exactly the release its ADR names, and against none when its ADR names none or it names no ADR",
       "when": "Each release's scope is computed"
     }
