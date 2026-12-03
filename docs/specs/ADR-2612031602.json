@@ -10,6 +10,7 @@
   "description": "An ADR names its release in one header line, and a release is exactly the ADRs that name it.",
   "feature": "Release scope",
   "sealed": {
+    "hexa-cli/tests/adr_2612031602_e2e.rs": "8f4f1be48ac3f373e9899ac780e892c759c16e3711e6e894d00236bbe352e93e",
     "hexa-cli/tests/adr_2612031602_spec.rs": "fd50a094d7c02d4ece3435c66679660648de6da6402560accb7318ba0ac977fe"
   },
   "specs": [
@@ -73,6 +74,8 @@
       "given": "An unscheduled ADR and the latest tag is 26.12.1",
       "id": "S05",
       "kind": "example",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s05_scope_writes_the_release_line",
       "then": "The ADR gains the header line `**Release:** 26.12.2`",
       "when": "`hexa release scope ADR-2612031602 26.12.2`"
     },
@@ -84,6 +87,8 @@
       "given": "An unscheduled ADR and the latest tag is 26.12.1",
       "id": "S06",
       "kind": "negative",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s06_scope_at_or_below_the_tag_is_refused",
       "then": "The command exits with an error",
       "when": "`hexa release scope ADR-2612031602 26.12.1`"
     },
@@ -95,6 +100,8 @@
       "given": "A release with 2 done ADRs, 1 open ADR, and 1 deferred ADR",
       "id": "S07",
       "kind": "example",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s07_status_lists_done_open_and_deferred",
       "then": "It prints the counts and lists each item with its state",
       "when": "`hexa release status 26.12.2`"
     },
@@ -106,6 +113,8 @@
       "given": "No ADR names version 26.12.99",
       "id": "S08",
       "kind": "negative",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s08_status_of_a_release_nothing_names_fails",
       "then": "The command exits with an error",
       "when": "`hexa release status 26.12.99`"
     },
@@ -117,6 +126,8 @@
       "given": "A release with all ADRs marked as done",
       "id": "S09",
       "kind": "example",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s09_check_passes_when_all_are_done",
       "then": "It exits with code 0",
       "when": "`hexa release check 26.12.2`"
     },
@@ -128,6 +139,8 @@
       "given": "A release with one open ADR",
       "id": "S10",
       "kind": "negative",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s10_check_fails_on_an_open_item",
       "then": "It exits with code 1 and lists the open item",
       "when": "`hexa release check 26.12.2`"
     },
@@ -220,6 +233,8 @@
       "given": "Any release V and any ADRs naming it, in any status and with any evidence",
       "id": "S18",
       "kind": "property",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s18_status_partitions_the_release_and_writes_nothing",
       "then": "done and open are disjoint, their union is the set of ADRs naming V, and status writes no file",
       "when": "`hexa release status V --json` is run"
     },
@@ -231,6 +246,8 @@
       "given": "Any release V and any ADRs naming it",
       "id": "S19",
       "kind": "property",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s19_check_passes_exactly_when_the_release_is_nonempty_and_closed",
       "then": "It exits 0 if and only if at least one ADR names V and `scope(V, adrs).open` is empty; otherwise it exits non-zero and prints each open item with the command that closes or defers it",
       "when": "`hexa release check V` is run"
     },
@@ -264,6 +281,8 @@
       "given": "An ADR naming `**Release:** 26.12.2`, Accepted and built, whose workplan in `docs/workplans/` has one phase not done",
       "id": "S22",
       "kind": "example",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s22_an_open_workplan_phase_holds_its_adr_open",
       "then": "The ADR is in `open`, and its item names the phase and `hexa plan reconcile`",
       "when": "`hexa release status 26.12.2 --json` is run"
     },
@@ -275,6 +294,8 @@
       "given": "A release 26.12.2 whose ADRs are all done, and a workplan with open phases whose ADR has no `**Release:**` line",
       "id": "S23",
       "kind": "negative",
+      "red": "076d91d",
+      "test": "hexa-cli/tests/adr_2612031602_e2e.rs::s23_an_unscheduled_workplan_holds_nothing_open",
       "then": "It exits 0, and `hexa release status 26.12.2 --unscheduled` lists the workplan as unscheduled",
       "when": "`hexa release check 26.12.2` is run"
     },
