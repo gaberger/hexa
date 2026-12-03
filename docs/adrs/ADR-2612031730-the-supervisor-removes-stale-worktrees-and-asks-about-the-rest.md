@@ -1,6 +1,7 @@
 # ADR-2612031730: The supervisor removes stale worktrees, and asks the person about the rest
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-03
 **Drivers:** On 2026-12-03 the operator asked: "we need a hexa agent that cleans up stale worktrees". That day the supervisor's two duplicate-acceptance branches were dropped by hand from the panel. The read-only `view-<ADR>` worktrees it had made for them stayed behind, detached at commits no branch holds. `hexa dev worktree cleanup` could not see them, because it removes only worktrees whose branch is merged, and these have no branch.
 
