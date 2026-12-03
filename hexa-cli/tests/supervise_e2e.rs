@@ -1354,3 +1354,42 @@ fn a_failing_run_backs_off_then_parks_and_unpark_clears_it() {
     let r4 = fx.pass();
     assert!(acted(&r4, &key).is_some(), "tried again after unpark: {r4}");
 }
+
+/// The supervisor reads main where main is tracked. A checkout whose main
+/// tracks a remote other than `origin`, with an old `origin` still configured,
+/// had the supervisor judge every ADR against that old remote's main: it wrote
+/// a second `**Built:**` line into an ADR whose main already held one.
+#[test]
+fn the_supervisor_reads_the_remote_main_tracks_not_a_stale_origin() {
+    let seeds = [Seed {
+        n: 9,
+        status: "accepted",
+        gate: OK.into(),
+        extra: "",
+        drivers: true,
+        spec: Some(true),
+        edit: None,
+    }];
+    let fx = fixture(&seeds, base_config());
+    let w = &fx.work;
+    // main now tracks `github`; `origin` is an old mirror, frozen before the Built line.
+    git(w, &["remote", "rename", "origin", "github"]);
+    git(w, &["branch", "-u", "github/main", "main"]);
+    let stale = fx.root.join("stale.git");
+    git(&fx.root, &["clone", "-q", "--bare", &fx.bare.to_string_lossy(), &stale.to_string_lossy()]);
+    git(w, &["remote", "add", "origin", &stale.to_string_lossy()]);
+    git(w, &["fetch", "-q", "origin"]);
+    git(w, &["remote", "set-head", "origin", "main"]);
+    // The person records the ADR built on main, and pushes main where it is tracked.
+    let f = w.join(format!("docs/adrs/{}-decision.md", id(9)));
+    let text = std::fs::read_to_string(&f).unwrap();
+    std::fs::write(&f, text.replace("**Drivers:**", "**Built:** all on 2026-11-30: its gate passes on main.\n**Drivers:**")).unwrap();
+    git(w, &["commit", "-qam", "record it built"]);
+    git(w, &["push", "-q", "github", "main"]);
+    let r = fx.pass();
+    let key = format!("{}:built", id(9));
+    assert!(
+        item(&r, &key).is_none() && acted(&r, &key).is_none(),
+        "main already says built; the supervisor read the stale origin: {r}"
+    );
+}
