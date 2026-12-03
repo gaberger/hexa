@@ -134,11 +134,9 @@
   },
   "adr": {
     "unbuilt": {
-      "ADR-2612021820": "accepted 2026-12-03; its spec is accepted and its tests are not written yet (hexa spec tests ADR-2612021820)",
       "ADR-2610221834": "parallel harden is proposed and not built; its gate is its spec, which is not drafted yet"
     },
     "partial": {
-      "ADR-2611191500": "§1 is built (run_claude kills a call past its deadline, gated by frontier::tests::a_claude_past_its_timeout_is_killed_not_abandoned); §2-§5 are proposals, not built; the spec, accepted 2026-12-03, has no sealed tests yet",
       "ADR-2609151930": "the ledger and the Applies-To choice in the fingerprint are not built",
       "ADR-2609160300": "item 2 is not built",
       "ADR-2610092245": "phases 2 and 3 are not built",
