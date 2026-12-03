@@ -60,7 +60,8 @@
   ],
   "feature": "supervisor-seals-tests",
   "sealed": {
-    "hexa-cli/tests/adr_2612031508_e2e.rs": "2c3c1e249e1aae83a2ae06d2ac39be21f9c5ed384bc221694287e8905b3c51de"
+    "hexa-cli/tests/adr_2612031508_e2e.rs": "2c3c1e249e1aae83a2ae06d2ac39be21f9c5ed384bc221694287e8905b3c51de",
+    "hexa-cli/tests/adr_2612031508_spec.rs": "e1e146abe27d28c9c848ddef53946932b4382f6b1d7fc40d54e5c4bdf226c0a3"
   },
   "specs": [
     {
@@ -72,6 +73,8 @@
       "given": "An ADR with spec in `SpecState::Accepted`, a gate that names a crate, and `supervise.delegate.seal_spec` is on",
       "id": "S01",
       "kind": "example",
+      "red": "23c0798",
+      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s01_an_accepted_unsealed_spec_with_a_crate_in_its_gate_is_sealed",
       "then": "It yields `Action::SealSpec { adr, krate }`",
       "when": "The supervisor classifies the ADR"
     },

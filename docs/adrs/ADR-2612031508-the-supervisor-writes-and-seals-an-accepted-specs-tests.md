@@ -4,6 +4,7 @@
 > 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-03
 **Drivers:** On 2026-12-03 the supervisor listed 31 items as needing the operator. Most were "its spec is accepted and has no sealed tests", each naming `hexa spec tests <ADR> --crate <dir>`. The operator asked "these all say accepted why does it need me", then: "have the supervisor write and seal spec tests".
+**Built:** on 2026-12-03 on main: `1690003` (§1, §2, §5: the guard and the classifier), `bd3e866` (§3: the service step), `c3b61c2` (spec tests unwraps a self-wrapped answer, found by S06). Tests: `hexa-cli/tests/adr_2612031508_spec.rs` (S01-S05, S11) and `adr_2612031508_e2e.rs` (S06, S07), red at `23c0798` and `13d6a3e`, sealed; `hexa spec verify ADR-2612031508`: 8 passed, 0 pending. §4 and §6 are constraints.
 **Amends:** ADR-2611290029 §6 (the steps the supervisor takes: six become seven).
 
 ## Context
