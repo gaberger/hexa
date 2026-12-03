@@ -323,7 +323,9 @@ export function diagnoseTree(
 // ── what changed between two reads: the inbox's notes ───────────────────────
 
 const waitText = (p: Pending) =>
-  p.kind === 'spec'
+  p.kind === 'amend'
+    ? `A sealed test of ${p.id} was edited and waits for you to review and record it`
+    : p.kind === 'spec'
     ? `Spec for ${p.id} waits for your acceptance${p.scenarios ? ` (${p.scenarios} scenarios)` : ''}`
     : `${p.id} is proposed and waits for your acceptance`
 
@@ -335,7 +337,8 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
   const after = new Set(s.pending.map(key))
   for (const p of s.pending) if (!before.has(key(p))) notes.push({ kind: 'approval', text: waitText(p) })
   for (const p of prev.pending)
-    if (!after.has(key(p))) notes.push({ kind: 'done', text: `${p.kind === 'spec' ? 'Spec for ' : ''}${p.id} accepted` })
+    if (!after.has(key(p)))
+      notes.push({ kind: 'done', text: p.kind === 'amend' ? `Sealed test edit of ${p.id} recorded` : `${p.kind === 'spec' ? 'Spec for ' : ''}${p.id} accepted` })
 
   const live = new Set(s.procs.map(p => p.pid))
   for (const p of prev.procs)
@@ -366,9 +369,41 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
 
 // ── gathering ───────────────────────────────────────────────────────────────
 
-async function run($: J, argv: string[], cwd?: string, timeoutMs = 20_000) {
+/**
+ * Variables every command the pane runs gets: this session's id, so hexa
+ * answers for this session's loop and records the pane's steps under it.
+ * Without it hexa sees a new session with no loop (loop_cmd::resolve_session).
+ */
+let hostEnv: Record<string, string> = {}
+
+/** The session's folder and whether it is a hexa project; null until the session starts. */
+let here: { cwd: string; isHexa: boolean } | null = null
+
+/** A hexa project is a folder holding `.hexa/`. */
+async function isHexaProject($: J, cwd: string): Promise<boolean> {
   try {
-    return await $.process.run(argv, { timeoutMs, ...(cwd ? { cwd } : {}) })
+    return !!(await $.fs.exists(`${cwd.replace(/\/+$/, '')}/.hexa`))
+  } catch {
+    return false
+  }
+}
+
+async function learnSession($: J) {
+  if (hostEnv.HEXA_SESSION_ID) return
+  try {
+    const id = await $.session.id()
+    if (id) hostEnv = { HEXA_SESSION_ID: String(id) }
+  } catch {
+    // No session id: hexa falls back to its own guess.
+  }
+}
+
+async function run($: J, argv: string[], cwd?: string, timeoutMs = 20_000) {
+  // Outside a hexa project the pane runs nothing (ADR-2612030826 §3), whatever started the call.
+  if (here && !here.isHexa) return null
+  if (!hostEnv.HEXA_SESSION_ID) await learnSession($)
+  try {
+    return await $.process.run(argv, { timeoutMs, env: hostEnv, ...(cwd ? { cwd } : {}) })
   } catch {
     return null
   }
@@ -381,6 +416,28 @@ function json(r: J): J {
   } catch {
     return null
   }
+}
+
+/** Each accepted spec's sealed test files, by ADR: an edit to one waits for a person's amend. */
+const sealedFiles = new Map<string, string[]>()
+
+/**
+ * Sealed tests changed in the tree: each waits for a person to review the diff
+ * and record it with hexa spec amend, before anything can commit it.
+ */
+export function pendingAmends(sealed: ReadonlyMap<string, readonly string[]>, changed: readonly string[]): Pending[] {
+  const out: Pending[] = []
+  for (const [adr, files] of sealed)
+    for (const f of files)
+      if (changed.includes(f)) out.push({ kind: 'amend', id: adr, title: `Sealed test edited: ${f}`, scenarios: null, file: f })
+  return out
+}
+
+/** A spec's sealed files: hexa writes a map of file to sha256; older specs, a list. */
+export function sealedOf(sealed: unknown): string[] {
+  if (Array.isArray(sealed)) return sealed.map(String)
+  if (sealed && typeof sealed === 'object') return Object.keys(sealed)
+  return []
 }
 
 async function pendingSpecs($: J, project: string): Promise<Pending[]> {
@@ -397,6 +454,7 @@ async function pendingSpecs($: J, project: string): Promise<Pending[]> {
     if (e.kind !== 'file' || !String(e.name).endsWith('.json')) continue
     try {
       const j = JSON.parse(await $.fs.read(`${dir}/${e.name}`))
+      if (j?.adr && sealedOf(j.sealed).length) sealedFiles.set(str(j.adr), sealedOf(j.sealed))
       if (j && !j.accepted && j.adr) {
         out.push({
           kind: 'spec',
@@ -436,7 +494,7 @@ async function workState($: J, project: string, adr: string): Promise<WorkState 
   try {
     const j = JSON.parse(await $.fs.read(`${project}/docs/specs/${adr}.json`))
     scenarios = Array.isArray(j.specs) ? j.specs.length : 0
-    sealed = Array.isArray(j.sealed) ? j.sealed.map(String) : []
+    sealed = sealedOf(j.sealed)
     spec = !j.accepted ? 'draft' : sealed.length && j.red ? 'sealed' : 'accepted'
   } catch {
     // No spec yet.
@@ -498,6 +556,7 @@ async function gather($: J): Promise<Snapshot> {
     }
     tree = diagnoseTree(porc.stdout, acc?.exitCode === 0 ? acc.stdout : '', branchFiles)
   }
+  const amends = tree ? pendingAmends(sealedFiles, [...tree.staged, ...tree.unstaged]) : []
 
   const work = await workState($, st.project, st.loop?.adr ?? '')
 
@@ -510,7 +569,7 @@ async function gather($: J): Promise<Snapshot> {
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
     board,
-    pending: [...specs, ...proposed],
+    pending: [...amends, ...specs, ...proposed],
     features: parseFeatures(json(featR)),
     finish: parseFinish(json(finR)),
     ...st,
@@ -523,8 +582,9 @@ async function refresh($: J) {
   if (busy) return
   busy = true
   try {
+    const reading = gather($)
     const prev = await read($, snapshot)
-    const snap = await gather($)
+    const snap = await reading
     await update($, snapshot, () => snap)
     const notes = diff(prev, snap)
     if (notes.length) {
@@ -538,6 +598,8 @@ async function refresh($: J) {
         if (first) $.ui.toast(notes.length === 1 ? first.text : `${first.text} (+${notes.length - 1} more)`)
       }
     }
+  } catch {
+    // A read that fails leaves the last snapshot standing; the next tick tries again.
   } finally {
     busy = false
   }
@@ -603,6 +665,34 @@ async function openSpec($: J, id: string) {
   await setView($, { detail })
 }
 
+/** The sha256 hexa spec amend's preview asks to be confirmed with. */
+export function amendSha(out: string): string | null {
+  return out.match(/--confirm\s+([0-9a-f]{64})/)?.[1] ?? null
+}
+
+/** Open a sealed test's edit for review: hexa spec amend's own preview, the diff. */
+async function openAmend($: J, id: string, file: string) {
+  typedReason = ''
+  const s = await read($, snapshot)
+  const r = await run($, ['hexa', 'spec', 'amend', id, '--file', file, '--reason', 'preview'], s?.project || undefined, 60_000)
+  const out = `${r?.stdout ?? ''}\n${r?.stderr ?? ''}`.replace(/\u001b\[[0-9;]*m/g, '')
+  const sha = amendSha(out)
+  const body = out.split('\n').filter(l => !/^\s*(To record it|hexa spec amend .*--confirm)/.test(l)).join('\n').trim()
+  const detail: Detail = {
+    kind: 'amend',
+    id,
+    file,
+    sha: sha ?? undefined,
+    title: `Sealed test edited: ${file}`,
+    body: body || `hexa spec amend ${id} showed nothing.`,
+    canAccept: !!sha,
+    rationale: '',
+    step: 'reason',
+    message: sha ? null : 'hexa gave no sha to confirm; the edit cannot be recorded from here.',
+  }
+  await setView($, { detail })
+}
+
 async function patchDetail($: J, patch: Partial<Detail>) {
   await update($, view, v => (v.detail ? { ...v, detail: { ...v.detail, ...patch } } : v))
 }
@@ -612,6 +702,7 @@ async function patchDetail($: J, patch: Partial<Detail>) {
 let typedReason = ''
 
 /** Reasons the person can press instead of typing one. */
+export const AMEND_REASONS = ['Read the diff; the tests still assert what the spec says', 'Fixes tests that were red for the wrong reasons'] as const
 export const REASONS = ['Reviewed and approved', 'The right call for now; revisit if it hurts', 'Needed by the work in flight'] as const
 
 async function setRationale($: J, text: string) {
@@ -634,7 +725,7 @@ async function askAccept($: J, drawn: Detail, typed?: string) {
     await patchDetail($, { message: 'No name to record. Run: git config hexa.person "<your name>"' })
     return
   }
-  if (d.kind === 'adr' && !rationale) {
+  if ((d.kind === 'adr' || d.kind === 'amend') && !rationale) {
     await patchDetail($, { message: 'The reason is empty: type it in the field, then press Enter.' })
     return
   }
@@ -646,15 +737,17 @@ async function confirmAccept($: J, drawn: Detail) {
   const d = await currentDetail($, drawn)
   const s = await read($, snapshot)
   const who = s?.person || ''
-  if (!who || (d.kind === 'adr' && !d.rationale.trim())) return askAccept($, d)
+  if (!who || (d.kind !== 'spec' && !d.rationale.trim())) return askAccept($, d)
   await patchDetail($, { step: 'running', message: null })
   const argv =
     d.kind === 'spec'
       ? ['hexa', 'spec', 'accept', d.id, '--by', who]
-      : ['hexa', 'adr', 'accept', d.id, '--rationale', d.rationale.trim(), '--by', who]
+      : d.kind === 'amend'
+        ? ['hexa', 'spec', 'amend', d.id, '--file', d.file ?? '', '--reason', d.rationale.trim(), '--confirm', d.sha ?? '', '--by', who]
+        : ['hexa', 'adr', 'accept', d.id, '--rationale', d.rationale.trim(), '--by', who]
   const r = await run($, argv, s?.project || undefined, 60_000)
   if (r?.exitCode === 0) {
-    $.ui.toast(`${d.kind === 'spec' ? 'Spec for ' : ''}${d.id} accepted by ${who}`)
+    $.ui.toast(d.kind === 'amend' ? `Sealed test edit of ${d.id} recorded by ${who}` : `${d.kind === 'spec' ? 'Spec for ' : ''}${d.id} accepted by ${who}`)
     await setView($, { detail: null })
   } else {
     const why = (r?.stderr || r?.stdout || '').replace(/\u001b\[[0-9;]*m/g, '').trim().split('\n').filter(Boolean).pop()
@@ -936,7 +1029,8 @@ async function startRun($: J, argv: string[]) {
     }
     let code: number | null = null
     try {
-      const stream = $.process.spawn({ argv, cwd: s?.project || undefined })
+      await learnSession($)
+      const stream = $.process.spawn({ argv, cwd: s?.project || undefined, env: hostEnv })
       current = stream
       for await (const chunk of stream) {
         const parts = toLines(tail + chunk.text)
@@ -1069,8 +1163,9 @@ export function blockers(s: Snapshot): Blocker[] {
         return {
           text: f.what.replace(/\s*\(.*\)$/, ''),
           who: 'you',
-          why: 'Land it on main, or delete the branch if it is superseded. Landing runs its gate first.',
-          action: run('Land it'),
+          why: 'Land it on main, or delete the branch if it is superseded. Run the merge yourself and watch it: when it stops partway it leaves the branch\'s files staged in main, which the Working tree section then shows.',
+          // Not a button: a merge that stops partway stages files in main for the person to sort out.
+          action: cmd ? { kind: 'copy', label: 'Copy the merge command', cmd } : null,
         }
       case 'task':
         if (mine.has(title)) return { text: `Your loop: ${title}`, who: 'you', why: f.fix, action: null }
@@ -1189,7 +1284,15 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
       who: 'you',
       action: null,
     }
-  else if (busy && /hexa (spec|do|build|harden|loop|dev)\b/.test(busy))
+  else if (s.pending.some(p => p.kind === 'amend')) {
+    const p = s.pending.find(x => x.kind === 'amend')!
+    now = {
+      text: `Review the edit to a sealed test of ${p.id} and record it.`,
+      why: `${p.file} changed after it was sealed. Nothing can commit it until a person reads the diff and records why; hexa cannot judge whether an edit weakened an assertion.`,
+      who: 'you',
+      action: { kind: 'tab', label: 'Review it', tab: 'inbox' },
+    }
+  } else if (busy && /hexa (spec|do|build|harden|loop|dev)\b/.test(busy))
     now = { text: `Wait: ${busy} is running.`, why: 'It may commit. Starting another change now can collide with it.', who: 'hexa', action: null }
 
   if (!now) {
@@ -1307,26 +1410,39 @@ export const adrOf = (value: string) => value.replace(/#\d+$/, '')
 export const register: Register = on => {
   // Everything at session start in one hook; the command is registered last,
   // because a throw there would skip what follows (mods docs, "interface").
+  // ADR-2612030826 §3: setup installs the pane for every session on the
+  // machine, so it opens itself and polls only where the folder is a hexa
+  // project. Elsewhere it costs one file check and nothing after.
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    await $.command.register({ name: 'hexa-panel', description: 'Open the hexa pane: state, approvals, features' })
+    here = { cwd: e.cwd, isHexa: await isHexaProject($, e.cwd) }
+    if (!here.isHexa) return started
+    await learnSession($)
     void $.ui.open({ id: PANE, title: TITLE })
     void refresh($)
     void loadCatalog($)
-    $.clock.every(EVERY_MS, () => void refresh($))
-    await $.command.register({ name: 'hexa-panel', description: 'Open the hexa pane: state, approvals, features' })
+    $.clock.every(EVERY_MS, () => void (here?.isHexa ? refresh($) : undefined))
     return started
   })
 
   // /clear, /resume and /branch empty $.state but do not raise session.start
   // again: read hexa afresh so the pane is not blank until the next tick.
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
-    void refresh($)
-    void loadCatalog($)
+    if (here?.isHexa) {
+      void refresh($)
+      void loadCatalog($)
+    }
     return next(e)
   }).catch(() => ({}))
 
   on('command.run', { command: 'hexa-panel' }, async $ => {
+    if (!here) {
+      const cwd = await $.session.cwd().catch(() => '')
+      here = { cwd, isHexa: !!cwd && (await isHexaProject($, cwd)) }
+    }
     await $.ui.open({ id: PANE, title: TITLE, focus: true } as J)
+    if (!here.isHexa) return { text: `${here.cwd || 'This folder'} is not a hexa project; the pane says how to start one.` }
     await Promise.all([refresh($), loadCatalog($)])
     return { text: 'hexa pane opened with the keyboard: 1–4 switch tabs, Esc returns to the prompt.' }
   })
@@ -1334,12 +1450,14 @@ export const register: Register = on => {
   // A shell command can change everything the pane shows: refresh after it.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const ran = await next(e)
-    void refresh($)
+    if (here?.isHexa) void refresh($)
     return ran
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Progress, Select, Code, Markdown, Input } = $.ui.resolve(e) as J
+    if (here && !here.isHexa)
+      return <Text wrap="wrap">{`${here.cwd || 'This folder'} is not a hexa project: there is no .hexa/ here. Run hexa init in it to start one, then /hexa-panel again.`}</Text>
     const s = await read($, snapshot)
     const v = await read($, view)
     const notes = await read($, inbox)
@@ -1423,11 +1541,11 @@ export const register: Register = on => {
           {tabBar}
           <Box flexDirection="row" gap={1}>
             <Button key="back" label="← Back" hotkey="b" onPress={() => setView($, { detail: null })} />
-            <Text bold wrap="truncate-end">{`${d.kind === 'spec' ? 'Spec' : 'ADR'} ${d.id}`}</Text>
+            <Text bold wrap="truncate-end">{`${d.kind === 'spec' ? 'Spec' : d.kind === 'amend' ? 'Sealed test of' : 'ADR'} ${d.id}`}</Text>
           </Box>
           <Text dimColor wrap="truncate-end">{d.title}</Text>
           <Box flexDirection="column" marginTop={1}>
-            {d.kind === 'spec' ? (
+            {d.kind !== 'adr' ? (
               <Code source={lines.slice(0, room).join('\n')} wrap="truncate-end" />
             ) : (
               <Markdown text={lines.slice(0, room).join('\n')} />
@@ -1436,15 +1554,17 @@ export const register: Register = on => {
           </Box>
           {d.canAccept && (
             <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="permission" paddingX={1}>
-              <Text bold color="permission">{d.kind === 'spec' ? 'Accept this spec' : 'Accept this decision'}</Text>
+              <Text bold color="permission">{d.kind === 'spec' ? 'Accept this spec' : d.kind === 'amend' ? 'Record this edit to a sealed test' : 'Accept this decision'}</Text>
               {d.step === 'reason' && (
                 <Box flexDirection="column">
                   <Text dimColor wrap="wrap">
                     {d.kind === 'spec'
                       ? 'Accepting says the scenarios above state the behaviour you want. Sealed tests are generated from them next.'
-                      : 'hexa records your name and a one-line reason under the ADR\'s status. Type one and press Enter, or press one below.'}
+                      : d.kind === 'amend'
+                        ? 'A sealed test changes only when a person has read the diff above and says why. hexa cannot tell whether an edit weakened an assertion: you are the review. Type a reason and press Enter, or press one below.'
+                        : 'hexa records your name and a one-line reason under the ADR\'s status. Type one and press Enter, or press one below.'}
                   </Text>
-                  {d.kind === 'adr' && (
+                  {d.kind !== 'spec' && (
                     <Input
                       key="rationale"
                       label="Reason"
@@ -1455,11 +1575,11 @@ export const register: Register = on => {
                       onSubmit={(text: string) => askAccept($, d, text)}
                     />
                   )}
-                  {d.kind === 'adr' && (
+                  {d.kind !== 'spec' && (
                     // Buttons reach the pane on every surface; a field's text may not.
                     <Box flexDirection="column" marginTop={1}>
                       <Text dimColor>or press a reason:</Text>
-                      {REASONS.map((reason, i) => (
+                      {(d.kind === 'amend' ? AMEND_REASONS : REASONS).map((reason, i) => (
                         <Button key={`reason-${i}`} label={reason} hotkey={String(i + 6)} plain onPress={() => askAccept($, d, reason)} />
                       ))}
                     </Box>
@@ -1481,7 +1601,9 @@ export const register: Register = on => {
                   <Text wrap="wrap">
                     {d.kind === 'spec'
                       ? `Record that ${s.person} read the scenarios of ${d.id} and accepts them?`
-                      : `Record ${d.id} as accepted by ${s.person}, because: "${d.rationale}"?`}
+                      : d.kind === 'amend'
+                        ? `Record ${s.person}'s review of the edit to ${d.file}, because: "${d.rationale}"?`
+                        : `Record ${d.id} as accepted by ${s.person}, because: "${d.rationale}"?`}
                   </Text>
                   <Box flexDirection="row" gap={1} marginTop={1}>
                     <Button key="confirm" label="Confirm" variant="primary" autoFocus onPress={() => confirmAccept($, d)} />
@@ -1827,15 +1949,17 @@ export const register: Register = on => {
               <Text wrap="truncate-end">
                 <Text color="permission">{'◆ '}</Text>
                 <Text bold>{p.kind === 'spec' ? `Spec ${p.id}` : p.id}</Text>
-                <Text dimColor>{p.kind === 'spec' ? `  ${p.scenarios ?? '?'} scenarios to check` : '  decision to accept'}</Text>
+                <Text dimColor>
+                  {p.kind === 'spec' ? `  ${p.scenarios ?? '?'} scenarios to check` : p.kind === 'amend' ? '  sealed test edit to review' : '  decision to accept'}
+                </Text>
               </Text>
               <Text wrap="truncate-end">{`  ${p.title}`}</Text>
               <Box flexDirection="row" gap={1} paddingLeft={2}>
                 <Button
                   key={`review-${p.kind}-${p.id}`}
-                  label={p.kind === 'spec' ? 'Read scenarios & accept' : 'Read & accept'}
+                  label={p.kind === 'spec' ? 'Read scenarios & accept' : p.kind === 'amend' ? 'Review the diff & record' : 'Read & accept'}
                   variant="primary"
-                  onPress={() => (p.kind === 'spec' ? openSpec($, p.id) : openAdr($, p.id))}
+                  onPress={() => (p.kind === 'amend' ? openAmend($, p.id, p.file ?? '') : p.kind === 'spec' ? openSpec($, p.id) : openAdr($, p.id))}
                 />
               </Box>
             </Box>

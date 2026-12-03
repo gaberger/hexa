@@ -68,9 +68,20 @@ pub struct InitArgs {
     /// is safe to re-run; on an initialized project it does only this.
     #[arg(long)]
     pub strict: bool,
+
+    /// Show what would be done and change nothing: no folder, no file, no
+    /// Claude Code mod (ADR-2612030826 §1)
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 pub async fn run(args: InitArgs) -> Result<()> {
+    if args.dry_run {
+        // Before anything that writes: the folder, the mods, the config.
+        crate::commands::claude_mods::install_mods(true);
+        println!("  would initialize hexa in {}", args.path);
+        return Ok(());
+    }
     // The directory exists before anything asks git where it sits.
     create_dir_if_missing(Path::new(&args.path))?;
     let target = PathBuf::from(&args.path)

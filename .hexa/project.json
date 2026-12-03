@@ -178,7 +178,7 @@
   },
   "test": {
     "runners": {
-      "tsx": "claude plugin test \"$(dirname \"$(dirname {file})\")\""
+      "tsx": "bash scripts/test-mod-one.sh {file} {name}"
     }
   }
 }

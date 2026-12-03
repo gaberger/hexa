@@ -9,8 +9,10 @@ use colored::Colorize;
 use hexa_core::ports::claude_mods::Step;
 use std::path::PathBuf;
 
-/// The mods setup installs, by plugin name.
-const MODS: &[&str] = &["question-alert"];
+/// The mods setup installs, by plugin name, in order (ADR-2612030826 §1).
+/// Each must be a plugin the embedded marketplace lists (§2): the sealed
+/// tests in `tests/adr_2612030826_spec.rs` hold this list to it.
+const MODS: &[&str] = &["question-alert", "hexa-panel"];
 
 /// Opts a run out, so tests that run setup against a real HOME leave the
 /// developer's Claude profile alone.

@@ -50,6 +50,7 @@ pub async fn run(
         no_claude_md: false,
         force: false,
         strict: false,
+        dry_run: false,
     };
 
     // init::run prints its own progress; if the project is already initialized

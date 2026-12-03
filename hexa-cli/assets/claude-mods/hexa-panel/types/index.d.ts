@@ -56,8 +56,8 @@ export type Git = {
   dirty: number
 }
 
-/** Something that waits on a person: an ADR to accept, or a spec to accept. */
-export type Pending = { kind: 'adr' | 'spec'; id: string; title: string; scenarios: number | null }
+/** Something that waits on a person: an ADR or a spec to accept, or an edit to a sealed test to record. */
+export type Pending = { kind: 'adr' | 'spec' | 'amend'; id: string; title: string; scenarios: number | null; file?: string }
 
 export type Feature = {
   adr: string
@@ -151,7 +151,10 @@ export type FeatureFilter = 'open' | 'all' | 'proposed' | 'accepted' | 'complete
 
 /** An ADR or spec opened for reading, and for accepting when it waits on a person. */
 export type Detail = {
-  kind: 'adr' | 'spec'
+  kind: 'adr' | 'spec' | 'amend'
+  /** For an amend: the sealed file, and its sha256 as hexa showed it. */
+  file?: string
+  sha?: string
   id: string
   title: string
   body: string

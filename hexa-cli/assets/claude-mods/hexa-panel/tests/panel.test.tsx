@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, blockedReason, blockers, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -84,6 +84,9 @@ function answer(argv: readonly string[], ran: string[]) {
   return { exitCode: 1, stdout: '', stderr: 'unknown', isStdoutTruncated: false, isStderrTruncated: false }
 }
 
+/** The environment each command the pane ran was given. */
+const ENVS: any[] = []
+
 /** Commands the stubbed hexa refuses, with what it says. */
 const REFUSE: Record<string, string> = {}
 
@@ -103,7 +106,13 @@ function engine(on: any, ran: string[] = [], asked: string[] = [], spawned: stri
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
   on('clock.now', () => ({ value: 1_000_000 }))
-  on('process.run', (_: any, e: any) => ({ value: answer(e.argv, ran) }))
+  // The pane's tests run in a hexa project (ADR-2612030826 §3).
+  on('fs.exists', () => ({ value: true }))
+  on('session.cwd', () => ({ value: '/p/hexa' }))
+  on('process.run', (_: any, e: any) => {
+    ENVS.push(e.env ?? e.init?.env ?? null)
+    return { value: answer(e.argv, ran) }
+  })
   on('fs.list', (_: any, e: any) =>
     ({ value: String(e.path ?? e).endsWith('adrs') ? [{ name: 'ADR-9-a-new-idea.md', kind: 'file', size: 1 }] : [] }))
   on('fs.read', () => ({ value: '# ADR-9: a new idea\n\n**Status:** Proposed\n' }))
@@ -578,7 +587,7 @@ test('a refused next step becomes the list of what blocks it, each with whose it
   const bs = blockers(s)
   expect(bs.map(b => b.who)).toEqual(['you', 'other', 'you', 'agent', 'agent'])
   expect(bs[1]?.why).toBe('Session 0714b968 is on ADR-2612030826. It finishes this; wait for it.')
-  expect(bs[2]).toMatchObject({ text: 'agent/c6b: 11 commits not on main', action: { kind: 'run', argv: ['hexa', 'dev', 'worktree', 'merge', 'agent/c6b', '--force'] } })
+  expect(bs[2]).toMatchObject({ text: 'agent/c6b: 11 commits not on main', action: { kind: 'copy', cmd: 'hexa dev worktree merge agent/c6b --force' } })
   expect(bs[0]?.action).toEqual({ kind: 'copy', label: 'Copy git push', cmd: 'git push' })
 
   const g = guide(s, 'hexa refused it')
@@ -588,4 +597,31 @@ test('a refused next step becomes the list of what blocks it, each with whose it
   expect(g.now.who).toBe('you')
   expect(fixCommand('finish it, then: hexa loop task done 3')).toBe('hexa loop task done 3')
   expect(fixCommand('close it out, once everything above is done: hexa loop stage done')).toBe('hexa loop stage done')
+})
+
+test('an edited sealed test waits in the inbox and the guide, with the sha hexa asks to confirm', () => {
+  const sealed = new Map([['ADR-7', ['hexa-cli/tests/adr_7_spec.rs']], ['ADR-8', ['x.rs']]])
+  const p = pendingAmends(sealed, ['hexa-cli/tests/adr_7_spec.rs', 'other.rs'])
+  expect(p).toEqual([{ kind: 'amend', id: 'ADR-7', title: 'Sealed test edited: hexa-cli/tests/adr_7_spec.rs', scenarios: null, file: 'hexa-cli/tests/adr_7_spec.rs' }])
+  expect(pendingAmends(sealed, [])).toEqual([])
+  const sha = 'a'.repeat(64)
+  expect(amendSha(`  To record it, as shown:\n\n    hexa spec amend ADR-7 --file f.rs --reason "x" --confirm ${sha}\n`)).toBe(sha)
+  expect(amendSha('nothing')).toBeNull()
+  const g = guide({ ...SNAP, tree: null, work: WORK({ spec: 'sealed' }), pending: p })
+  expect(g.now).toMatchObject({ who: 'you', text: 'Review the edit to a sealed test of ADR-7 and record it.', action: { kind: 'tab', tab: 'inbox' } })
+})
+
+test('every command the pane runs carries this session\'s id, so hexa answers for this session\'s loop', async ($, on) => {
+  ENVS.length = 0
+  engine(on)
+  on('session.id', () => ({ value: 'sess-123' }))
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  expect(ENVS.length).toBeGreaterThan(0)
+  expect(ENVS.filter(x => x?.HEXA_SESSION_ID !== 'sess-123')).toEqual([])
+})
+
+test('a spec\'s sealed files are read from the map hexa writes, and from an older list', () => {
+  expect(sealedOf({ 'hexa-cli/tests/a_spec.rs': 'abc', 'b.rs': 'def' })).toEqual(['hexa-cli/tests/a_spec.rs', 'b.rs'])
+  expect(sealedOf(['x.rs'])).toEqual(['x.rs'])
+  expect(sealedOf(undefined)).toEqual([])
 })
