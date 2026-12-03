@@ -26,6 +26,12 @@ pub enum AskAction {
         #[arg(long)]
         json: bool,
     },
+    /// Take back an open question whose work got done another way, saying why
+    Withdraw {
+        id: String,
+        #[arg(long)]
+        why: String,
+    },
     /// Record the person's answer, and print the command it chose
     Answer {
         id: String,
@@ -123,6 +129,16 @@ pub fn run(action: AskAction) -> anyhow::Result<()> {
                     println!("{}  {}  [{}]", a.id, a.question, labels.join(" | "));
                 }
             }
+        }
+        AskAction::Withdraw { id, why } => {
+            if why.trim().is_empty() {
+                bail!("--why is required: say what made the question moot");
+            }
+            if !ask::open(&read(&path)?).iter().any(|a| a.id == id) {
+                bail!("no open ask `{id}`");
+            }
+            append(&path, &AskEvent::Withdrawn { id: id.clone(), why: why.trim().to_string(), at: now })?;
+            println!("{id}: withdrawn ({})", why.trim());
         }
         AskAction::Answer { id, option, by } => {
             let open = ask::open(&read(&path)?);

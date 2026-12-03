@@ -100,3 +100,22 @@ fn an_ask_needs_a_question_and_at_least_one_option() {
     assert!(!hexa(d, &["ask", "add", "q", "--question", "", "--option", "A="]).0, "empty question");
     assert!(open(d).is_empty());
 }
+
+/// An ask whose work got done another way is withdrawn, with why: it leaves
+/// the panel, and no answer is handed to anyone.
+#[test]
+fn a_withdrawn_ask_is_no_longer_open_and_cannot_be_answered() {
+    let t = project();
+    let d = t.path();
+    assert!(hexa(d, &["ask", "add", "q", "--question", "Amend it?", "--option", "Open the edit=hexa spec amend X"]).0);
+    assert!(hexa(d, &["ask", "add", "r", "--question", "Other?", "--option", "Yes="]).0);
+    let (ok, out) = hexa(d, &["ask", "withdraw", "q", "--why", "recorded already (cfab652)"]);
+    assert!(ok, "{out}");
+    let open_ids: Vec<String> = open(d).iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(open_ids, ["r"], "only the withdrawn one leaves");
+    assert!(!hexa(d, &["ask", "answer", "q", "Open the edit"]).0, "a withdrawn ask takes no answer");
+    let log = std::fs::read_to_string(d.join(".hexa/asks.jsonl")).unwrap();
+    assert!(log.contains("withdrawn") && log.contains("cfab652"), "recorded with why: {log}");
+    assert!(!hexa(d, &["ask", "withdraw", "nope", "--why", "x"]).0, "no such open ask");
+    assert!(!hexa(d, &["ask", "withdraw", "r", "--why", " "]).0, "a reason is required");
+}

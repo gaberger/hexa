@@ -28,6 +28,8 @@ pub enum AskEvent {
     Answer { id: String, option: String, by: String, at: String },
     /// The answer to `id` was handed to the agent's session.
     Delivered { id: String, at: String },
+    /// The agent took `id` back unanswered: its work got done another way.
+    Withdrawn { id: String, why: String, at: String },
 }
 
 /// An answer the agent's session has not been handed yet.
@@ -57,6 +59,7 @@ pub fn undelivered(events: &[AskEvent]) -> Vec<Answered> {
                 }
             }
             AskEvent::Delivered { id, .. } => out.retain(|x| &x.ask.id != id),
+            AskEvent::Withdrawn { id, .. } => asked.retain(|a| &a.id != id),
         }
     }
     out
@@ -101,7 +104,7 @@ pub fn open(events: &[AskEvent]) -> Vec<Ask> {
                 out.retain(|o| o.id != a.id);
                 out.push(a.clone());
             }
-            AskEvent::Answer { id, .. } => out.retain(|o| &o.id != id),
+            AskEvent::Answer { id, .. } | AskEvent::Withdrawn { id, .. } => out.retain(|o| &o.id != id),
             AskEvent::Delivered { .. } => {}
         }
     }
