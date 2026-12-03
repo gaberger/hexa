@@ -139,6 +139,9 @@ export function parseBoard(b: J): { board: Board | null; proposed: Pending[] } {
         .filter(a => a.state === 'building')
         .map(a => ({ id: str(a.id), done: num(a.units?.done) ?? 0, total: num(a.units?.total) ?? 0 })),
       builtIds: adrs.filter(a => a.state === 'built').map(a => str(a.id)),
+      drifted: adrs
+        .filter(a => Array.isArray(a.drift) && a.drift.length)
+        .map(a => ({ id: str(a.id), why: a.drift.map((d: J) => DRIFT[str(d)] ?? str(d)).join('; ') })),
     },
     proposed: adrs
       .filter(a => a.state === 'proposed')
@@ -1349,7 +1352,7 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
           }
       return { title: guideTitle(s), steps, blockers: bs, now }
     } else if (s.next?.command)
-      now = { text: s.next.text, why: 'hexa status picks this as the next step.', who: 'agent', action: { kind: 'run', label: 'Run it', argv: splitArgs(s.next.command) } }
+      now = { text: plainNext(s.next.text), why: 'hexa status picks this as the next step.', who: 'agent', action: { kind: 'run', label: 'Run it', argv: splitArgs(s.next.command) } }
     else
       now = {
         text: 'Nothing is in flight.',
@@ -1384,10 +1387,34 @@ export function worktreeNote(w: Worktree, base: string): { text: string; tone: '
   }
 }
 
+/** What each drift hexa adr board reports means, for the person. */
+const DRIFT: Record<string, string> = {
+  'status-behind-evidence': 'built by its evidence, but its status still says otherwise: hexa adr complete closes it',
+}
+
+/**
+ * hexa's next-step sentence without its bookkeeping: "ADR-1 (worktree /p/x): stage build: the gate is
+ * recorded and no task is pending — move to harden" reads "The gate is recorded and no task is pending:
+ * move to harden".
+ */
+export function plainNext(text: string): string {
+  const t = text
+    .replace(/^(ADR-\S+|none)\s*\(worktree [^)]*\):\s*/, '')
+    .replace(/^stage \w+:\s*/, '')
+    .replace(/session [0-9a-f-]{36}/, 'the last session')
+    .replace(/\s+—\s+/, ': ')
+  return t ? t[0]!.toUpperCase() + t.slice(1) : text
+}
+
+/** A command line with the project's own path written as `.`. */
+export function tidyArgs(args: string, project: string): string {
+  return project ? args.split(project.replace(/\/+$/, '')).join('.') : args
+}
+
 export function headline(s: Snapshot): string {
   const running = s.procs.length + s.runs.length
   if (running) {
-    const first = s.procs[0]?.args.replace(/^hexa /, '') ?? `${s.runs[0]?.verb} ${s.runs[0]?.target}`
+    const first = tidyArgs(s.procs[0]?.args.replace(/^hexa /, '') ?? `${s.runs[0]?.verb} ${s.runs[0]?.target}`, s.project)
     return running === 1 ? `Running: ${first}` : `${running} hexa jobs running`
   }
   if (s.pending.length) return `${s.pending.length} waiting for your approval`
@@ -1538,7 +1565,7 @@ export const register: Register = on => {
     const tabs: { id: Tab; label: string; key: string }[] = [
       { id: 'overview', label: 'Overview', key: '1' },
       { id: 'run', label: rn.running ? 'Run ●' : 'Run', key: '2' },
-      { id: 'inbox', label: `Inbox${waiting ? ` (${waiting} waiting)` : unread ? ` (${unread} new)` : ''}`, key: '3' },
+      { id: 'inbox', label: `Inbox${waiting ? ` (${waiting} for you)` : unread ? ' · updates' : ''}`, key: '3' },
       { id: 'features', label: 'Features', key: '4' },
       { id: 'finish', label: `To finish${s.finish.length ? ` (${s.finish.length})` : ''}`, key: '5' },
     ]
@@ -1564,7 +1591,7 @@ export const register: Register = on => {
       <Box flexDirection="column" marginTop={1}>
         <Text dimColor>{rule}</Text>
         <Text dimColor wrap="truncate-end">
-          {`ctrl+x tab: use the pane · 1–5 tabs · r refresh · Esc back to prompt · updated ${ago(fresh)} ago`}
+          {`updated ${ago(fresh)} ago · ctrl+x tab: use the pane · 1–5: tabs · Esc: prompt`}
         </Text>
       </Box>
     )
@@ -1832,7 +1859,7 @@ export const register: Register = on => {
                     {!v.showDone && done.length > 0 && (
                       <Box flexDirection="row" gap={1}>
                         <Text dimColor>{`✓ ${done.length} done`}</Text>
-                        <Button key="done" label="show" hotkey="d" plain dimColor onPress={() => setView($, { showDone: true })} />
+                        <Button key="done" label="show done steps" hotkey="d" plain dimColor onPress={() => setView($, { showDone: true })} />
                       </Box>
                     )}
                     {v.showDone && done.length > 0 && (
@@ -1874,7 +1901,7 @@ export const register: Register = on => {
               <Text dimColor wrap="wrap">{tidyText(s.next.text.replace(/session [0-9a-f-]{36}/, 'the last session'), s.project)}</Text>
               <Box flexDirection="row" gap={1}>
                 <RunAction k="run-next-ov" label="Run it" hotkey="g" variant="primary" argv={splitArgs(s.next!.command)} />
-                <Button key="copy" label="Copy" hotkey="c" plain dimColor onPress={(p: J) => copy($, s.next!.command, p.surface)} />
+                <Button key="copy" label="copy" hotkey="c" plain dimColor onPress={(p: J) => copy($, s.next!.command, p.surface)} />
               </Box>
             </Box>
           )}
@@ -1944,6 +1971,11 @@ export const register: Register = on => {
                       {`   ${n.text}`}
                     </Text>
                   )}
+                  {!w.isMain && /safe to remove/.test(n.text) && !w.dirty && (
+                    <Box marginLeft={3}>
+                      <RunAction k={`rm-${w.branch}`} label="remove landed worktrees" plain argv={['hexa', 'dev', 'worktree', 'cleanup', '--force']} />
+                    </Box>
+                  )}
                   {v.showPaths && <Text wrap="truncate-middle" dimColor>{`   ${short(w.path, s.project)}`}</Text>}
                 </Box>
               )
@@ -1974,6 +2006,16 @@ export const register: Register = on => {
                     ))}
                   {b.drift ? <Text color="warning">{` · ${b.drift} drifted`}</Text> : null}
                 </Text>
+                {(b.drifted ?? []).map(x => (
+                  <Box flexDirection="column">
+                    <Button key={`d-${x.id}`} plain onPress={() => openAdr($, x.id)}>
+                      <Text color="warning">{'≠ '}</Text>
+                      {x.id}
+                      <Text dimColor>{'  drifted: open it'}</Text>
+                    </Button>
+                    <Text dimColor wrap="wrap">{`    ${x.why}`}</Text>
+                  </Box>
+                ))}
                 {b.building.map(x => (
                   <Button key={`b-${x.id}`} plain onPress={() => openAdr($, x.id)}>
                     <Text color="suggestion">{'◐ '}</Text>
@@ -2257,7 +2299,7 @@ export const register: Register = on => {
         {v.tab === 'features' && featuresTab()}
         {v.tab === 'finish' && finishTab()}
         <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button key="refresh" label="Refresh" hotkey="r" plain dimColor onPress={() => refresh($)} />
+          <Button key="refresh" label="refresh" hotkey="r" plain dimColor onPress={() => refresh($)} />
           <Button key="help" label={v.showHelp ? 'hide what each section is' : 'what is each section?'} hotkey="?" plain dimColor onPress={() => setView($, { showHelp: !v.showHelp })} />
         </Box>
         {footer}

@@ -47,6 +47,8 @@ export type Board = {
   byState: Record<string, number>
   building: { id: string; done: number; total: number }[]
   builtIds: string[]
+  /** ADRs whose state and evidence disagree, each with what that means. */
+  drifted?: { id: string; why: string }[]
 }
 
 export type Git = {

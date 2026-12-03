@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, headline, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -686,4 +686,24 @@ test('the overview draws the grouped list of what is open, each item with its bu
     FINISH.open.push(...savedOpen)
     await ui.unmount()
   }
+})
+
+test('hexa\'s next step reads as a sentence, without its worktree path or stage prefix', () => {
+  expect(plainNext('ADR-2612030826 (worktree /var/home/u/hexa): stage build: the gate is recorded and no task is pending — move to harden'))
+    .toBe('The gate is recorded and no task is pending: move to harden')
+  expect(plainNext('none (worktree /p/x): stage harden: run the gate')).toBe('Run the gate')
+  expect(plainNext('something hexa says')).toBe('Something hexa says')
+})
+
+test('the running command shows the project as . and drifted ADRs say what drift means', () => {
+  expect(tidyArgs('analyze /var/home/u/hexa', '/var/home/u/hexa')).toBe('analyze .')
+  expect(tidyArgs('analyze /elsewhere', '/var/home/u/hexa')).toBe('analyze /elsewhere')
+  const s: any = { procs: [{ args: 'hexa analyze /p/hexa' }], runs: [], project: '/p/hexa', pending: [] }
+  expect(headline(s)).toBe('Running: analyze .')
+  const { board } = parseBoard({
+    summary: { percent: 87, built: 1, units: 2, drift: 1, by_state: {} },
+    adrs: [{ id: 'ADR-1', state: 'built', drift: ['status-behind-evidence'] }, { id: 'ADR-2', state: 'built', drift: [] }],
+  })
+  expect(board?.adrs).toBe(2)
+  expect(board?.drifted).toEqual([{ id: 'ADR-1', why: 'built by its evidence, but its status still says otherwise: hexa adr complete closes it' }])
 })
