@@ -944,3 +944,15 @@ test('the pane names the directory it reads, with home as ~', () => {
   expect(homePath('/srv/work/app')).toBe('/srv/work/app')
   expect(homePath('/home/gary')).toBe('~')
 })
+
+test('an ADR the board found only on another branch or worktree is not offered for acceptance here', () => {
+  const { proposed } = parseBoard({
+    summary: { percent: 0, built: 0, units: 0, drift: 0, by_state: {} },
+    adrs: [
+      { id: 'ADR-1', title: 'Here', state: 'proposed', in_current: true },
+      { id: 'ADR-2', title: 'Elsewhere', state: 'proposed', in_current: false, elsewhere: ['feat/x'] },
+      { id: 'ADR-3', title: 'Older board, no field', state: 'proposed' },
+    ],
+  })
+  expect(proposed.map(p => p.id)).toEqual(['ADR-1', 'ADR-3'])
+})

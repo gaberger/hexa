@@ -149,7 +149,9 @@ export function parseBoard(b: J): { board: Board | null; proposed: Pending[] } {
         .map(a => ({ id: str(a.id), why: a.drift.map((d: J) => DRIFT[str(d)] ?? str(d)).join('; ') })),
     },
     proposed: adrs
-      .filter(a => a.state === 'proposed')
+      // Only an ADR this checkout holds can be accepted here: one the board
+      // found only on another branch or worktree is accepted there.
+      .filter(a => a.state === 'proposed' && a.in_current !== false)
       .map(a => ({ kind: 'adr' as const, id: str(a.id), title: cleanTitle(str(a.id), str(a.title)), scenarios: null })),
   }
 }
