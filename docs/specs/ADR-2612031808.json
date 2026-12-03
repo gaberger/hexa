@@ -1,51 +1,58 @@
 {
+  "accepted": {
+    "at": "2026-12-03T23:25:38.595401695+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "be9fe8d6b8f71b77009fb7106601c270c148322261b091b4d79a23e3b3cfce3e",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612031808",
+  "description": "The supervisor's guards refuse unconfined agent work; carried from ADR-2611291346 §7 (S18-S21) when its phase S3 moved here.",
   "feature": "confined supervisor and eval",
-  "description": "The supervisor's guards refuse unconfined agent work; carried from ADR-2611291346 \u00a77 (S18-S21) when its phase S3 moved here.",
   "specs": [
     {
-      "id": "S01",
       "decision": [
-        "\u00a71"
+        "§1"
       ],
-      "kind": "negative",
       "description": "The supervisor does not dispatch an agent item when the adapter is none",
       "given": "an agent item ready to dispatch, a resolved adapter of none, and no supervise.allow_unconfined",
-      "when": "the supervisor's classification runs",
-      "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started"
+      "id": "S01",
+      "kind": "negative",
+      "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started",
+      "when": "the supervisor's classification runs"
     },
     {
-      "id": "S02",
       "decision": [
-        "\u00a71"
+        "§1"
       ],
-      "kind": "example",
       "description": "With allow_unconfined set by the person, the supervisor dispatches under none",
       "given": "the same item with supervise.allow_unconfined true",
-      "when": "the supervisor's classification runs",
-      "then": "the item is an agent item and is dispatched"
+      "id": "S02",
+      "kind": "example",
+      "then": "the item is an agent item and is dispatched",
+      "when": "the supervisor's classification runs"
     },
     {
-      "id": "S03",
       "decision": [
-        "\u00a71"
+        "§1"
       ],
-      "kind": "negative",
       "description": "guard_merge refuses evidence that ran unconfined",
       "given": "a pull request of the supervisor's own, green and mergeable, whose gate evidence records confined: none, and no allow_unconfined",
-      "when": "guard_merge is asked",
-      "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check"
+      "id": "S03",
+      "kind": "negative",
+      "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check",
+      "when": "guard_merge is asked"
     },
     {
-      "id": "S04",
       "decision": [
-        "\u00a71"
+        "§1"
       ],
-      "kind": "example",
       "description": "Report mode and record items are not affected",
       "given": "mode report, or a record item, with a resolved adapter of none and no allow_unconfined",
-      "when": "the supervisor's classification runs",
-      "then": "report mode reports as before and the record item is fixed as before; neither becomes a person item because of confinement"
+      "id": "S04",
+      "kind": "example",
+      "then": "report mode reports as before and the record item is fixed as before; neither becomes a person item because of confinement",
+      "when": "the supervisor's classification runs"
     }
   ]
 }
