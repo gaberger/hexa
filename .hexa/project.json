@@ -175,5 +175,10 @@
       "accept_spec": true,
       "amend_sealed_test": true
     }
+  },
+  "test": {
+    "runners": {
+      "tsx": "claude plugin test \"$(dirname \"$(dirname {file})\")\""
+    }
   }
 }
