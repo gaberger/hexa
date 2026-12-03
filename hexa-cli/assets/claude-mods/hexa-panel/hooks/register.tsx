@@ -1432,6 +1432,11 @@ export function ago(secs: number | null): string {
  * A path as a person reads it beside this project: `this checkout`, `./x`
  * inside it, `../x` beside it, `~/x` under home; anything else as given.
  */
+/** A path with the home directory as `~`: /var/home/u/x and /home/u/x are ~/x. */
+export function homePath(p: string): string {
+  return p.replace(/\/+$/, '').replace(/^\/(?:var\/)?home\/[^/]+(?=\/|$)/, '~') || '/'
+}
+
 export function tidyPath(p: string, project: string): string {
   const path = p.replace(/\/+$/, '')
   if (project) {
@@ -1910,6 +1915,7 @@ export const register: Register = on => {
     const footer = (
       <Box flexDirection="column" marginTop={1}>
         <Text dimColor>{rule}</Text>
+        {s.project ? <Text dimColor wrap="truncate-start">{`in ${homePath(s.project)}`}</Text> : null}
         <Text dimColor wrap="truncate-end">
           {`${s.hexa ? `hexa ${s.hexa.version}${s.hexa.commit ? ` @ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''}` : ''} · ` : ''}updated ${ago(fresh)} ago · ctrl+x tab: use the pane · 1–5: tabs · Esc: prompt`}
         </Text>

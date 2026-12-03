@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, acceptTarget, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, homePath, acceptTarget, staleSpecs, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -936,4 +936,11 @@ test('an answer that accepts a spec or an ADR opens it for the person; it is nev
   expect(acceptTarget('hexa spec amend ADR-9 --file hexa-cli/tests/a.rs')).toEqual({ kind: 'amend', id: 'ADR-9', file: 'hexa-cli/tests/a.rs' })
   expect(acceptTarget('git push github main')).toBeNull()
   expect(acceptTarget('')).toBeNull()
+})
+
+test('the pane names the directory it reads, with home as ~', () => {
+  expect(homePath('/home/u/projects/hexa')).toBe('~/projects/hexa')
+  expect(homePath('/home/gary/projects/hexa/')).toBe('~/projects/hexa')
+  expect(homePath('/srv/work/app')).toBe('/srv/work/app')
+  expect(homePath('/home/gary')).toBe('~')
 })
