@@ -1712,9 +1712,21 @@ fn act(
             let _ = readings;
             Ok(format!("deleted {branch} (was {head}); restore with `git push {} {head}:refs/heads/{branch}`", ctx.rn()))
         }
-        sv::Action::SealSpec { adr, .. } => {
-            anyhow::bail!("sealing {adr}'s spec is not built yet (ADR-2612031508)")
-        }
+        // `hexa spec tests` writes the tests, proves each fails, commits the red
+        // and seals; a refusal from it commits nothing (ADR-2612031508 §3).
+        sv::Action::SealSpec { adr, krate } => on_branch(
+            ctx,
+            state,
+            forge,
+            adr,
+            &format!("supervise({adr}): write and seal its accepted spec's tests"),
+            |wt| {
+                require(
+                    hexa(ctx, wt, &["spec", "tests", adr, "--crate", krate], deadline),
+                    "hexa spec tests",
+                )
+            },
+        ),
         sv::Action::Report { .. } | sv::Action::None => Ok(String::new()),
     }
 }
