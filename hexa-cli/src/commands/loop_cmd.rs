@@ -893,6 +893,9 @@ fn record_run_gate_in(
                 );
             }
             _ => {
+                // Decided before anything is written: `recorded` borrows the entry.
+                let same_gate = recorded == Some(gate);
+                let current_rank = obj.get("stage").and_then(|v| v.as_str()).map(stage_rank);
                 if recorded != Some(gate) {
                     // A new gate is counted until it is declared otherwise
                     // (ADR-2611081151 §6).
@@ -902,7 +905,12 @@ fn record_run_gate_in(
                 // When the gate was recorded or re-confirmed: the pre-edit and
                 // pre-bash hooks hold it to the current task (ADR-2611160730 §4).
                 obj.insert("gate_at".to_string(), serde_json::json!(chrono::Utc::now().to_rfc3339()));
-                obj.insert("stage".to_string(), serde_json::json!(stage));
+                // A run moves the stage forward, never back: a commit through
+                // the same gate after harden or done is not new work.
+                let is_back = same_gate && current_rank.is_some_and(|c| c > stage_rank(stage));
+                if !is_back {
+                    obj.insert("stage".to_string(), serde_json::json!(stage));
+                }
                 if let Some(f) = fast_gate {
                     obj.insert("fast_gate".to_string(), serde_json::json!(f));
                 }
@@ -910,6 +918,15 @@ fn record_run_gate_in(
         }
     })?;
     Ok(outcome)
+}
+
+/// Where a stage sits in the loop, design first; an unknown stage ranks
+/// before all of them, so a run may always move past it.
+fn stage_rank(stage: &str) -> usize {
+    ["design", "decide", "gate", "build", "harden", "done"]
+        .iter()
+        .position(|s| s.eq_ignore_ascii_case(stage))
+        .map_or(0, |i| i + 1)
 }
 
 /// The line a command prints when its run's evidence did not replace the
