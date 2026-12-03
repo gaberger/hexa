@@ -1506,12 +1506,13 @@ export const register: Register = on => {
     const unread = notes.filter(n => n.at > v.inboxSeenAt).length
     const waiting = s.pending.length
 
-    const Section = ({ title, note, children }: { title: string; note?: string; children?: J }) => (
+    const Section = ({ title, note, about, children }: { title: string; note?: string; about?: string; children?: J }) => (
       <Box flexDirection="column" marginTop={1}>
         <Text>
           <Text bold color="claude">{title.toUpperCase()}</Text>
           {note ? <Text dimColor>{`  ${note}`}</Text> : null}
         </Text>
+        {about ? <Text dimColor italic wrap="wrap">{` ${about}`}</Text> : null}
         <Box flexDirection="column" paddingLeft={1}>{children}</Box>
       </Box>
     )
@@ -1766,7 +1767,7 @@ export const register: Register = on => {
             </Box>
           )}
 
-          <Section title="Running now" note={running ? `${running}` : 'nothing'}>
+          <Section title="Running now" about={"hexa commands executing on this machine this moment; empty between commands."} note={running ? `${running}` : 'nothing'}>
             {running === 0 && <Text dimColor>No hexa command is running.</Text>}
             {s.procs.map(p => {
               const [verb, ...rest] = p.args.replace(/^hexa /, '').split(' ')
@@ -1789,7 +1790,7 @@ export const register: Register = on => {
             ))}
           </Section>
 
-          <Section title="Loop" note={!l ? 'none recorded' : s.loopIsPrevious ? `from the last session, ${l.age} ago` : 'this session'}>
+          <Section title="Loop" about={"where this session's work stands, kept between commands: the ADR, the gate that must pass, the stage and its checklist."} note={!l ? 'none recorded' : s.loopIsPrevious ? `from the last session, ${l.age} ago` : 'this session'}>
             {!l && <Text dimColor>Record one with hexa loop gate '&lt;cmd&gt;'.</Text>}
             {l && (
               <Box flexDirection="column">
@@ -1870,7 +1871,7 @@ export const register: Register = on => {
             </Box>
           )}
 
-          <Section title="Agents" note={agentCount ? `${agentCount}` : 'none'}>
+          <Section title="Agents" about={"agents registered with hexa agent register, and the paths each has leased."} note={agentCount ? `${agentCount}` : 'none'}>
             {agentCount === 0 && <Text dimColor>No agents working, no paths leased.</Text>}
             {s.subagents.map(a => (
               <Text wrap="truncate-end">
@@ -1894,6 +1895,7 @@ export const register: Register = on => {
           {s.tree && (
             <Section
               title="Working tree"
+              about="uncommitted and staged files in this checkout, and what each needs before it can be committed."
               note={s.tree.findings.some(f => f.tone === 'error') ? 'needs you' : s.tree.findings.some(f => f.tone === 'warn') ? 'to commit' : 'ok'}
             >
               {s.tree.findings.map((f, i) => (
@@ -1919,7 +1921,7 @@ export const register: Register = on => {
             </Section>
           )}
 
-          <Section title="Worktrees" note={`${s.worktrees.length}`}>
+          <Section title="Worktrees" about={"this checkout and its other git worktrees, each against main."} note={`${s.worktrees.length}`}>
             {s.worktrees.map(w => {
               const n = worktreeNote(w, base)
               return (
@@ -1948,7 +1950,7 @@ export const register: Register = on => {
             />
           </Section>
 
-          <Section title="Decisions (ADRs)" note={b ? `${b.percent}% built` : 'unavailable'}>
+          <Section title="Decisions (ADRs)" about={"how much of what the ADRs decided is built, from evidence."} note={b ? `${b.percent}% built` : 'unavailable'}>
             {!b && <Text dimColor>hexa adr board gave nothing.</Text>}
             {b && (
               <Box flexDirection="column">
