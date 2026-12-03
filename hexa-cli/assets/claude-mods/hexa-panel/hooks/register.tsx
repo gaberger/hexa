@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type {
+  Ask,
+  AskOption,
   HexaVersion,
   Supervisor,
   Ci,
@@ -268,6 +270,24 @@ export function parseCi(sha: string, runs: J, jobs: Record<string, J>): Ci | nul
 }
 
 /** What `hexa supervise status --json` says: the service, and its last pass. `null` when it gave nothing. */
+/** The open asks from `hexa ask list --json`; anything malformed is left out. */
+export function parseAsks(j: J): Ask[] {
+  if (!Array.isArray(j)) return []
+  return j.flatMap((a: J) => {
+    if (!a || typeof a.id !== 'string' || typeof a.question !== 'string' || !Array.isArray(a.options)) return []
+    const options: AskOption[] = a.options
+      .filter((o: J) => o && typeof o.label === 'string')
+      .map((o: J) => ({ label: o.label, command: typeof o.command === 'string' ? o.command : '' }))
+    return options.length ? [{ id: a.id, question: a.question, options }] : []
+  })
+}
+
+/** What Claude is told when the person answers an ask: the answer, and the command it chose, to run. */
+export function answerText(a: Ask, o: AskOption): string {
+  const said = `My answer to "${a.question}": ${o.label}.`
+  return o.command ? `${said} Run \`${o.command}\` and tell me what it did.` : `${said} Carry on with that.`
+}
+
 export function parseSupervisor(j: J): Supervisor | null {
   if (!j || typeof j !== 'object' || !j.service) return null
   const last = j.last ?? null
@@ -661,6 +681,8 @@ async function gather($: J): Promise<Snapshot> {
   const ci = await readCi($)
   const supR = await run($, ['hexa', 'supervise', 'status', '--json'])
   const supervisor = supR?.exitCode === 0 ? parseSupervisor(json(supR)) : null
+  const askR = await run($, ['hexa', 'ask', 'list', '--json'])
+  const asks = askR?.exitCode === 0 ? parseAsks(json(askR)) : []
   const verR = await run($, ['hexa', '--version'])
   const hexa = verR?.exitCode === 0 ? parseVersion(verR.stdout) : null
 
@@ -672,6 +694,7 @@ async function gather($: J): Promise<Snapshot> {
     ci,
     supervisor,
     hexa,
+    asks,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1218,6 +1241,17 @@ export function hasPlaceholder(argv: string[]): boolean {
 /** What Claude is asked when a suggested command holds a placeholder. */
 export function fillInText(argv: string[]): string {
   return `hexa suggests \`${joinArgs(argv)}\`, which has a placeholder to fill in. Work out the right value from this project, run it, and tell me what it did.`
+}
+
+/** The person answers an ask: hexa records it, and Claude is told, to carry it out. */
+async function answerAsk($: J, a: Ask, o: AskOption) {
+  const r = await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
+  if (r?.exitCode !== 0) {
+    $.ui.toast(`hexa did not take the answer${r?.stderr ? `: ${r.stderr.trim().split('\n')[0]}` : ''}`)
+    return
+  }
+  await update($, snapshot, sn => (sn ? { ...sn, asks: (sn.asks ?? []).filter(x => x.id !== a.id) } : sn))
+  await askClaudeText($, answerText(a, o))
 }
 
 /** Hand Claude a request in words, as the person's own message. */
@@ -1962,8 +1996,24 @@ export const register: Register = on => {
       const stageAt = l ? STAGES.indexOf(l.stage as (typeof STAGES)[number]) : -1
       const b = s.board
       const agentCount = s.subagents.length + s.tasks.length
+      const asks = s.asks ?? []
       return (
         <Box flexDirection="column">
+          {asks.length > 0 && (
+            <Box flexDirection="column" borderStyle="round" borderColor="permission" paddingX={1} marginBottom={1}>
+              <Text bold color="permission">{`Waiting on you (${asks.length})`}</Text>
+              {asks.map((a, i) => (
+                <Box key={`ask-${a.id}`} flexDirection="column" marginTop={i ? 1 : 0}>
+                  <Text wrap="wrap">{a.question}</Text>
+                  <Box flexDirection="row" gap={1} flexWrap="wrap">
+                    {a.options.map((o, j) => (
+                      <Button key={`ask-${a.id}-${j}`} label={o.label} variant={j === 0 ? 'primary' : 'secondary'} onPress={() => answerAsk($, a, o)} />
+                    ))}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          )}
           <Text
             bold
             color={running ? 'suggestion' : waiting ? 'permission' : s.loopIsPrevious ? 'warning' : 'success'}

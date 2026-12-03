@@ -103,6 +103,21 @@ export type Snapshot = {
   supervisor?: Supervisor | null
   /** The hexa binary the pane runs: version and the commit it was built from. */
   hexa?: HexaVersion | null
+  /** Questions an agent put to the person (`hexa ask list --json`), oldest first. */
+  asks?: Ask[]
+}
+
+/** One answer to an ask: its label, and the command that carries it out ('' runs nothing). */
+export interface AskOption {
+  label: string
+  command: string
+}
+
+/** A question an agent put to the person, shown with a button per answer. */
+export interface Ask {
+  id: string
+  question: string
+  options: AskOption[]
 }
 
 export type HexaVersion = { version: string; commit: string | null; dirty: boolean }

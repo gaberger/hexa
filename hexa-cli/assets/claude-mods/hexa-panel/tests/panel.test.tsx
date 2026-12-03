@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, parseAsks, answerText, svAction, hasPlaceholder, fillInText, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -904,4 +904,18 @@ test('a suggested command with a placeholder is never run as it stands; Claude i
   expect(hasPlaceholder(['hexa', 'spec', 'tests', 'ADR-7', '--crate', 'hexa-cli'])).toBe(false)
   expect(hasPlaceholder(['hexa', 'loop', 'gate', 'cargo test 2>&1 | head'])).toBe(false)
   expect(fillInText(['hexa', 'spec', 'tests', 'ADR-7', '--crate', '<dir>'])).toMatch(/hexa spec tests ADR-7 --crate .<dir>.*placeholder to fill in/)
+})
+
+
+test('an ask is read from hexa ask list --json, and an answer tells Claude what to run', () => {
+  const asks = parseAsks([
+    { id: 'push-main', question: 'Push the 5 commits?', options: [{ label: 'Push', command: 'git push github main' }, { label: 'Not yet', command: '' }] },
+    { id: 'bad', question: 'no options', options: [] },
+    'junk',
+  ])
+  expect(asks.map(a => a.id)).toEqual(['push-main'])
+  const a = asks[0]!
+  expect(answerText(a, a.options[0]!)).toBe('My answer to "Push the 5 commits?": Push. Run `git push github main` and tell me what it did.')
+  expect(answerText(a, a.options[1]!)).toBe('My answer to "Push the 5 commits?": Not yet. Carry on with that.')
+  expect(parseAsks(null)).toEqual([])
 })
