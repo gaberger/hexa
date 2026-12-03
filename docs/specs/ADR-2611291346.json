@@ -1,373 +1,376 @@
 {
-  "adr": "ADR-2611291346",
-  "feature": "gate-confinement",
-  "description": "A gate runs model-written code inside a confinement",
   "accepted": {
-    "by": "gaberger (/accept comment on GitHub, run 46313245846)",
-    "sha256": "4760c6d556e6d3d2b04ed0cee50a35e3d9183d4c007d9661c28075eb4246f1d4"
+    "at": "2026-12-03T23:24:24.169656458+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "6c524b0f49b4bb0b0c5bd84095d2c54bd83529111ec65f6c92bba3f2be1cade0",
+    "via": "claude-code"
   },
+  "adr": "ADR-2611291346",
+  "description": "A gate runs model-written code inside a confinement",
+  "dropped": [
+    {
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "id": "S18",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "scenario": {
+        "decision": [
+          "§7"
+        ],
+        "description": "The supervisor does not dispatch an agent item when the adapter is none",
+        "given": "an agent item ready to dispatch, a resolved adapter of none, and no supervise.allow_unconfined",
+        "id": "S18",
+        "kind": "negative",
+        "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started",
+        "when": "the supervisor's classification runs"
+      }
+    },
+    {
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "id": "S19",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "scenario": {
+        "decision": [
+          "§7"
+        ],
+        "description": "With allow_unconfined set by the person, the supervisor dispatches under none",
+        "given": "the same item with supervise.allow_unconfined true",
+        "id": "S19",
+        "kind": "example",
+        "then": "the item is an agent item and is dispatched",
+        "when": "the supervisor's classification runs"
+      }
+    },
+    {
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "id": "S20",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "scenario": {
+        "decision": [
+          "§7"
+        ],
+        "description": "guard_merge refuses evidence that ran unconfined",
+        "given": "a pull request of the supervisor's own, green and mergeable, whose gate evidence records confined: none, and no allow_unconfined",
+        "id": "S20",
+        "kind": "negative",
+        "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check",
+        "when": "guard_merge is asked"
+      }
+    },
+    {
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "id": "S21",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "scenario": {
+        "decision": [
+          "§7"
+        ],
+        "description": "Report mode and record items are not affected",
+        "given": "mode report, or a record item, with a resolved adapter of none and no allow_unconfined",
+        "id": "S21",
+        "kind": "example",
+        "then": "report mode reports as before and the record item is fixed as before; neither becomes a person item because of confinement",
+        "when": "the supervisor's classification runs"
+      }
+    }
+  ],
+  "exempt": [
+    {
+      "decision": "§7",
+      "reason": "moved to ADR-2612031808 with phase S3, with its scenarios S18-S21 (Gary's 'Split and close', 2026-12-03)"
+    }
+  ],
+  "feature": "gate-confinement",
   "sealed": {
     "hexa-cli/tests/adr_2611291346_spec.rs": "39f9e168f5055edaf563d0a9447cb1abd67b889df77d2fb2e23e86fa420b2a05",
     "hexa-core/tests/adr_2611291346_spec.rs": "6235b4b077ccf38d6747f2fc17dc875696ca42593ab8a0ad23d251960d284da7"
   },
   "specs": [
     {
-      "id": "S01",
       "decision": [
-        "\u00a71"
+        "§1"
       ],
-      "kind": "example",
       "description": "A gate command is started through the Confinement port",
       "given": "a test Confinement adapter that records each GateCommand it wraps, wired in place of the default",
-      "when": "hexa do gate runs its evidence command `true` in a worktree",
-      "then": "the adapter recorded one GateCommand whose shell text is `true` and whose working directory is the worktree, and the evidence ran as the adapter returned it",
+      "id": "S01",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s01_do_gate_runs_its_evidence_through_the_wired_adapter",
-      "red": "4ff994e"
+      "then": "the adapter recorded one GateCommand whose shell text is `true` and whose working directory is the worktree, and the evidence ran as the adapter returned it",
+      "when": "hexa do gate runs its evidence command `true` in a worktree"
     },
     {
-      "id": "S02",
       "decision": [
-        "\u00a71"
+        "§1"
       ],
-      "kind": "negative",
       "description": "No gate or evidence path spawns bash outside the port",
       "given": "the non-test sources of hexa-exec and hexa-cli",
-      "when": "the guard test scans every place that starts `bash -c` for a gate or evidence command",
-      "then": "every such place calls the one confined builder; a new `bash -c` of a gate command added elsewhere makes the guard test fail and name the file and line",
+      "id": "S02",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s02_no_gate_starts_a_shell_outside_the_confined_builder",
-      "red": "4ff994e"
+      "then": "every such place calls the one confined builder; a new `bash -c` of a gate command added elsewhere makes the guard test fail and name the file and line",
+      "when": "the guard test scans every place that starts `bash -c` for a gate or evidence command"
     },
     {
-      "id": "S03",
       "decision": [
-        "\u00a72"
+        "§2"
       ],
-      "kind": "example",
       "description": "The default policy keeps only allowlisted variables",
       "given": "an environment with PATH, HOME, CARGO_HOME, AWS_SECRET_ACCESS_KEY, SSH_AUTH_SOCK and GH_TOKEN set, and a project with no sandbox section",
-      "when": "resolve_policy(config, worktree, caches, home) and the policy is applied to `env`",
-      "then": "the gate sees PATH, HOME and CARGO_HOME and does not see AWS_SECRET_ACCESS_KEY, SSH_AUTH_SOCK or GH_TOKEN",
+      "id": "S03",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s03_the_default_environment_keeps_the_toolchain_and_drops_every_credential",
-      "red": "4ff994e"
+      "then": "the gate sees PATH, HOME and CARGO_HOME and does not see AWS_SECRET_ACCESS_KEY, SSH_AUTH_SOCK or GH_TOKEN",
+      "when": "resolve_policy(config, worktree, caches, home) and the policy is applied to `env`"
     },
     {
-      "id": "S04",
       "decision": [
-        "\u00a72"
+        "§2"
       ],
-      "kind": "example",
       "description": "A project's env_allow, allow_hosts, write_allow and deny_read extend the defaults",
       "given": "a sandbox section with env_allow [\"DATABASE_URL\"], allow_hosts [\"crates.io\"], write_allow [\"/tmp/fixtures\"] and deny_read [\"~/private\"]",
-      "when": "resolve_policy is called",
-      "then": "the policy keeps DATABASE_URL, allows crates.io, makes /tmp/fixtures writable beside the worktree, caches and run directory, and denies reading ~/private in addition to the default list (which includes ~/.ssh and ~/.aws)",
+      "id": "S04",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s04_the_projects_sandbox_section_extends_each_default",
-      "red": "4ff994e"
+      "then": "the policy keeps DATABASE_URL, allows crates.io, makes /tmp/fixtures writable beside the worktree, caches and run directory, and denies reading ~/private in addition to the default list (which includes ~/.ssh and ~/.aws)",
+      "when": "resolve_policy is called"
     },
     {
-      "id": "S05",
       "decision": [
-        "\u00a72"
+        "§2"
       ],
-      "kind": "negative",
       "description": "With no allow_hosts the policy allows no host",
       "given": "a project with no sandbox section",
-      "when": "resolve_policy is called",
-      "then": "allow_hosts is empty and the only network the policy permits is loopback inside the confinement",
+      "id": "S05",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s05_with_no_sandbox_section_only_loopback_is_reachable",
-      "red": "4ff994e"
+      "then": "allow_hosts is empty and the only network the policy permits is loopback inside the confinement",
+      "when": "resolve_policy is called"
     },
     {
-      "id": "S06",
       "decision": [
-        "\u00a72"
+        "§2"
       ],
-      "kind": "negative",
       "description": "resolve_policy reads nothing outside its arguments",
       "given": "the source of hexa-core/src/domain/confinement.rs",
-      "when": "it is read",
-      "then": "it uses no file, environment, clock, process or network API; hexa analyze reports it in the domain layer with no violation",
+      "id": "S06",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s06_the_policy_module_reaches_nothing_outside_its_arguments",
-      "red": "4ff994e"
+      "then": "it uses no file, environment, clock, process or network API; hexa analyze reports it in the domain layer with no violation",
+      "when": "it is read"
     },
     {
-      "id": "S07",
       "decision": [
-        "\u00a72"
+        "§2"
       ],
-      "kind": "example",
       "description": "env_allow [\"*\"] inherits the environment and says so",
       "given": "a sandbox section with env_allow [\"*\"]",
-      "when": "a gate runs under the none adapter",
-      "then": "the gate sees the whole environment, and its result records env: inherited",
+      "id": "S07",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s07_env_allow_star_inherits_the_environment_and_the_result_says_so",
-      "red": "4ff994e"
+      "then": "the gate sees the whole environment, and its result records env: inherited",
+      "when": "a gate runs under the none adapter"
     },
     {
-      "id": "S08",
       "decision": [
-        "\u00a73"
+        "§3"
       ],
-      "kind": "example",
       "description": "The none adapter still applies the environment allowlist",
       "given": "sandbox.adapter \"none\" and GH_TOKEN set in hexa's environment",
-      "when": "a gate runs `env`",
-      "then": "GH_TOKEN is not in the gate's output, and the result records confined: none",
+      "id": "S08",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s08_under_none_the_gate_does_not_see_a_forge_token",
-      "red": "4ff994e"
+      "then": "GH_TOKEN is not in the gate's output, and the result records confined: none",
+      "when": "a gate runs `env`"
     },
     {
-      "id": "S09",
       "decision": [
-        "\u00a73"
+        "§3"
       ],
-      "kind": "example",
       "description": "auto picks the platform adapter when its probe says it can confine",
       "given": "sandbox.adapter \"auto\" on Linux, with a landlock adapter whose probe reports available",
-      "when": "the adapter is resolved",
-      "then": "the resolved adapter is landlock",
+      "id": "S09",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s09_auto_on_linux_picks_landlock_when_its_probe_says_available",
-      "red": "4ff994e"
+      "then": "the resolved adapter is landlock",
+      "when": "the adapter is resolved"
     },
     {
-      "id": "S10",
       "decision": [
-        "\u00a73"
+        "§3"
       ],
-      "kind": "negative",
       "description": "An unknown adapter name is refused",
       "given": "sandbox.adapter \"chroot\"",
-      "when": "any gate runs",
-      "then": "it fails before the command starts with an error naming the field sandbox.adapter and the accepted names none, landlock, container, sandbox-exec and auto",
+      "id": "S10",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s10_an_unknown_adapter_is_refused_naming_the_field_and_the_accepted_names",
-      "red": "4ff994e"
+      "then": "it fails before the command starts with an error naming the field sandbox.adapter and the accepted names none, landlock, container, sandbox-exec and auto",
+      "when": "any gate runs"
     },
     {
-      "id": "S11",
       "decision": [
-        "\u00a73"
+        "§3"
       ],
-      "kind": "example",
       "description": "Under landlock a gate cannot write outside the worktree or reach a host not allowed",
       "given": "a Linux machine whose landlock probe reports available, sandbox.adapter \"landlock\", allow_hosts [\"127.0.0.1\"] served by a local listener, and a gate that writes ~/escape.txt and connects to a second address",
-      "when": "the gate runs",
-      "then": "~/escape.txt does not exist, the connection to the second address fails, and a write inside the worktree succeeds",
+      "id": "S11",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s11_under_landlock_a_gate_writes_only_its_worktree_and_reaches_only_allowed_hosts",
-      "red": "4ff994e"
+      "then": "~/escape.txt does not exist, the connection to the second address fails, and a write inside the worktree succeeds",
+      "when": "the gate runs"
     },
     {
-      "id": "S12",
       "decision": [
-        "\u00a74"
+        "§4"
       ],
-      "kind": "negative",
       "description": "A named adapter that cannot confine fails the gate",
       "given": "sandbox.adapter \"landlock\" with a landlock adapter whose probe reports unavailable: no Landlock in the kernel",
-      "when": "hexa do gate runs",
-      "then": "the gate fails with the code confinement-unavailable, the probe's reason and the setting sandbox.adapter; the command was not started and nothing was committed",
+      "id": "S12",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s12_a_named_adapter_that_cannot_confine_fails_before_the_command_starts",
-      "red": "4ff994e"
+      "then": "the gate fails with the code confinement-unavailable, the probe's reason and the setting sandbox.adapter; the command was not started and nothing was committed",
+      "when": "hexa do gate runs"
     },
     {
-      "id": "S13",
       "decision": [
-        "\u00a74"
+        "§4"
       ],
-      "kind": "example",
       "description": "auto that resolves to none says so on every run",
       "given": "sandbox.adapter \"auto\" with every platform adapter's probe reporting unavailable",
-      "when": "a gate runs and passes",
-      "then": "the first line of the gate's output and its run record read confinement: none (auto: <adapter> unavailable: <reason>)",
+      "id": "S13",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s13_auto_with_nothing_available_says_so_first_and_in_the_record",
-      "red": "4ff994e"
+      "then": "the first line of the gate's output and its run record read confinement: none (auto: <adapter> unavailable: <reason>)",
+      "when": "a gate runs and passes"
     },
     {
-      "id": "S14",
       "decision": [
-        "\u00a75"
+        "§5"
       ],
-      "kind": "example",
       "description": "Every result names the confinement it ran under",
       "given": "a gate that passes under the none adapter",
-      "when": "hexa do gate commits it",
-      "then": "the run record, the JSON object printed last, and the commit's Gate: trailer each carry confined: none",
+      "id": "S14",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s14_the_record_the_result_and_the_trailer_each_carry_confined",
-      "red": "4ff994e"
+      "then": "the run record, the JSON object printed last, and the commit's Gate: trailer each carry confined: none",
+      "when": "hexa do gate commits it"
     },
     {
-      "id": "S15",
       "decision": [
-        "\u00a75"
+        "§5"
       ],
-      "kind": "negative",
       "description": "A result with no confinement recorded is not read as confined",
       "given": "a run record written before this decision, with no confined field",
-      "when": "anything that asks whether the run was confined reads it",
-      "then": "it is read as confined: unknown, never as confined",
+      "id": "S15",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s15_a_record_without_a_confined_field_reads_as_unknown",
-      "red": "4ff994e"
+      "then": "it is read as confined: unknown, never as confined",
+      "when": "anything that asks whether the run was confined reads it"
     },
     {
-      "id": "S16",
       "decision": [
-        "\u00a76"
+        "§6"
       ],
-      "kind": "example",
       "description": "An eval scenario runs through the port with its endpoint allowed for the model process only",
       "given": "a scenario, a stub model command, an eval configured with one inference endpoint host, and a recording Confinement adapter",
-      "when": "hexa eval run --scenario <it>",
-      "then": "the adapter wrapped the setup, the model process and the outcome command; only the model process's policy allows the endpoint host; the setup and the outcome allow no host but the project's allow_hosts",
+      "id": "S16",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s16_the_eval_wraps_setup_model_and_outcome_and_only_the_model_reaches_the_endpoint",
-      "red": "4ff994e"
+      "then": "the adapter wrapped the setup, the model process and the outcome command; only the model process's policy allows the endpoint host; the setup and the outcome allow no host but the project's allow_hosts",
+      "when": "hexa eval run --scenario <it>"
     },
     {
-      "id": "S17",
       "decision": [
-        "\u00a76"
+        "§6"
       ],
-      "kind": "negative",
       "description": "A bench fixture's gate does not run outside the port",
       "given": "a recording Confinement adapter and one bench fixture",
-      "when": "hexa bench agentic runs it",
-      "then": "every gate command of the fixture went through the adapter",
+      "id": "S17",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s17_the_bench_runs_each_fixture_gate_through_the_adapter",
-      "red": "4ff994e"
+      "then": "every gate command of the fixture went through the adapter",
+      "when": "hexa bench agentic runs it"
     },
     {
-      "id": "S22",
       "decision": [
-        "\u00a78"
+        "§8"
       ],
-      "kind": "example",
       "description": "A gate under test.remote is recorded as confined by the runner and not wrapped",
       "given": "a project that declares test.remote and a recording Confinement adapter",
-      "when": "hexa do gate runs its evidence remotely",
-      "then": "the remote command template was not wrapped by the adapter and the result records confined: remote",
+      "id": "S22",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-cli/tests/adr_2611291346_spec.rs::s22_a_remote_gate_is_not_wrapped_and_records_remote",
-      "red": "4ff994e"
+      "then": "the remote command template was not wrapped by the adapter and the result records confined: remote",
+      "when": "hexa do gate runs its evidence remotely"
     },
     {
-      "id": "S23",
       "decision": [
-        "\u00a78"
+        "§8"
       ],
-      "kind": "example",
       "description": "Under managed mode the harness confines",
       "given": "managed mode active and no sandbox.adapter in the project",
-      "when": "a gate runs",
-      "then": "the resolved adapter is none and the result records confined: harness",
+      "id": "S23",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s23_managed_mode_with_no_adapter_named_records_the_harness",
-      "red": "4ff994e"
+      "then": "the resolved adapter is none and the result records confined: harness",
+      "when": "a gate runs"
     },
     {
-      "id": "S24",
       "decision": [
-        "\u00a78"
+        "§8"
       ],
-      "kind": "negative",
       "description": "Under managed mode a named adapter still applies",
       "given": "managed mode active and sandbox.adapter \"landlock\" with an available probe",
-      "when": "a gate runs",
-      "then": "the command is wrapped by landlock and the result records confined: landlock",
+      "id": "S24",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s24_managed_mode_with_landlock_named_still_wraps_with_landlock",
-      "red": "4ff994e"
+      "then": "the command is wrapped by landlock and the result records confined: landlock",
+      "when": "a gate runs"
     },
     {
-      "id": "S25",
       "decision": [
-        "\u00a79"
+        "§9"
       ],
-      "kind": "example",
       "description": "Once a platform adapter exists the default is auto",
       "given": "a project with no sandbox section, on a build that includes the landlock adapter",
-      "when": "resolve_policy is called",
-      "then": "the policy's adapter is auto",
+      "id": "S25",
+      "kind": "example",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s25_the_default_adapter_is_auto",
-      "red": "4ff994e"
+      "then": "the policy's adapter is auto",
+      "when": "resolve_policy is called"
     },
     {
-      "id": "S26",
       "decision": [
-        "\u00a79"
+        "§9"
       ],
-      "kind": "negative",
       "description": "An explicit none is kept",
       "given": "a project whose sandbox section says adapter \"none\"",
-      "when": "resolve_policy is called on a build that includes the landlock adapter",
-      "then": "the policy's adapter is none; the default does not override it",
+      "id": "S26",
+      "kind": "negative",
+      "red": "4ff994e",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s26_an_explicit_none_is_kept",
-      "red": "4ff994e"
-    }
-  ],
-  "dropped": [
-    {
-      "id": "S18",
-      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
-      "at": "2026-12-03T23:12:12.288541+00:00",
-      "scenario": {
-        "id": "S18",
-        "decision": [
-          "\u00a77"
-        ],
-        "kind": "negative",
-        "description": "The supervisor does not dispatch an agent item when the adapter is none",
-        "given": "an agent item ready to dispatch, a resolved adapter of none, and no supervise.allow_unconfined",
-        "when": "the supervisor's classification runs",
-        "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started"
-      }
-    },
-    {
-      "id": "S19",
-      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
-      "at": "2026-12-03T23:12:12.288541+00:00",
-      "scenario": {
-        "id": "S19",
-        "decision": [
-          "\u00a77"
-        ],
-        "kind": "example",
-        "description": "With allow_unconfined set by the person, the supervisor dispatches under none",
-        "given": "the same item with supervise.allow_unconfined true",
-        "when": "the supervisor's classification runs",
-        "then": "the item is an agent item and is dispatched"
-      }
-    },
-    {
-      "id": "S20",
-      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
-      "at": "2026-12-03T23:12:12.288541+00:00",
-      "scenario": {
-        "id": "S20",
-        "decision": [
-          "\u00a77"
-        ],
-        "kind": "negative",
-        "description": "guard_merge refuses evidence that ran unconfined",
-        "given": "a pull request of the supervisor's own, green and mergeable, whose gate evidence records confined: none, and no allow_unconfined",
-        "when": "guard_merge is asked",
-        "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check"
-      }
-    },
-    {
-      "id": "S21",
-      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
-      "at": "2026-12-03T23:12:12.288541+00:00",
-      "scenario": {
-        "id": "S21",
-        "decision": [
-          "\u00a77"
-        ],
-        "kind": "example",
-        "description": "Report mode and record items are not affected",
-        "given": "mode report, or a record item, with a resolved adapter of none and no allow_unconfined",
-        "when": "the supervisor's classification runs",
-        "then": "report mode reports as before and the record item is fixed as before; neither becomes a person item because of confinement"
-      }
-    }
-  ],
-  "exempt": [
-    {
-      "decision": "\u00a77",
-      "reason": "moved to ADR-2612031808 with phase S3, with its scenarios S18-S21 (Gary's 'Split and close', 2026-12-03)"
+      "then": "the policy's adapter is none; the default does not override it",
+      "when": "resolve_policy is called on a build that includes the landlock adapter"
     }
   ]
 }
