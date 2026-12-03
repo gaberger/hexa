@@ -2274,8 +2274,17 @@ extern "C" fn on_signal(sig: libc::c_int) {
 /// Install the handlers; returns the read end of the self-pipe.
 fn install_signals() -> i32 {
     let mut fds = [-1i32; 2];
-    // SAFETY: pipe2(2) fills the two descriptors; both are non-blocking.
-    let piped = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } == 0;
+    // pipe(2) and fcntl(2), not pipe2: pipe2 is Linux-only, and the release
+    // builds for macOS too.
+    // SAFETY: pipe(2) fills the two descriptors; fcntl(2) then makes each
+    // non-blocking and close-on-exec.
+    let piped = unsafe {
+        libc::pipe(fds.as_mut_ptr()) == 0
+            && fds.iter().all(|&fd| {
+                libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK) == 0
+                    && libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) == 0
+            })
+    };
     if piped {
         SIGNAL_FD.store(fds[1], Ordering::SeqCst);
     }
