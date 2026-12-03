@@ -11,6 +11,7 @@ import type {
   Loop,
   Note,
   Pending,
+  Refusal,
   Risk,
   Runner,
   Verb,
@@ -487,8 +488,51 @@ async function clearInbox($: J) {
 
 // ── the runner: hexa verbs run from the pane ────────────────────────────────
 
-const RUNNER0: Runner = { cmd: '', lines: [], running: false, code: null, startedAt: 0, endedAt: null, history: [] }
-const runner = atom({ plugin: 'hexa-panel', key: 'runner' } as const, RUNNER0, { shape: 'runner-1' })
+const RUNNER0: Runner = { cmd: '', lines: [], running: false, code: null, startedAt: 0, endedAt: null, history: [], refusals: [] }
+const runner = atom({ plugin: 'hexa-panel', key: 'runner' } as const, RUNNER0, { shape: 'runner-2' })
+
+/**
+ * The state of the work a refusal depends on: the commit, uncommitted files,
+ * the open work hexa finish lists, the loop's stage and checklist, and the
+ * worktrees. A refusal stands while this is unchanged.
+ */
+export function fingerprint(s: Snapshot | null): string {
+  if (!s) return ''
+  return JSON.stringify([
+    s.git?.head ?? '',
+    s.git?.dirty ?? 0,
+    s.finish.map(f => `${f.kind}:${f.what}`),
+    s.loop?.stage ?? '',
+    s.loop?.checklist.map(c => `${c.n}:${c.status}`) ?? [],
+    s.worktrees.map(w => `${w.branch}@${w.head}:${w.dirty ?? ''}`),
+  ])
+}
+
+/** The line of a failed run's output that says why: hexa's error, else its first line. */
+export function refusalReason(lines: readonly string[]): string {
+  const said = lines.map(l => l.trim()).filter(Boolean)
+  const err = said.find(l => /^(error|✗)|not done|refused|cannot|can't|must /i.test(l)) ?? said[0] ?? 'it failed'
+  return err.replace(/^(Error:\s*|✗\s*)/i, '').slice(0, 160)
+}
+
+/**
+ * Why a command must not be offered now, or null when it may be.
+ * A rule the pane can read from the loop comes first, then hexa's own refusal
+ * of the same command in the same state.
+ */
+export function blockedReason(argv: readonly string[], s: Snapshot | null, refusals: readonly Refusal[], now: number): string | null {
+  const full = argv[0] === 'hexa' ? [...argv] : ['hexa', ...argv]
+  const cmd = joinArgs(full)
+  if (s?.loop && !s.loopIsPrevious && cmd === 'hexa loop stage done') {
+    const open = s.loop.checklist.filter(c => c.status !== 'done')
+    if (open.length)
+      return `${open.length} checklist step${open.length === 1 ? ' is' : 's are'} not done (first: ${open[0]?.title})`
+  }
+  const fp = fingerprint(s)
+  const r = refusals.find(x => x.cmd === cmd && x.fingerprint === fp)
+  if (r) return `hexa refused it ${ago(Math.max(0, Math.floor((now - r.at) / 1000)))} ago and nothing has changed since: ${r.why}`
+  return null
+}
 const catalog = atom({ plugin: 'hexa-panel', key: 'catalog' } as const, [] as Verb[], { shape: 'catalog-1' })
 
 const MAX_LINES = 500
@@ -646,14 +690,32 @@ export function toLines(text: string): string[] {
     .map(l => l.slice(l.lastIndexOf('\r') + 1))
 }
 
+/**
+ * The hexa commands a run's output tells the person to run next, such as
+ * `land it: hexa dev worktree merge agent/x --force`, in order and once each,
+ * leaving out the command that ran.
+ */
+export function suggestedCommands(lines: readonly string[], ran = ''): string[] {
+  const out: string[] = []
+  for (const line of lines) {
+    const m = line.match(/(?:^|[\s:→>`(])(hexa\s+[a-z][\w-]*(?:\s+[^`]*)?)/)
+    if (!m) continue
+    const cmd = (m[1] ?? '').replace(/[`).,;]+\s*$/, '').replace(/\s+/g, ' ').trim()
+    if (!cmd || cmd === ran.trim() || out.includes(cmd) || /\s<[^>]+>/.test(cmd)) continue
+    out.push(cmd)
+  }
+  return out.slice(0, 4)
+}
+
 let current: J = null
 let stopped = false
 
 /** Asks first when the command changes anything; runs at once when it only reads. */
 async function requestRun($: J, argv: string[]) {
   const cat = await read($, catalog)
-  const r = risk(argv, cat)
   const full = argv[0] === 'hexa' ? argv : ['hexa', ...argv]
+  const blocked = blockedReason(full, await read($, snapshot), (await read($, runner)).refusals ?? [], await $.clock.now())
+  const r = blocked ? { level: 'blocked' as const, why: blocked, confirm: false } : risk(argv, cat)
   if (r.level === 'blocked' || r.confirm) {
     const desc = cat.find(x => x.verb === full.slice(1, 3).join(' ')) ?? cat.find(x => x.verb === full[1])
     await setView($, { confirm: { argv: full, risk: r, dryRun: !!desc?.dryRun && !full.includes('--dry-run') }, tab: 'run' })
@@ -713,13 +775,22 @@ async function startRun($: J, argv: string[]) {
     await flush()
     const endedAt = await $.clock.now()
     const secs = Math.round((endedAt - startedAt) / 1000)
-    await update($, runner, r => ({
-      ...r,
-      running: false,
-      code,
-      endedAt,
-      history: [{ cmd, code, at: endedAt, secs }, ...r.history].slice(0, 20),
-    }))
+    // hexa's verdict on this command, against the state it was given in.
+    const fp = fingerprint(await read($, snapshot))
+    const said = (await read($, runner)).lines
+    await update($, runner, r => {
+      const others = (r.refusals ?? []).filter(x => x.cmd !== cmd)
+      const refusals =
+        code != null && code !== 0 ? [{ cmd, fingerprint: fp, why: refusalReason(said), at: endedAt }, ...others].slice(0, 20) : others
+      return {
+        ...r,
+        running: false,
+        code,
+        endedAt,
+        refusals,
+        history: [{ cmd, code, at: endedAt, secs }, ...r.history].slice(0, 20),
+      }
+    })
     $.ui.toast(stopped ? `Stopped: ${cmd}` : code === 0 ? `Done: ${cmd}` : `Failed (exit ${code}): ${cmd}`)
     void refresh($)
   })()
@@ -918,6 +989,17 @@ export const register: Register = on => {
         <Box flexDirection="column" paddingLeft={1}>{children}</Box>
       </Box>
     )
+
+    // A button that runs one command, or, when hexa would refuse it now, the reason in its place.
+    const nowMs = now * 1000
+    const RunAction = (p: { k: string; label: string; argv: string[]; hotkey?: string; variant?: 'primary' | 'secondary'; plain?: boolean; dimColor?: boolean }) => {
+      const why = blockedReason(p.argv, s, rn.refusals ?? [], nowMs)
+      return why ? (
+        <Text dimColor wrap="wrap">{`⊘ ${p.label}: ${why}`}</Text>
+      ) : (
+        <Button key={p.k} label={p.label} hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => requestRun($, p.argv)} />
+      )
+    }
 
     // ── the tab bar, always on top
     const tabs: { id: Tab; label: string; key: string }[] = [
@@ -1139,7 +1221,7 @@ export const register: Register = on => {
                           {c.status === 'doing' ? `▸ ${c.title}  ← now` : `  ${c.title}`}
                         </Text>
                         {c.status === 'doing' && !s.loopIsPrevious && (
-                          <Button key={`task-done-${c.n}`} label="mark done" plain dimColor onPress={() => requestRun($, ['hexa', 'loop', 'task', 'done', String(c.n)])} />
+                          <RunAction k={`task-done-${c.n}`} label="mark done" plain dimColor argv={['hexa', 'loop', 'task', 'done', String(c.n)]} />
                         )}
                       </Box>
                     ))}
@@ -1148,7 +1230,7 @@ export const register: Register = on => {
                 {s.loopIsPrevious && (
                   <Box flexDirection="row" gap={1}>
                     <Text color="warning">Not yet carried into this session.</Text>
-                    <Button key="resume" label="Resume it" onPress={() => requestRun($, ['hexa', 'loop', 'resume'])} />
+                    <RunAction k="resume" label="Resume it" argv={['hexa', 'loop', 'resume']} />
                   </Box>
                 )}
               </Box>
@@ -1166,7 +1248,7 @@ export const register: Register = on => {
               <Text bold wrap="truncate-end">{s.next.command}</Text>
               <Text dimColor wrap="wrap">{tidyText(s.next.text.replace(/session [0-9a-f-]{36}/, 'the last session'), s.project)}</Text>
               <Box flexDirection="row" gap={1}>
-                <Button key="run-next-ov" label="Run it" hotkey="g" variant="primary" onPress={() => requestRun($, splitArgs(s.next!.command))} />
+                <RunAction k="run-next-ov" label="Run it" hotkey="g" variant="primary" argv={splitArgs(s.next!.command)} />
                 <Button key="copy" label="Copy" hotkey="c" plain dimColor onPress={(p: J) => copy($, s.next!.command, p.surface)} />
               </Box>
             </Box>
@@ -1307,7 +1389,7 @@ export const register: Register = on => {
             <Box flexDirection="row" gap={1}>
               <Text dimColor>Next step:</Text>
               <Text bold wrap="truncate-end">{s.next.command}</Text>
-              <Button key="run-next" label="Run it" hotkey="g" variant="primary" onPress={() => requestRun($, splitArgs(s.next!.command))} />
+              <RunAction k="run-next" label="Run it" hotkey="g" variant="primary" argv={splitArgs(s.next!.command)} />
             </Box>
           )}
 
@@ -1372,11 +1454,22 @@ export const register: Register = on => {
               </Box>
               <Box flexDirection="row" gap={1}>
                 {rv.running && <Button key="stop" label="Stop" hotkey="s" onPress={() => stopRun($)} />}
-                {!rv.running && <Button key="again" label="Run again" hotkey="a" plain dimColor onPress={() => requestRun($, splitArgs(rv.cmd))} />}
+                {!rv.running && <RunAction k="again" label="Run again" hotkey="a" plain dimColor argv={splitArgs(rv.cmd)} />}
                 {!rv.running && <Button key="clear-out" label="Clear" plain dimColor onPress={() => clearOutput($)} />}
                 {rv.lines.length > room && <Text dimColor>{`last ${room} of ${rv.lines.length} lines`}</Text>}
               </Box>
-              <Code source={(rv.lines.slice(-room).join('\n') || (rv.running ? '…' : '(no output)'))} wrap="truncate-end" />
+              <Code source={(rv.lines.slice(-room).join('\n') || (rv.running ? '…' : '(no output)'))} wrap="wrap" />
+              {!rv.running && rv.code !== 0 && suggestedCommands(rv.lines, rv.cmd).length > 0 && (
+                <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="suggestion" paddingX={1}>
+                  <Text bold color="suggestion">hexa suggests</Text>
+                  {suggestedCommands(rv.lines, rv.cmd).map((cmd, i) => (
+                    <Box flexDirection="row" gap={1}>
+                      <RunAction k={`suggest-${i}`} label="run" variant={i === 0 ? 'primary' : 'secondary'} argv={splitArgs(cmd)} />
+                      <Text wrap="wrap">{cmd}</Text>
+                    </Box>
+                  ))}
+                </Box>
+              )}
             </Box>
           )}
 
@@ -1387,7 +1480,9 @@ export const register: Register = on => {
                   <Text color={rec.code === 0 ? 'success' : rec.code == null ? 'warning' : 'error'}>{rec.code === 0 ? '✓' : rec.code == null ? '■' : '✗'}</Text>
                   <Text wrap="truncate-end">{rec.cmd}</Text>
                   <Text dimColor>{`${ago(Math.max(0, now - Math.floor(rec.at / 1000)))} ago`}</Text>
-                  {!rv.running && <Button key={`hist-${i}`} label="again" plain dimColor onPress={() => requestRun($, splitArgs(rec.cmd))} />}
+                  {!rv.running && !blockedReason(splitArgs(rec.cmd), s, rn.refusals ?? [], nowMs) && (
+                    <Button key={`hist-${i}`} label="again" plain dimColor onPress={() => requestRun($, splitArgs(rec.cmd))} />
+                  )}
                 </Box>
               ))}
             </Section>
@@ -1477,7 +1572,7 @@ export const register: Register = on => {
               <Box flexDirection="row" gap={1} paddingLeft={2}>
                 <Text color="suggestion" wrap="truncate-end">{cmd}</Text>
                 {/^hexa\s/.test(cmd) && (
-                  <Button key={`fin-run-${i}`} label="run" plain onPress={() => requestRun($, splitArgs(cmd))} />
+                  <RunAction k={`fin-run-${i}`} label="run" plain argv={splitArgs(cmd)} />
                 )}
                 <Button key={`fin-${i}`} label="copy" plain dimColor onPress={(p: J) => copy($, cmd, p.surface)} />
               </Box>

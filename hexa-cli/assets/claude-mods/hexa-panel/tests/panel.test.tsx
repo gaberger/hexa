@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, joinArgs, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, blockedReason, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -84,9 +84,17 @@ function answer(argv: readonly string[], ran: string[]) {
   return { exitCode: 1, stdout: '', stderr: 'unknown', isStdoutTruncated: false, isStderrTruncated: false }
 }
 
+/** Commands the stubbed hexa refuses, with what it says. */
+const REFUSE: Record<string, string> = {}
+
 function engine(on: any, ran: string[] = [], asked: string[] = [], spawned: string[] = []) {
   on('process.spawn', async function* (_: any, e: any) {
-    spawned.push(e.argv.join(' '))
+    const cmd = e.argv.join(' ')
+    spawned.push(cmd)
+    if (REFUSE[cmd]) {
+      yield { stream: 'stderr', text: REFUSE[cmd] }
+      return { value: { code: 1, signal: null } }
+    }
     yield { stream: 'stdout', text: '\u001b[1mline one\u001b[0m\nline ' }
     yield { stream: 'stdout', text: 'two\n50%\r100%\n' }
     return { value: { code: 0, signal: null } }
@@ -384,5 +392,75 @@ test('picking a verb puts it in the field label, and Enter runs it with the argu
   await ui.input({ key: 'cmd-status', text: '' })
   for (let i = 0; i < 20 && spawned.length === 0; i++) await settle()
   expect(spawned).toEqual(['hexa status'])
+  await ui.unmount()
+})
+
+test('a failed run offers the hexa commands its output suggests', () => {
+  const lines = [
+    'Error: not done: a plan ends with its tasks done and everything on main; these are not:',
+    '  - unlanded: agent/c6b299f6: 11 commits not on main (/home/u/projects/.hexa-agents/factory-rebaser)',
+    '    land it: hexa dev worktree merge agent/c6b299f6 --force',
+    '  - run `hexa graph build` first.',
+    '  usage: hexa spec tests <ADR> --crate <dir>',
+    'hexa loop stage done',
+  ]
+  expect(suggestedCommands(lines, 'hexa loop stage done')).toEqual([
+    'hexa dev worktree merge agent/c6b299f6 --force',
+    'hexa graph build',
+  ])
+})
+
+const SNAP: any = {
+  at: 0, project: '/p', person: 'Gary', error: null,
+  git: { branch: 'main', head: 'abc', upstream: '', ahead: 0, behind: 0, dirty: 0 },
+  procs: [], runs: [], tasks: [], subagents: [], otherLoops: [], worktrees: [], board: null, next: null,
+  pending: [], features: [], finish: [], loopIsPrevious: false,
+  loop: { session: 'me', adr: 'ADR-1', stage: 'build', gate: 'x', age: '', alive: true, thisSession: true, worktree: '/p',
+    checklist: [{ n: 1, title: 'Seal tests', status: 'done' }, { n: 2, title: 'Build it', status: 'doing' }] },
+}
+
+test('a command is not offered while a rule the pane can read forbids it', () => {
+  expect(blockedReason(['hexa', 'loop', 'stage', 'done'], SNAP, [], 0)).toBe('1 checklist step is not done (first: Build it)')
+  const allDone = { ...SNAP, loop: { ...SNAP.loop, checklist: SNAP.loop.checklist.map((c: any) => ({ ...c, status: 'done' })) } }
+  expect(blockedReason(['loop', 'stage', 'done'], allDone, [], 0)).toBeNull()
+  // Another session's loop is not this one's rule.
+  expect(blockedReason(['hexa', 'loop', 'stage', 'done'], { ...SNAP, loopIsPrevious: true }, [], 0)).toBeNull()
+  expect(blockedReason(['hexa', 'status'], SNAP, [], 0)).toBeNull()
+})
+
+test('a refused command stays unoffered until the state it was refused in changes', () => {
+  const refusal = { cmd: 'hexa spec verify ADR-1', fingerprint: fingerprint(SNAP), why: 'scenario S03 fails', at: 0 }
+  expect(blockedReason(['hexa', 'spec', 'verify', 'ADR-1'], SNAP, [refusal], 120_000)).toBe(
+    'hexa refused it 2m ago and nothing has changed since: scenario S03 fails')
+  expect(blockedReason(['hexa', 'spec', 'verify', 'ADR-2'], SNAP, [refusal], 0)).toBeNull()
+  // A new commit, an edited file, a finished step or a merged worktree lifts it.
+  for (const changed of [
+    { ...SNAP, git: { ...SNAP.git, head: 'def' } },
+    { ...SNAP, git: { ...SNAP.git, dirty: 1 } },
+    { ...SNAP, finish: [{ kind: 'unlanded', what: 'x', fix: 'y' }] },
+    { ...SNAP, worktrees: [{ path: '/w', branch: 'agent/x', head: '1', ahead: 0, behind: 0, dirty: 0, isMain: false }] },
+  ]) expect(blockedReason(['hexa', 'spec', 'verify', 'ADR-1'], changed, [refusal], 0)).toBeNull()
+})
+
+test('the reason given for a refusal is hexa\'s own error line', () => {
+  expect(refusalReason(['', 'Error: not done: a plan ends with its tasks done', '  - unlanded: x'])).toBe('not done: a plan ends with its tasks done')
+  expect(refusalReason(['something broke'])).toBe('something broke')
+  expect(refusalReason([])).toBe('it failed')
+})
+
+test('after hexa refuses the next step, the pane shows why instead of a Run button', async ($, on) => {
+  const spawned: string[] = []
+  REFUSE['hexa spec verify ADR-1'] = 'Error: scenario S03 fails\n'
+  engine(on, [], [], spawned)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-run' })
+  await ui.press({ key: 'run-next' })
+  for (let i = 0; i < 20 && !(await ui.find({ type: 'Text', text: /exit 1/ })); i++) await settle()
+  expect(spawned).toEqual(['hexa spec verify ADR-1'])
+  expect(await ui.find({ type: 'Button', key: 'run-next' } as any)).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'again' } as any)).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /Run it: hexa refused it .* scenario S03 fails/ }))).toBeDefined()
+  delete REFUSE['hexa spec verify ADR-1']
   await ui.unmount()
 })

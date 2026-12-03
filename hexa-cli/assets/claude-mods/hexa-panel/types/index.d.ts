@@ -141,7 +141,12 @@ export type Runner = {
   startedAt: number
   endedAt: number | null
   history: RunRecord[]
+  /** Commands hexa refused, with the state they were refused in. */
+  refusals: Refusal[]
 }
+
+/** hexa's refusal of a command, and the state of the work when it said so. */
+export type Refusal = { cmd: string; fingerprint: string; why: string; at: number }
 
 export type Note = {
   id: string
