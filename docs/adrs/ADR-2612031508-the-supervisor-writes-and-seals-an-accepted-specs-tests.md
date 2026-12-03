@@ -24,9 +24,13 @@ So every ADR whose spec is accepted and unsealed stops there. The supervisor cla
 
 3. **It runs the existing verb on its own branch and adds no checks of its own.** In its `supervise/<ADR>` worktree it runs `hexa spec tests <ADR> --crate <dir>`. That verb already requires every generated test to fail before the code exists, records the red commit and seals the files. A refusal from it (a test that passes, a compile error, zero tests) commits and pushes nothing. It is reported as a failed attempt under ADR-2611290029 §11: backoff, then parked.
 
-4. **The sealed tests and the code that passes them land in one pull request.** The red commit is pushed to `supervise/<ADR>`, as the supervisor's other work is (ADR-2611290029 §5). It is never pushed to the default branch. The merge guard already requires green CI, so the pull request cannot merge on red tests. It merges only after the supervisor's agent step (`Dispatch`) has built to the sealed tests on the same branch and CI is green.
+4. **The sealed tests and the code that passes them land in one pull request (constraint).** The red commit is pushed to `supervise/<ADR>`, as the supervisor's other work is (ADR-2611290029 §5). It is never pushed to the default branch. The merge guard already requires green CI, so the pull request cannot merge on red tests. It merges only after the supervisor's agent step (`Dispatch`) has built to the sealed tests on the same branch and CI is green.
 
-5. **What it spends is counted.** `hexa spec tests` calls a model. The call's cost goes into the supervisor's daily spend, and a pass with no budget left takes no seal step (ADR-2611290029 §9).
+5. **A pass with no budget left takes no seal step.** The budget refusal is the one every agent step meets (ADR-2611290029 §9), and the item stays the person's, naming the budget.
+
+6. **What it spends is counted (constraint).** `hexa spec tests` calls a model through hexa's inference layer, which already adds each call's cost to the daily spend the supervisor reads.
+
+> 2026-12-03 Amended by Gary, in the hexa panel: §4 and §6 (split from §5) are constraints. Their scenarios (S08, S09, S10) held through existing code before this ADR, so no test could fail first; they are dropped from the spec as prose.
 
 ## Consequences
 
