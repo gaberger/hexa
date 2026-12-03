@@ -1,6 +1,7 @@
 # ADR-2611290029: A supervisor service drives every ADR to its end
 
-**Status:** Accepted
+**Status:** Completed
+> 2026-12-03 Completed: S1-S4 built; spec verifies 62 of 62, 0 pending; S5 and S6 split to ADR-2612031807
 > 2026-12-03 Accepted: Accepted by Gary in conversation on 2026-12-03, after reviewing the supervisor's own proposal to accept it (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-11-29
 **Proposal:** proposal 2611282245 (`docs/analysis/`, 2026-11-28), moved here unchanged in substance once the owner asked for hexa's own workflow to be followed: "you are supposed to read hexa instructions" (2026-11-29).
