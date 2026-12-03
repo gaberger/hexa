@@ -656,6 +656,7 @@ async function refresh($: J) {
     const prev = await read($, snapshot)
     const snap = await reading
     await update($, snapshot, () => snap)
+    await syncDetail($, snap)
     const notes = diff(prev, snap)
     if (notes.length) {
       const at = snap.at
@@ -721,16 +722,96 @@ async function openAdr($: J, id: string, from?: Feature) {
   await setView($, { detail })
 }
 
+/**
+ * A spec record as Markdown: its feature, then each decision's scenarios with Given, When and Then
+ * on their own lines, negatives and properties marked. `null` when the record does not parse.
+ */
+export function specMarkdown(j: J): string | null {
+  const list: J[] = Array.isArray(j?.specs) ? j.specs : Array.isArray(j?.scenarios) ? j.scenarios : []
+  if (!j || !list.length) return null
+  const decisionOf = (x: J) => (Array.isArray(x.decision) ? x.decision.flat().join(', ') : str(x.decision)) || 'Other'
+  const order: string[] = []
+  for (const x of list) if (!order.includes(decisionOf(x))) order.push(decisionOf(x))
+  const accepted = j.accepted ? `Accepted by ${str(j.accepted.by)} on ${str(j.accepted.at).slice(0, 10)}.` : 'Not accepted yet.'
+  const out = [`# ${str(j.feature || j.adr)}`, '', str(j.description), '', `*${list.length} scenarios · ${accepted}*`]
+  for (const dec of order) {
+    out.push('', `## ${dec}`)
+    for (const x of list.filter(y => decisionOf(y) === dec)) {
+      const tag = x.kind === 'negative' ? ' *(must refuse)*' : x.kind === 'property' ? ' *(for every case)*' : ''
+      out.push('', `### ${str(x.id)} · ${str(x.description)}${tag}`, '', `- **Given** ${str(x.given)}`, `- **When** ${str(x.when)}`, `- **Then** ${str(x.then)}`)
+    }
+  }
+  return out.join('\n')
+}
+
+/** Whether `path` (relative to the project) has changes no commit holds yet. */
+async function uncommitted($: J, path: string): Promise<boolean> {
+  const r = await run($, ['git', '--no-optional-locks', 'status', '--porcelain', '--', path])
+  return r?.exitCode === 0 && r.stdout.trim().length > 0
+}
+
+/**
+ * Commit one decision record (an ADR or a spec record) by itself, as hexa wants an acceptance
+ * committed: only files under docs/adrs or docs/specs, never source.
+ */
+async function commitRecord($: J, path: string, message: string): Promise<string | null> {
+  if (!/^docs\/(adrs|specs)\/[^/]+$/.test(path)) return `not a decision record: ${path}`
+  const s = await read($, snapshot)
+  const cwd = s?.project || undefined
+  const add = await run($, ['git', 'add', '--', path], cwd)
+  if (add?.exitCode !== 0) return (add?.stderr || 'git add failed').trim()
+  const c = await run($, ['git', 'commit', '-q', '-m', message, '--', path], cwd)
+  return c?.exitCode === 0 ? null : (c?.stderr || c?.stdout || 'git commit failed').trim().split('\n').pop() ?? 'git commit failed'
+}
+
+/** The record file an open document stands for, relative to the project. */
+async function recordPath($: J, d: Detail): Promise<string | null> {
+  if (d.kind === 'spec') return `docs/specs/${d.id}.json`
+  if (d.kind !== 'adr') return null
+  const s = await read($, snapshot)
+  const abs = s ? await adrFile($, s.project, d.id) : null
+  return abs && s ? abs.slice(s.project.replace(/\/+$/, '').length + 1) : null
+}
+
+/**
+ * Keeps an open document in step with the project after each refresh: accepted elsewhere, it stops
+ * offering Accept; with changes no commit holds, it says so; a refusal from an earlier state goes.
+ */
+async function syncDetail($: J, snap: Snapshot) {
+  const v = await read($, view)
+  const d = v.detail
+  if (!d || d.step === 'running' || (d.kind !== 'spec' && d.kind !== 'adr')) return
+  const waiting = snap.pending.some(p => p.kind === d.kind && p.id === d.id)
+  const path = await recordPath($, d)
+  const dirty = path ? await uncommitted($, path) : false
+  const patch: Partial<Detail> = {}
+  if (d.canAccept && !waiting) {
+    patch.canAccept = false
+    patch.settled = `${d.kind === 'spec' ? 'This spec' : d.id} is accepted.${dirty ? ' The acceptance is not committed yet.' : ''}`
+  }
+  if ((d.uncommitted ?? false) !== dirty) patch.uncommitted = dirty
+  if (d.message?.startsWith('hexa refused') && (d.uncommitted ?? false) !== dirty) patch.message = null
+  if (Object.keys(patch).length) await patchDetail($, patch)
+}
+
 async function openSpec($: J, id: string) {
   typedReason = ''
   const s = await read($, snapshot)
-  const r = await run($, ['hexa', 'spec', 'show', id])
+  let md: string | null = null
+  try {
+    md = s ? specMarkdown(JSON.parse(await $.fs.read(`${s.project}/docs/specs/${id}.json`))) : null
+  } catch {
+    md = null
+  }
+  const r = md ? null : await run($, ['hexa', 'spec', 'show', id])
   const pending = s?.pending.find(p => p.kind === 'spec' && p.id === id)
   const detail: Detail = {
     kind: 'spec',
     id,
     title: pending?.title ?? id,
-    body: (r?.stdout || r?.stderr || `hexa spec show ${id} gave nothing.`).replace(/\u001b\[[0-9;]*m/g, ''),
+    markdown: !!md,
+    uncommitted: await uncommitted($, `docs/specs/${id}.json`),
+    body: md ?? (r?.stdout || r?.stderr || `hexa spec show ${id} gave nothing.`).replace(/\u001b\[[0-9;]*m/g, ''),
     canAccept: !!pending,
     rationale: '',
     step: 'reason',
@@ -821,7 +902,14 @@ async function confirmAccept($: J, drawn: Detail) {
         : ['hexa', 'adr', 'accept', d.id, '--rationale', d.rationale.trim(), '--by', who]
   const r = await run($, argv, s?.project || undefined, 60_000)
   if (r?.exitCode === 0) {
-    $.ui.toast(d.kind === 'amend' ? `Sealed test edit of ${d.id} recorded by ${who}` : `${d.kind === 'spec' ? 'Spec for ' : ''}${d.id} accepted by ${who}`)
+    // An acceptance counts once a commit holds it: commit the record alone, as hexa asks.
+    const path = d.kind === 'amend' ? null : await recordPath($, d)
+    const failed = path ? await commitRecord($, path, `${d.kind === 'spec' ? 'spec' : 'adr'}: ${d.id} accepted by ${who}`) : null
+    $.ui.toast(
+      d.kind === 'amend'
+        ? `Sealed test edit of ${d.id} recorded by ${who}`
+        : `${d.kind === 'spec' ? 'Spec for ' : ''}${d.id} accepted by ${who}${failed ? `; not committed: ${failed}` : ', and committed'}`,
+    )
     await setView($, { detail: null })
   } else {
     const why = (r?.stderr || r?.stdout || '').replace(/\u001b\[[0-9;]*m/g, '').trim().split('\n').filter(Boolean).pop()
@@ -1677,13 +1765,34 @@ export const register: Register = on => {
           </Box>
           <Text dimColor wrap="truncate-end">{d.title}</Text>
           <Box flexDirection="column" marginTop={1}>
-            {d.kind !== 'adr' ? (
+            {d.kind !== 'adr' && !d.markdown ? (
               <Code source={lines.slice(0, room).join('\n')} wrap="truncate-end" />
             ) : (
               <Markdown text={lines.slice(0, room).join('\n')} />
             )}
             {lines.length > room && <Text dimColor>{`… ${lines.length - room} more lines in the file`}</Text>}
           </Box>
+          {d.settled && <Text color="success" wrap="wrap">{`✓ ${d.settled}`}</Text>}
+          {d.uncommitted && d.kind !== 'amend' && (
+            <Box flexDirection="column" marginTop={1}>
+              <Text color="warning" wrap="wrap">
+                {d.canAccept
+                  ? 'This file has changes no commit holds yet, and hexa accepts only what a commit holds. Commit it first; nothing else is committed.'
+                  : 'This file has changes no commit holds yet.'}
+              </Text>
+              <Button
+                key="commit-record"
+                label="commit this file"
+                variant={d.canAccept ? 'primary' : 'secondary'}
+                onPress={async () => {
+                  const path = await recordPath($, d)
+                  const failed = path ? await commitRecord($, path, `${d.kind === 'spec' ? 'spec' : 'adr'}: ${d.id} ${d.canAccept ? 'draft' : 'record'}`) : 'no file'
+                  $.ui.toast(failed ? `Not committed: ${failed}` : `Committed ${path}`)
+                  await refresh($)
+                }}
+              />
+            </Box>
+          )}
           {d.canAccept && (
             <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="permission" paddingX={1}>
               <Text bold color="permission">{d.kind === 'spec' ? 'Accept this spec' : d.kind === 'amend' ? 'Record this edit to a sealed test' : 'Accept this decision'}</Text>

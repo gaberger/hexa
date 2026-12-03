@@ -174,6 +174,12 @@ export type Detail = {
   step: 'reason' | 'confirm' | 'running'
   /** What the box says back: a missing reason, or why hexa refused. */
   message: string | null
+  /** The body is Markdown (an ADR, or a spec built from its record), not plain text. */
+  markdown?: boolean
+  /** The record file has changes no commit holds: hexa accepts only a committed one. */
+  uncommitted?: boolean
+  /** Said once the document no longer waits, such as when it was accepted meanwhile. */
+  settled?: string | null
 }
 
 export type View = {

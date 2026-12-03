@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -764,4 +764,25 @@ test('a worktree with nothing of its own gets a button that removes it alone', a
     AGENT_X.status = saved.status
     await ui.unmount()
   }
+})
+
+test('a spec reads as Markdown: a section per decision, each scenario with Given, When and Then', () => {
+  const md = specMarkdown({
+    adr: 'ADR-7', feature: 'paging', description: 'Split a list into pages',
+    specs: [
+      { id: 'S01', decision: ['§1'], kind: 'example', description: 'An even split', given: '10 items', when: 'paged by 5', then: '2 pages' },
+      { id: 'S02', decision: ['§1'], kind: 'negative', description: 'No empty page', given: '10 items', when: 'paged by 5', then: 'no third page' },
+      { id: 'S03', decision: ['§2'], kind: 'property', description: 'Every item once', given: 'any list', when: 'paged', then: 'each item on one page' },
+    ],
+  })!
+  expect(md).toContain('# paging')
+  expect(md).toContain('*3 scenarios · Not accepted yet.*')
+  expect(md).toContain('## §1')
+  expect(md).toContain('### S02 · No empty page *(must refuse)*')
+  expect(md).toContain('### S03 · Every item once *(for every case)*')
+  expect(md).toContain('- **Given** 10 items\n- **When** paged by 5\n- **Then** 2 pages')
+  expect(md.indexOf('## §1')).toBeLessThan(md.indexOf('## §2'))
+  expect(specMarkdown({ adr: 'x', accepted: { by: 'Gary', at: '2026-12-03T17:53:22Z' }, specs: [{ id: 'S1', decision: ['§1'], description: 'd', given: 'g', when: 'w', then: 't' }] }))
+    .toContain('Accepted by Gary on 2026-12-03.')
+  expect(specMarkdown({})).toBeNull()
 })
