@@ -271,6 +271,14 @@ fn loop_step(lp: &Value, design: Option<&str>, gates: &Value) -> Value {
         .or_else(|| tasks.iter().find(|t| t["status"] != "done"));
     if let Some(t) = pending {
         let n = show(&t["n"]);
+        // The close task is ticked by the stage that closes the ADR, never by hand.
+        if t["closeout"] == "close" {
+            return step(
+                "task",
+                format!("task {n}: {} (closed by `hexa loop stage done` once its spec verifies)", show(&t["title"])),
+                Some("hexa loop stage done".into()),
+            );
+        }
         return step("task", format!("task {n}: {}", show(&t["title"])), Some(format!("hexa loop task done {n}")));
     }
     let stage = lp["stage"].as_str().unwrap_or("decide");
@@ -1207,6 +1215,10 @@ mod tests {
         assert_eq!(kind(next_step(&lp("g", tasks.clone()), None, &json!({"g": {"passed": false}}))), "fix-gate");
         let t = next_step(&lp("g", tasks), None, &json!({"g": {"passed": true}}));
         assert_eq!((kind(t.clone()), t["command"].clone()), ("task".to_string(), json!("hexa loop task done 2")));
+        // A close task is closed by `hexa loop stage done`; `task done` refuses it.
+        let close = json!([{"n": 1, "title": "Land", "status": "done", "closeout": "land"}, {"n": 2, "title": "Close ADR-1", "status": "todo", "closeout": "close", "adr": "ADR-1"}]);
+        let c = next_step(&lp("g", close), None, &json!({"g": {"passed": true}}));
+        assert_eq!(c["command"], json!("hexa loop stage done"), "{c}");
         let a = next_step(&lp("g", json!([])), None, &none);
         assert_eq!((kind(a.clone()), a["command"].clone()), ("advance".to_string(), json!("hexa loop stage build")));
     }

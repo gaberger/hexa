@@ -247,6 +247,11 @@ fn task_items(entry: &Value) -> Vec<Item> {
     crate::commands::loop_cmd::entry_tasks(entry)
         .into_iter()
         .filter(|(_, _, st)| st != "done")
+        // The close task is listed as the ADR's own item, closed by `hexa loop
+        // stage done`: `task done` refuses it.
+        .filter(|(n, _, _)| {
+            entry["tasks"].get(n.saturating_sub(1)).and_then(|t| t.get("closeout")).and_then(|v| v.as_str()) != Some("close")
+        })
         .map(|(n, title, st)| Item {
             kind: "task",
             what: format!("[{}] {n} {title}", if st == "doing" { ">" } else { " " }),

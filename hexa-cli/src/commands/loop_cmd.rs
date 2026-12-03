@@ -441,7 +441,7 @@ fn loop_listing(
     let s = |k: &str, d: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(e)
         .into_iter()
-        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status }))
+        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout }))
         .collect();
     let done = checklist.iter().filter(|t| t["status"] == "done").count();
     let total = checklist.len();
@@ -766,7 +766,7 @@ pub fn loop_summary(dir: &Path) -> serde_json::Value {
     let s = |k: &str, d: &str| entry.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(&entry)
         .into_iter()
-        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status }))
+        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout }))
         .collect();
     let done = checklist.iter().filter(|t| t["status"] == "done").count();
     let mut v = serde_json::json!({
@@ -1170,7 +1170,7 @@ fn previous_summary(
     let s = |k: &str, d: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(e)
         .into_iter()
-        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status }))
+        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout }))
         .collect();
     let done = checklist.iter().filter(|t| t["status"] == "done").count();
     let age = entry_age_secs(e, now);
@@ -1666,6 +1666,8 @@ pub struct Task {
     pub n: usize,
     pub title: String,
     pub status: String,
+    /// `land` or `close` for the close-out tasks, which `task done` does not tick.
+    pub closeout: Option<String>,
 }
 
 /// The work's own steps, for the counts: the checklist without the close-out
@@ -1688,6 +1690,7 @@ fn task_list(state: &serde_json::Value) -> Vec<Task> {
                     n: i + 1,
                     title: t.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                     status: t.get("status").and_then(|v| v.as_str()).unwrap_or("todo").to_string(),
+                    closeout: t.get("closeout").and_then(|v| v.as_str()).map(str::to_string),
                 })
                 .collect()
         })
