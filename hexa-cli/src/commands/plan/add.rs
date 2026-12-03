@@ -11,7 +11,6 @@
 //! spec's acceptance, the plan's tasks) live here too.
 
 use std::collections::BTreeSet;
-use std::io::IsTerminal;
 use std::path::{Component, Path, PathBuf};
 
 use hexa_core::ports::ledger::covers;
@@ -57,7 +56,7 @@ impl PlanError {
 
 /// JSON when asked, and whenever stdout is not a terminal (ADR-2611051850 §7).
 pub(super) fn want_json(flag: bool) -> bool {
-    flag || !std::io::stdout().is_terminal()
+    flag || !crate::fmt::stdout_is_for_a_person()
 }
 
 /// Print the result or the refusal. A refusal exits 1; in JSON mode it is the

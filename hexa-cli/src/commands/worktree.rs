@@ -224,12 +224,11 @@ fn refuse_unfinished_tasks(candidates: &[(String, String)]) -> anyhow::Result<()
 /// that are not ready and why. Pure reading; no merge is run.
 async fn merge_order(json: bool) -> anyhow::Result<()> {
     use hexa_core::ports::ledger::{overlaps, TaskStatus};
-    use std::io::IsTerminal;
     let cwd = std::env::current_dir()?;
     let ledger = match crate::commands::task_ledger::read(&cwd) {
         Ok(l) => l,
         Err(e) => {
-            if json || !std::io::stdout().is_terminal() {
+            if json || !crate::fmt::stdout_is_for_a_person() {
                 let mut v = serde_json::to_value(&e)?;
                 v["ok"] = serde_json::json!(false);
                 println!("{}", serde_json::to_string_pretty(&v)?);
@@ -292,7 +291,7 @@ async fn merge_order(json: bool) -> anyhow::Result<()> {
         "not_ready": not_ready,
         "note": "Inner layers merge first (domain, ports, use cases, adapters, composition root), each later task rebasing on the earlier and re-passing its gate; within a layer the order is by finish time. This verb merges nothing: use `hexa dev worktree merge <branch> --force`.",
     });
-    if json || !std::io::stdout().is_terminal() {
+    if json || !crate::fmt::stdout_is_for_a_person() {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }

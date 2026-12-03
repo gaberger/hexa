@@ -24,7 +24,6 @@ use hexa_core::ports::ledger::{
     find_overlap, never_leasable, normalize_lease, Ledger, LedgerError, Task, TaskStatus,
 };
 use serde_json::{json, Value};
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -226,7 +225,7 @@ pub async fn run(action: AgentAction) -> anyhow::Result<()> {
 }
 
 fn want_json(flag: bool) -> bool {
-    flag || !std::io::stdout().is_terminal()
+    flag || !crate::fmt::stdout_is_for_a_person()
 }
 
 /// Print the result or the refusal; a refusal exits 1 with nothing else on stderr in JSON mode.

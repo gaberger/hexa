@@ -107,9 +107,8 @@ pub fn entries() -> Value {
 
 /// `hexa describe`: prints [`entries`] as JSON, pretty on a terminal and on one line otherwise.
 pub fn run() -> anyhow::Result<()> {
-    use std::io::IsTerminal;
     let v = entries();
-    if std::io::stdout().is_terminal() {
+    if crate::fmt::stdout_is_for_a_person() {
         println!("{}", serde_json::to_string_pretty(&v)?);
     } else {
         println!("{v}");

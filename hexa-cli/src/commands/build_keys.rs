@@ -6,7 +6,6 @@
 //! be graphed is an error, never a skipped selection: a check that could not
 //! look has not passed.
 
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,7 +18,7 @@ use serde_json::{json, Value};
 const SHOWN: usize = 3;
 
 pub async fn run(selections: Vec<String>, json_out: bool, text: bool) -> anyhow::Result<()> {
-    let as_json = json_out || (!text && !std::io::stdout().is_terminal());
+    let as_json = json_out || (!text && !crate::fmt::stdout_is_for_a_person());
     let dir = std::env::current_dir()?;
     match compute(&dir, &selections) {
         Ok(report) => {

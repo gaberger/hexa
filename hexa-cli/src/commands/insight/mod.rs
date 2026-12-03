@@ -95,14 +95,13 @@ pub fn hook_summary(since: DateTime<Utc>, project: Option<&str>) -> anyhow::Resu
 
 /// `hexa insight hooks`.
 fn hooks_run(since: &str, project: Option<&str>, json: bool) -> anyhow::Result<()> {
-    use std::io::IsTerminal;
     let start = window_start(since)?;
     let project = project.map(|p| {
         let path = if p == "." { repo_root().unwrap_or_else(|| std::path::PathBuf::from(p)) } else { std::path::PathBuf::from(p) };
         path.canonicalize().unwrap_or(path).to_string_lossy().into_owned()
     });
     let s = hook_summary(start, project.as_deref())?;
-    if json || !std::io::stdout().is_terminal() {
+    if json || !crate::fmt::stdout_is_for_a_person() {
         println!("{}", serde_json::to_string_pretty(&s)?);
         return Ok(());
     }

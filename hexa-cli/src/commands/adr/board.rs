@@ -6,7 +6,6 @@
 //! page `--html` names.
 
 use std::collections::HashSet;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -66,7 +65,7 @@ pub async fn run(
     products: Vec<PathBuf>,
     strict: bool,
 ) -> anyhow::Result<()> {
-    let as_json = json || (!text && !std::io::stdout().is_terminal());
+    let as_json = json || (!text && !crate::fmt::stdout_is_for_a_person());
     let Some(adr_dir) = find_adr_dir() else {
         return refuse(as_json, no_adrs("there is no docs/adrs/ directory here or above"));
     };

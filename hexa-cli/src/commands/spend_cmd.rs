@@ -144,7 +144,6 @@ fn runs_report(rows: &[Value], args: &SpendArgs) -> anyhow::Result<()> {
 
 /// `--check`: the flagged runs and the budget alert. Reads only.
 fn check_report(rows: &[Value], args: &SpendArgs) -> anyhow::Result<()> {
-    use std::io::IsTerminal;
     let from = since_arg(args.since.as_deref());
     let flagged: Vec<Value> = spend::since(rows, &from)
         .into_iter()
@@ -159,7 +158,7 @@ fn check_report(rows: &[Value], args: &SpendArgs) -> anyhow::Result<()> {
         "flagged": flagged,
         "budget": { "spent_today": spent_today, "budget_usd_per_day": budget, "fraction": fraction, "alert": alert },
     });
-    if args.json || !std::io::stdout().is_terminal() {
+    if args.json || !crate::fmt::stdout_is_for_a_person() {
         println!("{report}");
     } else if flagged.is_empty() && !alert {
         println!("{} no flagged runs; today's spend ${spent_today:.2} is under the alert line", "\u{2b21}".cyan());

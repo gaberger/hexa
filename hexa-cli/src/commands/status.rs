@@ -30,7 +30,6 @@ use chrono::{DateTime, Utc};
 use clap::Args;
 use colored::Colorize;
 use serde_json::{json, Value};
-use std::io::IsTerminal;
 use std::path::Path;
 
 use crate::commands::run_record::{self, RunRecord};
@@ -59,7 +58,7 @@ pub struct StatusArgs {
 }
 
 pub async fn run(args: StatusArgs) -> anyhow::Result<()> {
-    let as_json = args.json || !std::io::stdout().is_terminal();
+    let as_json = args.json || !crate::fmt::stdout_is_for_a_person();
     emit(&args, as_json)
 }
 

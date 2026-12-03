@@ -651,10 +651,9 @@ async fn build(a: BuildArgs) -> anyhow::Result<()> {
 const BUILD_WARNINGS_SHOWN: usize = 20;
 
 fn decisions(a: DecisionsArgs) -> anyhow::Result<()> {
-    use std::io::IsTerminal;
     let graph = load_graph(&a.path)?;
     let (mode, list) = hexa_graph::decisions::find(&graph, &a.query, a.limit.max(1));
-    if a.json || !std::io::stdout().is_terminal() {
+    if a.json || !crate::fmt::stdout_is_for_a_person() {
         println!("{}", serde_json::to_string_pretty(&json!({ "query": a.query, "mode": mode, "decisions": list }))?);
         return Ok(());
     }

@@ -478,8 +478,7 @@ fn transition(
     println!("  {} (recorded under the status)", rationale.dimmed());
     println!("  {} file updated (uncommitted — commit to record the transition in history)", "\u{2192}".dimmed());
     if let Some(record) = accepted {
-        use std::io::IsTerminal;
-        if !std::io::stdout().is_terminal() {
+        if !crate::fmt::stdout_is_for_a_person() {
             println!("{}", serde_json::json!({ "ok": true, "adr": canonical_adr_id(adr_id), "file": id, "status": new_status, "accepted": record }));
         }
     }

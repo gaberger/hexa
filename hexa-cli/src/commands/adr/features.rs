@@ -8,7 +8,6 @@
 //! one ADR it is given.
 
 use std::collections::HashMap;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use colored::Colorize;
@@ -60,7 +59,7 @@ struct Refusal {
 
 pub async fn run(o: Options) -> anyhow::Result<()> {
     let md = o.md || o.check.is_some();
-    let machine = o.json || (!o.text && !std::io::stdout().is_terminal());
+    let machine = o.json || (!o.text && !crate::fmt::stdout_is_for_a_person());
     let refusal = Refusal { json: machine, to_stderr: md && o.check.is_none() };
 
     let mut wanted: Vec<FeatureState> = Vec::new();
@@ -415,7 +414,7 @@ If the decision gives no feature, reply with the header row and the separator ro
 /// ADR that has none. Without `--write` it prints the section and writes
 /// nothing.
 pub async fn extract(adr: String, write: bool, as_json: bool) -> anyhow::Result<()> {
-    let refusal = Refusal { json: as_json || !std::io::stdout().is_terminal(), to_stderr: false };
+    let refusal = Refusal { json: as_json || !crate::fmt::stdout_is_for_a_person(), to_stderr: false };
     let Some(adr_dir) = find_adr_dir() else {
         return refuse(refusal, no_adrs("there is no docs/adrs/ directory here or above"));
     };

@@ -335,7 +335,7 @@ fn coverage_report(adr: &Adr, spec: &Spec, alt: bool) -> (bool, Value) {
 /// Agent-first output (ADR-2611051850 §7): a verb's JSON when stdout is not a
 /// terminal.
 fn want_json() -> bool {
-    !std::io::stdout().is_terminal()
+    !crate::fmt::stdout_is_for_a_person()
 }
 
 /// Refuse with a structured error and exit 1: JSON on stdout when it is not a
