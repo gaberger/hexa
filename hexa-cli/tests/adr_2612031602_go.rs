@@ -3,6 +3,9 @@
 //! before the code, from the accepted scenarios.
 
 use std::path::Path;
+
+/// An ADR as the fixture writes it: id, status, release, extra header lines.
+type Adr<'a> = (&'a str, &'a str, Option<&'a str>, &'a str);
 use std::process::Command;
 
 
@@ -80,7 +83,7 @@ fn s14_go_does_not_list_a_later_release() {
 /// one of the open release's open items.
 #[test]
 fn s21_the_first_step_is_always_an_open_item_of_the_open_release() {
-    let sets: [&[(&str, &str, Option<&str>, &str)]; 3] = [
+    let sets: [&[Adr]; 3] = [
         &[("ADR-1", "Accepted", Some("26.12.2"), ""), ("ADR-2", "Accepted", None, ""), ("ADR-3", "Accepted", Some("26.12.4"), "")],
         &[("ADR-1", "Completed", Some("26.12.2"), ""), ("ADR-2", "Proposed", Some("26.12.2"), ""), ("ADR-3", "Accepted", None, "")],
         &[("ADR-1", "Accepted", None, ""), ("ADR-2", "Accepted", None, ""), ("ADR-3", "Accepted", Some("26.12.3"), "")],

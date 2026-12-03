@@ -7,11 +7,22 @@
     "via": "claude-code"
   },
   "adr": "ADR-2612031602",
+  "amendments": [
+    {
+      "at": "2026-12-03T23:43:44.913827596+00:00",
+      "base_commit": "bd9394030daef57d146d621888fc649c00a6c905",
+      "by": "Gary",
+      "file": "hexa-cli/tests/adr_2612031602_go.rs",
+      "from": "27cb6771d362f9eff7a3c1db59bed8287e7e1fc07a17022cefb429f0b6ff18c1",
+      "reason": "Read the diff; the tests still assert what the spec says",
+      "to": "df0c6d0e6313ba8fb5a3f578ccf2a2990e225cbf4fef267e6c5eee9c26e6c3f9"
+    }
+  ],
   "description": "An ADR names its release in one header line, and a release is exactly the ADRs that name it.",
   "feature": "Release scope",
   "sealed": {
     "hexa-cli/tests/adr_2612031602_e2e.rs": "8f4f1be48ac3f373e9899ac780e892c759c16e3711e6e894d00236bbe352e93e",
-    "hexa-cli/tests/adr_2612031602_go.rs": "27cb6771d362f9eff7a3c1db59bed8287e7e1fc07a17022cefb429f0b6ff18c1",
+    "hexa-cli/tests/adr_2612031602_go.rs": "df0c6d0e6313ba8fb5a3f578ccf2a2990e225cbf4fef267e6c5eee9c26e6c3f9",
     "hexa-cli/tests/adr_2612031602_spec.rs": "fd50a094d7c02d4ece3435c66679660648de6da6402560accb7318ba0ac977fe"
   },
   "specs": [
