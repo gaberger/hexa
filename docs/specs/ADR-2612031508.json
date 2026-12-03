@@ -10,6 +10,7 @@
   "description": "The supervisor writes and seals an accepted spec's tests",
   "feature": "supervisor-seals-tests",
   "sealed": {
+    "hexa-cli/tests/adr_2612031508_e2e.rs": "2c3c1e249e1aae83a2ae06d2ac39be21f9c5ed384bc221694287e8905b3c51de",
     "hexa-cli/tests/adr_2612031508_spec.rs": "e1e146abe27d28c9c848ddef53946932b4382f6b1d7fc40d54e5c4bdf226c0a3"
   },
   "specs": [
@@ -86,6 +87,8 @@
       "given": "An ADR with spec in `SpecState::Accepted` and a valid gate",
       "id": "S06",
       "kind": "example",
+      "red": "13d6a3e",
+      "test": "hexa-cli/tests/adr_2612031508_e2e.rs::s06_the_supervisor_writes_and_seals_the_tests_on_its_own_branch",
       "then": "It runs `hexa spec tests <ADR> --crate <dir>` in `supervise/<ADR>`",
       "when": "The supervisor acts on `Action::SealSpec { adr, krate }`"
     },
@@ -97,6 +100,8 @@
       "given": "An ADR with spec in `SpecState::Accepted`",
       "id": "S07",
       "kind": "negative",
+      "red": "13d6a3e",
+      "test": "hexa-cli/tests/adr_2612031508_e2e.rs::s07_a_refusal_from_spec_tests_pushes_nothing_and_is_a_failed_attempt",
       "then": "It commits and pushes nothing, reports as a failed attempt",
       "when": "`hexa spec tests <ADR> --crate <dir>` returns a refusal"
     },
