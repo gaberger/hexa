@@ -7,10 +7,22 @@
     "via": "other"
   },
   "adr": "ADR-2612030826",
+  "amendments": [
+    {
+      "at": "2026-12-03T15:24:26.512542108+00:00",
+      "base_commit": "c7bd17cbe6324ad6c0ded7935252f8ebae473c91",
+      "by": "Claude (asked by Gary)",
+      "file": "hexa-cli/tests/adr_2612030826_spec.rs",
+      "from": "8bfaa429c190ea5066b6222dc5746f3778b97cd28c2b9ea13759a6ccf1c949b3",
+      "reason": "Rewritten from the spec's §1-§2 before the code; the first generation was red for the wrong reasons; §3 moves to the pane's own tests. Recorded by Claude at Gary's request in the session (2026-12-03)",
+      "to": "48fb376d25b8885cb3dab058e9163e1f0463056c7ac735ecc2f2edbb2f7a66ca"
+    }
+  ],
   "description": "Setup installs hexa-panel mod and it opens only in hexa projects",
   "feature": "hexa-panel installation and behavior",
   "red": "c7bd17c",
   "sealed": {
+    "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612030826.test.tsx": "baa3fa3a967398b4ff16f5340428c43689482ae7e1a93cc99bd389098240039c",
     "hexa-cli/tests/adr_2612030826_spec.rs": "48fb376d25b8885cb3dab058e9163e1f0463056c7ac735ecc2f2edbb2f7a66ca"
   },
   "specs": [
@@ -82,7 +94,8 @@
       "given": "a Claude Code session whose working directory holds a `.hexa/` folder",
       "id": "S05",
       "kind": "example",
-      "test": "hexa-cli/tests/adr_2612030826_spec.rs::hexa_panel_opens_in_hexa_project",
+      "red": "5744b8e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612030826.test.tsx::hexa-panel opens in a hexa project",
       "then": "the pane is opened, `hexa status --json` is run, and a 10-second timer is started",
       "when": "hexa-panel's `session.start` hook runs"
     },
@@ -94,6 +107,8 @@
       "given": "a Claude Code session whose working directory has no `.hexa/` folder",
       "id": "S06",
       "kind": "negative",
+      "red": "5744b8e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612030826.test.tsx::outside a hexa project the pane opens nothing, runs nothing and starts no timer",
       "then": "no pane is opened, no command is run, and no timer is started; `/hexa-panel` is still registered",
       "when": "hexa-panel's `session.start` hook runs"
     },
@@ -105,7 +120,8 @@
       "given": "a Claude Code session whose working directory has no `.hexa/` folder",
       "id": "S07",
       "kind": "negative",
-      "test": "hexa-cli/tests/adr_2612030826_spec.rs::hexa_panel_message_outside_hexa_project",
+      "red": "5744b8e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612030826.test.tsx::/hexa-panel outside a hexa project says so instead of showing an error",
       "then": "the pane opens with one line saying the folder is not a hexa project and naming `hexa init`; no hexa command is run",
       "when": "the person runs `/hexa-panel`"
     },
@@ -117,7 +133,8 @@
       "given": "working directories with and without a `.hexa/` folder, in any order across sessions",
       "id": "S09",
       "kind": "property",
-      "test": "hexa-cli/tests/adr_2612030826_spec.rs::hexa_panel_behavior_consistent_with_hexa_folder",
+      "red": "5744b8e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612030826.test.tsx::for any working directory, the pane opens and polls exactly when .hexa/ is there",
       "then": "for each, hexa-panel's `session.start` hook opens the pane and starts its timer if and only if that directory holds `.hexa/`",
       "when": "hexa-panel's `session.start` hook runs in each"
     }
@@ -125,16 +142,5 @@
   "universal": [
     "§2",
     "§3"
-  ],
-  "amendments": [
-    {
-      "at": "2026-12-03T15:24:26.512542108+00:00",
-      "base_commit": "c7bd17cbe6324ad6c0ded7935252f8ebae473c91",
-      "by": "Claude (asked by Gary)",
-      "file": "hexa-cli/tests/adr_2612030826_spec.rs",
-      "from": "8bfaa429c190ea5066b6222dc5746f3778b97cd28c2b9ea13759a6ccf1c949b3",
-      "reason": "Rewritten from the spec's §1-§2 before the code; the first generation was red for the wrong reasons; §3 moves to the pane's own tests. Recorded by Claude at Gary's request in the session (2026-12-03)",
-      "to": "48fb376d25b8885cb3dab058e9163e1f0463056c7ac735ecc2f2edbb2f7a66ca"
-    }
   ]
 }
