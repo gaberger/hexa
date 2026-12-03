@@ -1,6 +1,7 @@
 # ADR-2611290029: A supervisor service drives every ADR to its end
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-03 Accepted: Accepted by Gary in conversation on 2026-12-03, after reviewing the supervisor's own proposal to accept it (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-11-29
 **Proposal:** proposal 2611282245 (`docs/analysis/`, 2026-11-28), moved here unchanged in substance once the owner asked for hexa's own workflow to be followed: "you are supposed to read hexa instructions" (2026-11-29).
 **Drivers:** Gary Berger, 2026-11-28: "one of the things we learned was having a hexa supervisor to ensure all workplans get finished for each ADR. this has to be run in a systemd servicr and wakes up", then "create an ADR outlining a supervisor agent", and, on the first draft (a timer that started a one-pass verb): "we need a long running procrss ensures work completes so it stands in for me". Asked which of the human steps to hand over, "all"; asked for the daily cap, "100"; on the rule that an agent never accepts a spec, "that needs to change"; on the close-out, "no adrs are not complete until workplans are complete and all tests pass". The same day, ADR-2610281500 and ADR-2610281700 passed 30 days in Proposed and turned `hexa adr doctor` red in CI, with their work built and nobody there to close them out (PR #96 does it by hand).
