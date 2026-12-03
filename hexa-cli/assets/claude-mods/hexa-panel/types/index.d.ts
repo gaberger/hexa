@@ -91,6 +91,42 @@ export type Snapshot = {
   finish: FinishItem[]
   /** The main checkout's uncommitted state, read against hexa's commit rules. */
   tree: TreeReport | null
+  /** How far the loop's ADR has come through the pipeline, read from its files. */
+  work: WorkState | null
+}
+
+/** The loop's ADR as its files record it. */
+export type WorkState = {
+  adr: string
+  title: string
+  /** The ADR's **Status:** line, lower case: proposed, accepted, completed… */
+  status: string
+  /** none: no spec file; draft: not accepted; accepted: no sealed tests; sealed: red recorded. */
+  spec: 'none' | 'draft' | 'accepted' | 'sealed'
+  scenarios: number
+  sealed: string[]
+}
+
+/** One step of the pipeline, and whose it is. */
+export type GuideStep = { label: string; state: 'done' | 'now' | 'todo'; who: 'you' | 'agent' | 'hexa' }
+
+/** What the guide offers for the step at hand. */
+export type GuideAction =
+  | { kind: 'run'; label: string; argv: string[] }
+  | { kind: 'open'; label: string; doc: 'adr' | 'spec'; id: string }
+  | { kind: 'tab'; label: string; tab: Tab }
+  | { kind: 'copy'; label: string; cmd: string }
+
+/** Where the work stands and the one thing to do now, in plain words. */
+/** One thing hexa says is open, with whose it is and what deals with it. */
+export type Blocker = { text: string; who: 'you' | 'agent' | 'other' | 'hexa'; why: string; action: GuideAction | null }
+
+export type Guide = {
+  title: string
+  steps: GuideStep[]
+  /** What stands between the step at hand and done, when hexa refused it. */
+  blockers: Blocker[]
+  now: { text: string; why: string; who: 'you' | 'agent' | 'hexa'; action: GuideAction | null }
 }
 
 /** One thing the working tree says, with the command that deals with it. */

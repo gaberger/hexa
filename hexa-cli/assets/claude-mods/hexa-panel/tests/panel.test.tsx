@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, blockedReason, diagnoseTree, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, blockedReason, blockers, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -517,4 +517,75 @@ test('a clean tree says so, and a spec acceptance is found too', () => {
   expect(parseAcceptances('+++ b/docs/specs/ADR-2612030826.json\n+  "accepted": {\n')).toEqual([
     { id: 'ADR-2612030826', file: 'docs/specs/ADR-2612030826.json' },
   ])
+})
+
+const WORK = (over: any = {}) => ({ adr: 'ADR-7', title: 'a thing', status: 'accepted', spec: 'accepted', scenarios: 9, sealed: [], ...over })
+
+test('the guide walks the pipeline: each step names whose it is and why', () => {
+  const at = (work: any, extra: any = {}) => guide({ ...SNAP, tree: null, work, ...extra })
+
+  const proposed = at(WORK({ status: 'proposed', spec: 'none' }))
+  expect(proposed.steps.map(s => s.state)).toEqual(['now', 'todo', 'todo', 'todo', 'todo', 'todo'])
+  expect(proposed.now.who).toBe('you')
+  expect(proposed.now.action).toEqual({ kind: 'open', label: 'Open ADR-7', doc: 'adr', id: 'ADR-7' })
+
+  const draft = at(WORK({ spec: 'draft' }))
+  expect(draft.steps.map(s => s.state)).toEqual(['done', 'done', 'now', 'todo', 'todo', 'todo'])
+  expect(draft.now.text).toBe('Read the 9 scenarios and accept them if they say what "correct" means.')
+
+  const accepted = at(WORK())
+  expect(accepted.now.who).toBe('agent')
+  expect(accepted.now.action).toEqual({ kind: 'copy', label: 'Copy the command', cmd: 'hexa spec tests ADR-7 --crate <crate dir>' })
+
+  const sealed = at(WORK({ spec: 'sealed', sealed: ['t.rs'] }))
+  expect(sealed.now.action).toEqual({ kind: 'run', label: 'Check the tests', argv: ['hexa', 'spec', 'verify', 'ADR-7'] })
+
+  const built = at(WORK({ spec: 'sealed' }), { board: { builtIds: ['ADR-7'] } })
+  expect(built.steps[5]?.state).toBe('now')
+})
+
+test('what blocks the work comes before the next pipeline step', () => {
+  const tree = { staged: [], unstaged: [], untracked: 0, findings: [{ tone: 'error', text: '2 source files are staged by hand', detail: [], fixes: [] }] }
+  const g = guide({ ...SNAP, tree, work: WORK() })
+  expect(g.now.text).toBe('Sort out the working tree first.')
+  expect(g.now.why).toMatch(/^2 source files are staged by hand\. /)
+  // The pipeline still shows where the work stands.
+  expect(g.steps.find(s => s.state === 'now')?.label).toBe('Seal failing tests')
+
+  const busy = guide({ ...SNAP, tree: null, work: WORK(), procs: [{ pid: 1, secs: 9, args: '/usr/bin/hexa spec tests ADR-7 --crate x' }] })
+  expect(busy.now).toMatchObject({ who: 'hexa', text: 'Wait: hexa spec tests ADR-7 --crate x is running.' })
+})
+
+test('with no ADR in the loop the guide falls back to the inbox, then hexa\'s next step', () => {
+  expect(guide({ ...SNAP, tree: null, work: null, pending: [{ kind: 'adr', id: 'ADR-9', title: 'x', scenarios: null }] }).now.action)
+    .toEqual({ kind: 'tab', label: 'Review them', tab: 'inbox' })
+  expect(guide({ ...SNAP, tree: null, work: null, next: { text: 'do x', command: 'hexa status' } }).now.action)
+    .toEqual({ kind: 'run', label: 'Run it', argv: ['hexa', 'status'] })
+  expect(guide({ ...SNAP, tree: null, work: null }).now.text).toBe('Nothing is in flight.')
+})
+
+test('a refused next step becomes the list of what blocks it, each with whose it is', () => {
+  const finish = [
+    { kind: 'unpushed', what: '16 commits not on github/main', fix: 'push it: git push' },
+    { kind: 'task', what: '[ ] 3 Land on main', fix: 'finish it, then: hexa loop task done 3' },
+    { kind: 'unlanded', what: 'agent/c6b: 11 commits not on main (/p/x)', fix: 'land it: hexa dev worktree merge agent/c6b --force' },
+    { kind: 'landed', what: '1 worktree already on main and clean: agent/cos (/p/y)', fix: 'remove them: hexa dev worktree cleanup --force' },
+    { kind: 'orientation', what: 'the code graph is stale: graph context answers about old code', fix: 'hexa graph build' },
+  ]
+  const other = { ...SNAP.loop, session: '0714b968aaaa', adr: 'ADR-2612030826', thisSession: false, alive: true, checklist: [{ n: 3, title: 'Land on main', status: 'todo' }] }
+  const s = { ...SNAP, tree: null, work: null, finish, otherLoops: [other], next: { text: 'move to done', command: 'hexa loop stage done' },
+    loop: { ...SNAP.loop, adr: 'none', stage: 'harden', checklist: [] } }
+  const bs = blockers(s)
+  expect(bs.map(b => b.who)).toEqual(['you', 'other', 'you', 'agent', 'agent'])
+  expect(bs[1]?.why).toBe('Session 0714b968 is on ADR-2612030826. It finishes this; wait for it.')
+  expect(bs[2]).toMatchObject({ text: 'agent/c6b: 11 commits not on main', action: { kind: 'run', argv: ['hexa', 'dev', 'worktree', 'merge', 'agent/c6b', '--force'] } })
+  expect(bs[0]?.action).toEqual({ kind: 'copy', label: 'Copy git push', cmd: 'git push' })
+
+  const g = guide(s, 'hexa refused it')
+  expect(g.title).toBe('A small change (no ADR) · stage harden · gate x')
+  expect(g.blockers.length).toBe(5)
+  expect(g.now.text).toBe('hexa loop stage done waits on 5 open items; start with: agent/c6b: 11 commits not on main')
+  expect(g.now.who).toBe('you')
+  expect(fixCommand('finish it, then: hexa loop task done 3')).toBe('hexa loop task done 3')
+  expect(fixCommand('close it out, once everything above is done: hexa loop stage done')).toBe('hexa loop stage done')
 })

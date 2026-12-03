@@ -13,7 +13,12 @@ import type {
   Pending,
   Refusal,
   Risk,
+  Blocker,
+  Guide,
+  GuideAction,
+  GuideStep,
   TreeFinding,
+  WorkState,
   TreeReport,
   Runner,
   Verb,
@@ -32,7 +37,7 @@ const TITLE = 'hexa'
 const EVERY_MS = 10_000
 
 // Change a tag when that value's fields change: a reload keeps the old value.
-const snapshot = atom({ plugin: 'hexa-panel', key: 'snapshot' } as const, null, { shape: 'snapshot-3' })
+const snapshot = atom({ plugin: 'hexa-panel', key: 'snapshot' } as const, null, { shape: 'snapshot-4' })
 const VIEW0: View = {
   tab: 'overview',
   showDone: false,
@@ -409,6 +414,36 @@ async function pendingSpecs($: J, project: string): Promise<Pending[]> {
 
 let person = ''
 
+/** The loop's ADR and its spec, as their files say: the guide's facts. */
+async function workState($: J, project: string, adr: string): Promise<WorkState | null> {
+  if (!project || !/^ADR-\S+$/.test(adr)) return null
+  let title = adr
+  let status = 'unknown'
+  try {
+    const files: J[] = await $.fs.list(`${project}/docs/adrs`)
+    const f = files.find(e => String(e.name).startsWith(adr))
+    if (f) {
+      const text: string = await $.fs.read(`${project}/docs/adrs/${f.name}`)
+      title = (text.match(/^#\s+(.+)$/m)?.[1] ?? adr).replace(/^ADR-\S+:\s*/, '')
+      status = (text.match(/^\*\*Status:\*\*\s*(\w+)/m)?.[1] ?? text.match(/^status:\s*(\w+)/m)?.[1] ?? 'unknown').toLowerCase()
+    }
+  } catch {
+    // No ADR folder: the guide says what it can.
+  }
+  let spec: WorkState['spec'] = 'none'
+  let scenarios = 0
+  let sealed: string[] = []
+  try {
+    const j = JSON.parse(await $.fs.read(`${project}/docs/specs/${adr}.json`))
+    scenarios = Array.isArray(j.specs) ? j.specs.length : 0
+    sealed = Array.isArray(j.sealed) ? j.sealed.map(String) : []
+    spec = !j.accepted ? 'draft' : sealed.length && j.red ? 'sealed' : 'accepted'
+  } catch {
+    // No spec yet.
+  }
+  return { adr, title, status, spec, scenarios, sealed }
+}
+
 async function gather($: J): Promise<Snapshot> {
   const [statusR, boardR, wtR, psR, featR, finR] = await Promise.all([
     run($, ['hexa', 'status', '--json']),
@@ -464,10 +499,13 @@ async function gather($: J): Promise<Snapshot> {
     tree = diagnoseTree(porc.stdout, acc?.exitCode === 0 ? acc.stdout : '', branchFiles)
   }
 
+  const work = await workState($, st.project, st.loop?.adr ?? '')
+
   return {
     at: await $.clock.now(),
     person,
     tree,
+    work,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1003,6 +1041,197 @@ export function splitPath(text: string, project: string): { what: string; path: 
   return m ? { what: tidyText(m[1] ?? '', project), path: tidyPath(m[2] ?? '', project) } : { what: tidyText(text, project), path: null }
 }
 
+/**
+ * The guide: where the work stands in hexa's gate-first pipeline, and the one
+ * thing to do now, whose it is, and why. hexa has many verbs; this picks one.
+ */
+/** The command in a hexa finish fix such as `land it: hexa dev worktree merge x --force`, if it names one. */
+export function fixCommand(fix: string): string | null {
+  const m = fix.match(/(?:^|:\s*)((?:hexa|git)\s+[^<>]+?)\s*$/)
+  return m?.[1] ?? null
+}
+
+/**
+ * hexa finish's open items, each with whose it is: yours to decide, another
+ * session's to finish, or a chore any agent can run.
+ */
+export function blockers(s: Snapshot): Blocker[] {
+  const mine = new Set((s.loop && !s.loopIsPrevious ? s.loop.checklist : []).map(c => c.title))
+  const others = s.otherLoops.filter(l => l.alive)
+  return s.finish.map(f => {
+    const cmd = fixCommand(f.fix)
+    const run = (label: string): GuideAction | null => (cmd && cmd.startsWith('hexa') ? { kind: 'run', label, argv: splitArgs(cmd) } : cmd ? { kind: 'copy', label, cmd } : null)
+    const title = f.what.replace(/^\[.\]\s*\d+\s*/, '')
+    switch (f.kind) {
+      case 'unpushed':
+        return { text: f.what, who: 'you', why: 'Pushing publishes your work. Only you decide when.', action: run('Copy git push') }
+      case 'unlanded':
+        return {
+          text: f.what.replace(/\s*\(.*\)$/, ''),
+          who: 'you',
+          why: 'Land it on main, or delete the branch if it is superseded. Landing runs its gate first.',
+          action: run('Land it'),
+        }
+      case 'task':
+        if (mine.has(title)) return { text: `Your loop: ${title}`, who: 'you', why: f.fix, action: null }
+        return {
+          text: `Another session's step: ${title}`,
+          who: 'other',
+          why: others.length
+            ? `Session ${others.map(o => o.session.slice(0, 8)).join(', ')} is on ${others[0]?.adr}. It finishes this; wait for it.`
+            : 'A session recorded this step and is gone. Resume it with hexa loop resume, or remove the step.',
+          action: null,
+        }
+      case 'adr':
+        return { text: f.what, who: others.length ? 'other' : 'agent', why: 'It closes last, once the work above is done.', action: null }
+      case 'landed':
+        return { text: f.what.replace(/\s*\(.*\)$/, ''), who: 'agent', why: 'A chore: its work is on main, nothing is lost.', action: run('Remove it') }
+      case 'draft':
+        return { text: f.what.split(':')[0] ?? f.what, who: 'agent', why: 'A chore: drafts nobody turned into plans.', action: run('Clear them') }
+      case 'orientation':
+        return { text: f.what.split(':')[0] ?? f.what, who: 'agent', why: 'A chore: hexa graph answers about old code until it is rebuilt.', action: run('Rebuild it') }
+      default:
+        return { text: f.what, who: 'agent', why: f.fix, action: run('Run the fix') }
+    }
+  })
+}
+
+export function guide(s: Snapshot, blocked: string | null = null): Guide {
+  const busy = s.procs[0]?.args.replace(/^.*?\bhexa /, 'hexa ')
+  const treeError = s.tree?.findings.find(f => f.tone === 'error')
+  const w = s.work
+  const steps: GuideStep[] = []
+  let now: Guide['now'] | null = null
+
+  if (w) {
+    const adrDone = ['accepted', 'completed'].includes(w.status)
+    const built = !!s.board?.builtIds.includes(w.adr) || w.status === 'completed'
+    const plan: { label: string; who: GuideStep['who']; done: boolean; now: Guide['now'] }[] = [
+      {
+        label: 'Accept the decision',
+        who: 'you',
+        done: adrDone,
+        now: {
+          text: `Read ${w.adr} and accept it if it is right.`,
+          why: 'An ADR says what will be built and why. Accepting it is a person\'s call; an agent never makes it.',
+          who: 'you',
+          action: { kind: 'open', label: `Open ${w.adr}`, doc: 'adr', id: w.adr },
+        },
+      },
+      {
+        label: 'Draft the spec',
+        who: 'agent',
+        done: w.spec !== 'none',
+        now: {
+          text: `Turn the decision into scenarios: given, when, then.`,
+          why: 'The spec is written from the ADR, never from code, so it can catch code that is wrong.',
+          who: 'agent',
+          action: { kind: 'run', label: 'Draft it', argv: ['hexa', 'spec', 'draft', w.adr] },
+        },
+      },
+      {
+        label: 'Accept the spec',
+        who: 'you',
+        done: w.spec === 'accepted' || w.spec === 'sealed',
+        now: {
+          text: `Read the ${w.scenarios} scenarios and accept them if they say what "correct" means.`,
+          why: 'This is where the business logic is checked. Only a person accepts a spec.',
+          who: 'you',
+          action: { kind: 'open', label: 'Open the spec', doc: 'spec', id: w.adr },
+        },
+      },
+      {
+        label: 'Seal failing tests',
+        who: 'agent',
+        done: w.spec === 'sealed',
+        now: {
+          text: 'Generate one test per scenario. Every one must fail now, before the code exists.',
+          why: 'A test that passes before the code is written proves nothing. Once sealed, no one edits them.',
+          who: 'agent',
+          action: { kind: 'copy', label: 'Copy the command', cmd: `hexa spec tests ${w.adr} --crate <crate dir>` },
+        },
+      },
+      {
+        label: 'Build to the tests',
+        who: 'agent',
+        done: built,
+        now: {
+          text: 'Write the code until the sealed tests pass.',
+          why: 'The tests decide when it is done, not the person or agent writing the code.',
+          who: 'agent',
+          action: { kind: 'run', label: 'Check the tests', argv: ['hexa', 'spec', 'verify', w.adr] },
+        },
+      },
+      {
+        label: 'Land and close',
+        who: 'agent',
+        done: w.status === 'completed',
+        now: {
+          text: 'Harden it, land it on main, and close the ADR.',
+          why: 'Work counts when it is on main and the ADR records it as built.',
+          who: 'agent',
+          action: { kind: 'tab', label: 'See what is open', tab: 'finish' },
+        },
+      },
+    ]
+    for (const p of plan) {
+      const isNow = !p.done && !now
+      if (isNow) now = p.now
+      steps.push({ label: p.label, state: p.done ? 'done' : isNow ? 'now' : 'todo', who: p.who })
+    }
+  }
+
+  // What stands in the way comes before the pipeline's next step.
+  if (treeError)
+    now = {
+      text: 'Sort out the working tree first.',
+      why: `${treeError.text}. Every step that commits would trip on it. The Working tree section below has the commands.`,
+      who: 'you',
+      action: null,
+    }
+  else if (busy && /hexa (spec|do|build|harden|loop|dev)\b/.test(busy))
+    now = { text: `Wait: ${busy} is running.`, why: 'It may commit. Starting another change now can collide with it.', who: 'hexa', action: null }
+
+  if (!now) {
+    if (s.pending.length)
+      now = {
+        text: `${s.pending.length} decision${s.pending.length === 1 ? '' : 's'} wait for you.`,
+        why: 'Accepting is a person\'s step; the work behind them waits until you do.',
+        who: 'you',
+        action: { kind: 'tab', label: 'Review them', tab: 'inbox' },
+      }
+    else if (s.next?.command && (blocked || /^hexa loop stage done\b/.test(s.next.command)) && s.finish.length) {
+      const bs = blockers(s)
+      // Push last: it publishes what the other items finish.
+      const order = (b: Blocker) => (b.who === 'other' || !b.action ? 9 : /push/i.test(b.text + b.why) && b.who === 'you' ? 5 : b.who === 'you' ? 0 : 1)
+      const first = [...bs].sort((x, y) => order(x) - order(y))[0]
+      now = {
+        text: `${s.next.command} waits on ${bs.length} open item${bs.length === 1 ? '' : 's'}; start with: ${first?.text}`,
+        why: `hexa closes a stage only when nothing is left open. ${first?.why ?? ''}`.trim(),
+        who: first?.who === 'other' ? 'hexa' : (first?.who ?? 'you'),
+        action: first?.action ?? { kind: 'tab', label: 'See them all', tab: 'finish' },
+      }
+      return { title: guideTitle(s), steps, blockers: bs, now }
+    } else if (s.next?.command)
+      now = { text: s.next.text, why: 'hexa status picks this as the next step.', who: 'agent', action: { kind: 'run', label: 'Run it', argv: splitArgs(s.next.command) } }
+    else
+      now = {
+        text: 'Nothing is in flight.',
+        why: 'Start a change with an ADR (a decision), or a small fix with a gate: hexa loop gate \'<test command>\'.',
+        who: 'you',
+        action: null,
+      }
+  }
+  return { title: guideTitle(s), steps, blockers: [], now }
+}
+
+function guideTitle(s: Snapshot): string {
+  if (s.work) return `${s.work.adr}: ${s.work.title}`
+  const l = s.loop
+  if (l && !s.loopIsPrevious) return `A small change (no ADR) · stage ${l.stage}${l.gate ? ` · gate ${l.gate}` : ''}`
+  return 'Nothing in the loop'
+}
+
 export const STAGES = ['design', 'decide', 'gate', 'build', 'harden', 'done'] as const
 
 export function worktreeNote(w: Worktree, base: string): { text: string; tone: 'ok' | 'warn' | 'dim' } {
@@ -1299,6 +1528,76 @@ export const register: Register = on => {
             </Text>
           )}
           {s.error && <Text color="error">{s.error}</Text>}
+
+          {(() => {
+            const gd = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
+            const n = gd.now
+            const WHO = { you: 'your step', agent: 'an agent\'s step', hexa: 'hexa is on it' } as const
+            const a = n.action
+            return (
+              <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={n.who === 'you' ? 'permission' : 'suggestion'} paddingX={1}>
+                <Text bold wrap="truncate-end">{gd.title}</Text>
+                {gd.steps.length > 0 && (
+                  <Text wrap="wrap">
+                    {gd.steps.map((st, i) => (
+                      <Text
+                        color={st.state === 'done' ? 'success' : st.state === 'now' ? (st.who === 'you' ? 'permission' : 'suggestion') : undefined}
+                        dimColor={st.state === 'todo'}
+                        bold={st.state === 'now'}
+                      >
+                        {`${i ? ' → ' : ''}${st.state === 'done' ? '✓' : st.state === 'now' ? '▶' : '○'} ${st.label}`}
+                      </Text>
+                    ))}
+                  </Text>
+                )}
+                <Box flexDirection="row" gap={1} marginTop={gd.steps.length ? 1 : 0}>
+                  <Text bold color={n.who === 'you' ? 'permission' : 'suggestion'}>{`Now (${WHO[n.who]}):`}</Text>
+                  <Text bold wrap="wrap">{n.text}</Text>
+                </Box>
+                <Text dimColor wrap="wrap">{n.why}</Text>
+                {gd.blockers.length > 0 && (
+                  <Box flexDirection="column" marginTop={1}>
+                    {gd.blockers.map((b, i) => {
+                      const tag = { you: 'you', agent: 'chore', other: 'other session', hexa: 'hexa' }[b.who]
+                      return (
+                        <Box flexDirection="column">
+                          <Box flexDirection="row" gap={1}>
+                            <Text color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'}>{`${i + 1}. [${tag}]`}</Text>
+                            <Text wrap="wrap" dimColor={b.who === 'other'}>{b.text}</Text>
+                          </Box>
+                          <Box flexDirection="row" gap={1}>
+                            <Text dimColor wrap="wrap">{`     ${b.why}`}</Text>
+                            {b.action && b.action !== a && (b.action.kind === 'run' ? (
+                              <RunAction k={`blk-${i}`} label={b.action.label} plain argv={b.action.argv} />
+                            ) : b.action.kind === 'copy' ? (
+                              <Button key={`blk-${i}`} label={b.action.label} plain onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
+                            ) : null)}
+                          </Box>
+                        </Box>
+                      )
+                    })}
+                  </Box>
+                )}
+                {a && (
+                  <Box flexDirection="row" gap={1} marginTop={1}>
+                    {a.kind === 'run' ? (
+                      <RunAction k="guide-act" label={a.label} variant="primary" argv={a.argv} />
+                    ) : a.kind === 'open' ? (
+                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => (a.doc === 'adr' ? openAdr($, a.id) : openSpec($, a.id))} />
+                    ) : a.kind === 'tab' ? (
+                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => openTab($, a.tab)} />
+                    ) : (
+                      <Box flexDirection="row" gap={1}>
+                        <Button key="guide-act" label={a.label} variant="primary" onPress={(p: J) => copy($, a.cmd, p.surface)} />
+                        <Text dimColor wrap="truncate-end">{a.cmd}</Text>
+                      </Box>
+                    )}
+                    {a.kind === 'run' && <Text dimColor wrap="truncate-end">{joinArgs(a.argv)}</Text>}
+                  </Box>
+                )}
+              </Box>
+            )
+          })()}
 
           {waiting > 0 && (
             <Box flexDirection="row" gap={1} marginTop={1}>
