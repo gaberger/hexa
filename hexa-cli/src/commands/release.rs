@@ -166,7 +166,10 @@ fn missing(root: &Path, a: &AdrFile, board: Option<&std::collections::HashMap<St
             let pending = spec.specs.iter().filter(|s| s.test.is_none()).count();
             if pending > 0 {
                 miss.push(format!("{pending} of {} scenarios have no test", spec.specs.len()));
-                next.get_or_insert(format!("hexa spec tests {id} --crate <crate>"));
+                // Once some are sealed, `spec tests` would regenerate that file
+                // (a new seal): the rest are written apart, and verify lists them.
+                let some_bound = spec.specs.iter().any(|s| s.test.is_some());
+                next.get_or_insert(if some_bound { format!("hexa spec verify {id}") } else { format!("hexa spec tests {id} --crate <crate>") });
             }
         }
     }
