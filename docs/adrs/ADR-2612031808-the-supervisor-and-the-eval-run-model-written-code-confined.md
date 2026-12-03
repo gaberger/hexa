@@ -1,4 +1,4 @@
-# ADR-2612031808: The supervisor and the eval run model-written code confined
+# ADR-2612031808: The supervisor refuses model-written work that would run unconfined
 
 **Status:** Proposed
 **Date:** 2026-12-03
@@ -7,15 +7,16 @@
 
 ## Context
 
-ADR-2611291346 put a gate's model-written code inside a confinement: the port, the policy, Linux confinement, and the heavier and other-platform adapters. `hexa do gate` runs confined (its JSON reports `"confined":"landlock"`).
-
-Two runners of model-written code are not covered. The eval and `hexa bench` run candidates' code, and the supervisor's dispatch and merge guards do not check that the agent step ran confined.
+ADR-2611291346 put a gate's model-written code inside a confinement. Its phase S3 named two runners. The eval and `hexa bench` (decision 6) already run confined: its scenarios S16 and S17 pass. The supervisor's guards (decision 7) are not built: S18 to S21 have no test.
 
 ## Decision
 
-1. **The eval and `hexa bench` run each candidate's code under the same confinement as a gate** (ADR-2611291346 decisions 6 and 7). A run that cannot be confined on this platform is reported as unconfined and is never counted as a pass.
-
-2. **The supervisor's dispatch guard refuses an agent step that would run unconfined**, and its merge guard refuses a pull request whose gate evidence does not say it ran confined. Both refusals name the person's command.
+1. **The supervisor never runs model-written work unconfined unless the person allowed it.**
+   - Its dispatch guard refuses an agent item when the confinement adapter is `none`. The person's `allow_unconfined` is the one exception.
+   - Its merge guard refuses a pull request whose gate evidence ran unconfined.
+   - Report mode and `record` items are unaffected.
+   - Each refusal names the person's command.
+   - These are ADR-2611291346 decision 7, moved here with its scenarios.
 
 ## Gate
 

@@ -1,0 +1,51 @@
+{
+  "adr": "ADR-2612031808",
+  "feature": "confined supervisor and eval",
+  "description": "The supervisor's guards refuse unconfined agent work; carried from ADR-2611291346 \u00a77 (S18-S21) when its phase S3 moved here.",
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "\u00a71"
+      ],
+      "kind": "negative",
+      "description": "The supervisor does not dispatch an agent item when the adapter is none",
+      "given": "an agent item ready to dispatch, a resolved adapter of none, and no supervise.allow_unconfined",
+      "when": "the supervisor's classification runs",
+      "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "\u00a71"
+      ],
+      "kind": "example",
+      "description": "With allow_unconfined set by the person, the supervisor dispatches under none",
+      "given": "the same item with supervise.allow_unconfined true",
+      "when": "the supervisor's classification runs",
+      "then": "the item is an agent item and is dispatched"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "\u00a71"
+      ],
+      "kind": "negative",
+      "description": "guard_merge refuses evidence that ran unconfined",
+      "given": "a pull request of the supervisor's own, green and mergeable, whose gate evidence records confined: none, and no allow_unconfined",
+      "when": "guard_merge is asked",
+      "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "\u00a71"
+      ],
+      "kind": "example",
+      "description": "Report mode and record items are not affected",
+      "given": "mode report, or a record item, with a resolved adapter of none and no allow_unconfined",
+      "when": "the supervisor's classification runs",
+      "then": "report mode reports as before and the record item is fixed as before; neither becomes a person item because of confinement"
+    }
+  ]
+}

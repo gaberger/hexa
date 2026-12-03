@@ -14,7 +14,7 @@
     {
       "id": "S01",
       "decision": [
-        "§1"
+        "\u00a71"
       ],
       "kind": "example",
       "description": "A gate command is started through the Confinement port",
@@ -27,7 +27,7 @@
     {
       "id": "S02",
       "decision": [
-        "§1"
+        "\u00a71"
       ],
       "kind": "negative",
       "description": "No gate or evidence path spawns bash outside the port",
@@ -40,7 +40,7 @@
     {
       "id": "S03",
       "decision": [
-        "§2"
+        "\u00a72"
       ],
       "kind": "example",
       "description": "The default policy keeps only allowlisted variables",
@@ -53,7 +53,7 @@
     {
       "id": "S04",
       "decision": [
-        "§2"
+        "\u00a72"
       ],
       "kind": "example",
       "description": "A project's env_allow, allow_hosts, write_allow and deny_read extend the defaults",
@@ -66,7 +66,7 @@
     {
       "id": "S05",
       "decision": [
-        "§2"
+        "\u00a72"
       ],
       "kind": "negative",
       "description": "With no allow_hosts the policy allows no host",
@@ -79,7 +79,7 @@
     {
       "id": "S06",
       "decision": [
-        "§2"
+        "\u00a72"
       ],
       "kind": "negative",
       "description": "resolve_policy reads nothing outside its arguments",
@@ -92,7 +92,7 @@
     {
       "id": "S07",
       "decision": [
-        "§2"
+        "\u00a72"
       ],
       "kind": "example",
       "description": "env_allow [\"*\"] inherits the environment and says so",
@@ -105,7 +105,7 @@
     {
       "id": "S08",
       "decision": [
-        "§3"
+        "\u00a73"
       ],
       "kind": "example",
       "description": "The none adapter still applies the environment allowlist",
@@ -118,7 +118,7 @@
     {
       "id": "S09",
       "decision": [
-        "§3"
+        "\u00a73"
       ],
       "kind": "example",
       "description": "auto picks the platform adapter when its probe says it can confine",
@@ -131,7 +131,7 @@
     {
       "id": "S10",
       "decision": [
-        "§3"
+        "\u00a73"
       ],
       "kind": "negative",
       "description": "An unknown adapter name is refused",
@@ -144,7 +144,7 @@
     {
       "id": "S11",
       "decision": [
-        "§3"
+        "\u00a73"
       ],
       "kind": "example",
       "description": "Under landlock a gate cannot write outside the worktree or reach a host not allowed",
@@ -157,7 +157,7 @@
     {
       "id": "S12",
       "decision": [
-        "§4"
+        "\u00a74"
       ],
       "kind": "negative",
       "description": "A named adapter that cannot confine fails the gate",
@@ -170,7 +170,7 @@
     {
       "id": "S13",
       "decision": [
-        "§4"
+        "\u00a74"
       ],
       "kind": "example",
       "description": "auto that resolves to none says so on every run",
@@ -183,7 +183,7 @@
     {
       "id": "S14",
       "decision": [
-        "§5"
+        "\u00a75"
       ],
       "kind": "example",
       "description": "Every result names the confinement it ran under",
@@ -196,7 +196,7 @@
     {
       "id": "S15",
       "decision": [
-        "§5"
+        "\u00a75"
       ],
       "kind": "negative",
       "description": "A result with no confinement recorded is not read as confined",
@@ -209,7 +209,7 @@
     {
       "id": "S16",
       "decision": [
-        "§6"
+        "\u00a76"
       ],
       "kind": "example",
       "description": "An eval scenario runs through the port with its endpoint allowed for the model process only",
@@ -222,7 +222,7 @@
     {
       "id": "S17",
       "decision": [
-        "§6"
+        "\u00a76"
       ],
       "kind": "negative",
       "description": "A bench fixture's gate does not run outside the port",
@@ -233,53 +233,9 @@
       "red": "4ff994e"
     },
     {
-      "id": "S18",
-      "decision": [
-        "§7"
-      ],
-      "kind": "negative",
-      "description": "The supervisor does not dispatch an agent item when the adapter is none",
-      "given": "an agent item ready to dispatch, a resolved adapter of none, and no supervise.allow_unconfined",
-      "when": "the supervisor's classification runs",
-      "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started"
-    },
-    {
-      "id": "S19",
-      "decision": [
-        "§7"
-      ],
-      "kind": "example",
-      "description": "With allow_unconfined set by the person, the supervisor dispatches under none",
-      "given": "the same item with supervise.allow_unconfined true",
-      "when": "the supervisor's classification runs",
-      "then": "the item is an agent item and is dispatched"
-    },
-    {
-      "id": "S20",
-      "decision": [
-        "§7"
-      ],
-      "kind": "negative",
-      "description": "guard_merge refuses evidence that ran unconfined",
-      "given": "a pull request of the supervisor's own, green and mergeable, whose gate evidence records confined: none, and no allow_unconfined",
-      "when": "guard_merge is asked",
-      "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check"
-    },
-    {
-      "id": "S21",
-      "decision": [
-        "§7"
-      ],
-      "kind": "example",
-      "description": "Report mode and record items are not affected",
-      "given": "mode report, or a record item, with a resolved adapter of none and no allow_unconfined",
-      "when": "the supervisor's classification runs",
-      "then": "report mode reports as before and the record item is fixed as before; neither becomes a person item because of confinement"
-    },
-    {
       "id": "S22",
       "decision": [
-        "§8"
+        "\u00a78"
       ],
       "kind": "example",
       "description": "A gate under test.remote is recorded as confined by the runner and not wrapped",
@@ -292,7 +248,7 @@
     {
       "id": "S23",
       "decision": [
-        "§8"
+        "\u00a78"
       ],
       "kind": "example",
       "description": "Under managed mode the harness confines",
@@ -305,7 +261,7 @@
     {
       "id": "S24",
       "decision": [
-        "§8"
+        "\u00a78"
       ],
       "kind": "negative",
       "description": "Under managed mode a named adapter still applies",
@@ -318,7 +274,7 @@
     {
       "id": "S25",
       "decision": [
-        "§9"
+        "\u00a79"
       ],
       "kind": "example",
       "description": "Once a platform adapter exists the default is auto",
@@ -331,7 +287,7 @@
     {
       "id": "S26",
       "decision": [
-        "§9"
+        "\u00a79"
       ],
       "kind": "negative",
       "description": "An explicit none is kept",
@@ -340,6 +296,78 @@
       "then": "the policy's adapter is none; the default does not override it",
       "test": "hexa-core/tests/adr_2611291346_spec.rs::s26_an_explicit_none_is_kept",
       "red": "4ff994e"
+    }
+  ],
+  "dropped": [
+    {
+      "id": "S18",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "scenario": {
+        "id": "S18",
+        "decision": [
+          "\u00a77"
+        ],
+        "kind": "negative",
+        "description": "The supervisor does not dispatch an agent item when the adapter is none",
+        "given": "an agent item ready to dispatch, a resolved adapter of none, and no supervise.allow_unconfined",
+        "when": "the supervisor's classification runs",
+        "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started"
+      }
+    },
+    {
+      "id": "S19",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "scenario": {
+        "id": "S19",
+        "decision": [
+          "\u00a77"
+        ],
+        "kind": "example",
+        "description": "With allow_unconfined set by the person, the supervisor dispatches under none",
+        "given": "the same item with supervise.allow_unconfined true",
+        "when": "the supervisor's classification runs",
+        "then": "the item is an agent item and is dispatched"
+      }
+    },
+    {
+      "id": "S20",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "scenario": {
+        "id": "S20",
+        "decision": [
+          "\u00a77"
+        ],
+        "kind": "negative",
+        "description": "guard_merge refuses evidence that ran unconfined",
+        "given": "a pull request of the supervisor's own, green and mergeable, whose gate evidence records confined: none, and no allow_unconfined",
+        "when": "guard_merge is asked",
+        "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check"
+      }
+    },
+    {
+      "id": "S21",
+      "reason": "moved to ADR-2612031808 with phase S3 (Gary's 'Split and close', 2026-12-03)",
+      "at": "2026-12-03T23:12:12.288541+00:00",
+      "scenario": {
+        "id": "S21",
+        "decision": [
+          "\u00a77"
+        ],
+        "kind": "example",
+        "description": "Report mode and record items are not affected",
+        "given": "mode report, or a record item, with a resolved adapter of none and no allow_unconfined",
+        "when": "the supervisor's classification runs",
+        "then": "report mode reports as before and the record item is fixed as before; neither becomes a person item because of confinement"
+      }
+    }
+  ],
+  "exempt": [
+    {
+      "decision": "\u00a77",
+      "reason": "moved to ADR-2612031808 with phase S3, with its scenarios S18-S21 (Gary's 'Split and close', 2026-12-03)"
     }
   ]
 }
