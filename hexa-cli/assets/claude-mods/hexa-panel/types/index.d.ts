@@ -101,7 +101,11 @@ export type Snapshot = {
   ci?: Ci | null
   /** hexa's supervisor: whether it runs, and its last pass (null: status gave nothing). */
   supervisor?: Supervisor | null
+  /** The hexa binary the pane runs: version and the commit it was built from. */
+  hexa?: HexaVersion | null
 }
+
+export type HexaVersion = { version: string; commit: string | null; dirty: boolean }
 
 export type Supervisor = {
   running: boolean

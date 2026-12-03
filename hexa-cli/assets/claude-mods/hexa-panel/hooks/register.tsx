@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type {
+  HexaVersion,
   Supervisor,
   Ci,
   Board,
@@ -286,6 +287,13 @@ export function parseSupervisor(j: J): Supervisor | null {
       .map(i => ({ adr: str(i.adr), why: str(i.why), next: str(i.action?.command ?? '') })),
     waiting: items.filter(i => i.class === 'waiting').length,
   }
+}
+
+/** `hexa --version` ("hexa 26.11.19 (1a99fa6-dirty)") as the version and the commit it was built from. */
+export function parseVersion(out: string): HexaVersion | null {
+  const m = /hexa\s+(\S+)(?:\s+\(([0-9a-f]{4,40})(-dirty)?\))?/.exec(out ?? '')
+  if (!m) return null
+  return { version: m[1] ?? "", commit: m[2] ?? null, dirty: !!m[3] }
 }
 
 /** ADR and spec ids whose uncommitted change records an acceptance, from `git diff -U0`. */
@@ -653,6 +661,8 @@ async function gather($: J): Promise<Snapshot> {
   const ci = await readCi($)
   const supR = await run($, ['hexa', 'supervise', 'status', '--json'])
   const supervisor = supR?.exitCode === 0 ? parseSupervisor(json(supR)) : null
+  const verR = await run($, ['hexa', '--version'])
+  const hexa = verR?.exitCode === 0 ? parseVersion(verR.stdout) : null
 
   return {
     at: await $.clock.now(),
@@ -661,6 +671,7 @@ async function gather($: J): Promise<Snapshot> {
     work,
     ci,
     supervisor,
+    hexa,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1776,7 +1787,7 @@ export const register: Register = on => {
       <Box flexDirection="column" marginTop={1}>
         <Text dimColor>{rule}</Text>
         <Text dimColor wrap="truncate-end">
-          {`updated ${ago(fresh)} ago · ctrl+x tab: use the pane · 1–5: tabs · Esc: prompt`}
+          {`${s.hexa ? `hexa ${s.hexa.version}${s.hexa.commit ? ` @ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''}` : ''} · ` : ''}updated ${ago(fresh)} ago · ctrl+x tab: use the pane · 1–5: tabs · Esc: prompt`}
         </Text>
       </Box>
     )

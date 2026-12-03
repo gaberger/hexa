@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, parseSupervisor, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -93,6 +93,7 @@ function answer(argv: readonly string[], ran: string[]) {
   if (cmd === 'hexa adr board') return ok(JSON.stringify(BOARD))
   if (cmd === 'hexa adr features') return ok(JSON.stringify(FEATURES))
   if (cmd === 'hexa finish --json') return ok(JSON.stringify(FINISH))
+  if (cmd === 'hexa --version') return ok('hexa 26.11.19 (1a99fa6-dirty)\n')
   if (cmd === 'hexa supervise status --json') return ok(JSON.stringify(SUPERVISE))
   if (cmd === 'git --no-optional-locks worktree list --porcelain') return ok(WT)
   if (cmd === 'git config hexa.person') return ok('Gary\n')
@@ -822,4 +823,18 @@ test('the supervisor section says whether it runs, what its last pass did, and w
   const off = parseSupervisor({ service: { running: false, pid: null }, pass: 0, last: null })
   expect(off).toMatchObject({ running: false, pass: 0, at: null, forYou: [], waiting: 0 })
   expect(parseSupervisor({})).toBeNull()
+})
+
+test('the footer names the hexa version and the commit it was built from', async ($, on) => {
+  engine(on, [], [], [])
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
+  try {
+    expect(await ui.find({ type: 'Text', text: /^hexa 26\.11\.19 @ 1a99fa6 \(dirty\) · updated/ })).toBeDefined()
+  } finally {
+    await ui.unmount()
+  }
+  expect(parseVersion('hexa 26.11.19 (abc1234)')).toEqual({ version: '26.11.19', commit: 'abc1234', dirty: false })
+  expect(parseVersion('hexa 26.11.19')).toEqual({ version: '26.11.19', commit: null, dirty: false })
+  expect(parseVersion('nope')).toBeNull()
 })
