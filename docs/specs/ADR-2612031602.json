@@ -11,6 +11,7 @@
   "feature": "Release scope",
   "sealed": {
     "hexa-cli/tests/adr_2612031602_e2e.rs": "8f4f1be48ac3f373e9899ac780e892c759c16e3711e6e894d00236bbe352e93e",
+    "hexa-cli/tests/adr_2612031602_go.rs": "27cb6771d362f9eff7a3c1db59bed8287e7e1fc07a17022cefb429f0b6ff18c1",
     "hexa-cli/tests/adr_2612031602_spec.rs": "fd50a094d7c02d4ece3435c66679660648de6da6402560accb7318ba0ac977fe"
   },
   "specs": [
@@ -174,6 +175,8 @@
       "given": "The open release has one open ADR",
       "id": "S13",
       "kind": "example",
+      "red": "bd93940",
+      "test": "hexa-cli/tests/adr_2612031602_go.rs::s13_go_lists_the_open_release_item_first",
       "then": "It lists the open item first",
       "when": "`hexa go`"
     },
@@ -185,6 +188,8 @@
       "given": "An ADR scoped to 26.12.3 and latest tag is 26.12.1",
       "id": "S14",
       "kind": "negative",
+      "red": "bd93940",
+      "test": "hexa-cli/tests/adr_2612031602_go.rs::s14_go_does_not_list_a_later_release",
       "then": "It does not list the ADR",
       "when": "`hexa go`"
     },
@@ -270,6 +275,8 @@
       "given": "Any project with an open release that has at least one open item",
       "id": "S21",
       "kind": "property",
+      "red": "bd93940",
+      "test": "hexa-cli/tests/adr_2612031602_go.rs::s21_the_first_step_is_always_an_open_item_of_the_open_release",
       "then": "The step it suggests is one of the open release's open items, whatever other ADRs are accepted and unbuilt",
       "when": "`hexa go` is run"
     },
