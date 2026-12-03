@@ -1,36 +1,83 @@
 {
   "accepted": {
-    "at": "2026-12-03T20:15:27.938619206+00:00",
+    "at": "2026-12-03T22:25:11.084189676+00:00",
     "by": "Gary",
     "recorded_by": "Gary",
-    "sha256": "1530ac246b72fab3ac350c2cf956e3c0156d55569a3a1a37b1f5b5cb432e3027",
+    "sha256": "069ab364520040aff8f24bb5f8fbd4885acf5391c2cc76e7e09f5147c6471d83",
     "via": "claude-code"
   },
   "adr": "ADR-2612031508",
   "description": "The supervisor writes and seals an accepted spec's tests",
+  "dropped": [
+    {
+      "at": "2026-12-03T21:22:37.810057+00:00",
+      "id": "S08",
+      "reason": "§4 is a constraint (Gary, 2026-12-03): the merge guard already lands tests and code in one pull request",
+      "scenario": {
+        "decision": [
+          "§4"
+        ],
+        "description": "Sealed tests and code land in one PR",
+        "given": "An ADR with sealed tests and a passing build",
+        "id": "S08",
+        "kind": "example",
+        "then": "The red commit and the green build are on the same branch",
+        "when": "The supervisor merges the PR"
+      }
+    },
+    {
+      "at": "2026-12-03T21:22:37.810057+00:00",
+      "id": "S09",
+      "reason": "§4 is a constraint (Gary, 2026-12-03): the merge guard already refuses red CI",
+      "scenario": {
+        "decision": [
+          "§4"
+        ],
+        "description": "PR cannot merge on red tests",
+        "given": "An ADR with sealed tests but failing CI",
+        "id": "S09",
+        "kind": "negative",
+        "then": "It refuses to merge until CI is green",
+        "when": "The merge guard checks the PR"
+      }
+    },
+    {
+      "at": "2026-12-03T21:22:37.810057+00:00",
+      "id": "S10",
+      "reason": "§6 is a constraint (Gary, 2026-12-03): the inference layer already counts each call's cost",
+      "scenario": {
+        "decision": [
+          "§6"
+        ],
+        "description": "Spend is counted for sealing tests",
+        "given": "An ADR with spec in `SpecState::Accepted`",
+        "id": "S10",
+        "kind": "example",
+        "then": "The model's cost is added to the supervisor's daily spend",
+        "when": "The supervisor runs `hexa spec tests`"
+      }
+    }
+  ],
   "feature": "supervisor-seals-tests",
   "sealed": {
-    "hexa-cli/tests/adr_2612031508_e2e.rs": "2c3c1e249e1aae83a2ae06d2ac39be21f9c5ed384bc221694287e8905b3c51de",
-    "hexa-cli/tests/adr_2612031508_spec.rs": "e1e146abe27d28c9c848ddef53946932b4382f6b1d7fc40d54e5c4bdf226c0a3"
+    "hexa-cli/tests/adr_2612031508_e2e.rs": "2c3c1e249e1aae83a2ae06d2ac39be21f9c5ed384bc221694287e8905b3c51de"
   },
   "specs": [
     {
       "decision": [
-        "\u00a71",
-        "\u00a75"
+        "§1",
+        "§5"
       ],
       "description": "Supervisor seals tests for an accepted spec with a valid gate and crate",
       "given": "An ADR with spec in `SpecState::Accepted`, a gate that names a crate, and `supervise.delegate.seal_spec` is on",
       "id": "S01",
       "kind": "example",
-      "red": "23c0798",
-      "test": "hexa-cli/tests/adr_2612031508_spec.rs::s01_an_accepted_unsealed_spec_with_a_crate_in_its_gate_is_sealed",
       "then": "It yields `Action::SealSpec { adr, krate }`",
       "when": "The supervisor classifies the ADR"
     },
     {
       "decision": [
-        "\u00a71"
+        "§1"
       ],
       "description": "Supervisor refuses to seal tests when the switch is off",
       "given": "An ADR with spec in `SpecState::Accepted` and `supervise.delegate.seal_spec` is off",
@@ -43,7 +90,7 @@
     },
     {
       "decision": [
-        "\u00a72"
+        "§2"
       ],
       "description": "Guard allows sealing only when all conditions are met",
       "given": "Any `Config` and `AdrReading`",
@@ -56,7 +103,7 @@
     },
     {
       "decision": [
-        "\u00a72"
+        "§2"
       ],
       "description": "Guard picks the first crate from the gate",
       "given": "An ADR with gate `cargo test -p foo -p bar`",
@@ -69,7 +116,7 @@
     },
     {
       "decision": [
-        "\u00a72"
+        "§2"
       ],
       "description": "Guard refuses when the gate names no crate",
       "given": "An ADR with gate `hexa spec verify`",
@@ -82,7 +129,7 @@
     },
     {
       "decision": [
-        "\u00a73"
+        "§3"
       ],
       "description": "Supervisor runs `hexa spec tests` on its branch",
       "given": "An ADR with spec in `SpecState::Accepted` and a valid gate",
@@ -95,7 +142,7 @@
     },
     {
       "decision": [
-        "\u00a73"
+        "§3"
       ],
       "description": "Supervisor refuses to seal if tests pass or compile fails",
       "given": "An ADR with spec in `SpecState::Accepted`",
@@ -108,7 +155,7 @@
     },
     {
       "decision": [
-        "\u00a75"
+        "§5"
       ],
       "description": "Sealing is skipped when budget is spent",
       "given": "An ADR with spec in `SpecState::Accepted` and no budget left",
@@ -121,56 +168,6 @@
     }
   ],
   "universal": [
-    "\u00a72"
-  ],
-  "dropped": [
-    {
-      "id": "S08",
-      "reason": "\u00a74 is a constraint (Gary, 2026-12-03): the merge guard already lands tests and code in one pull request",
-      "at": "2026-12-03T21:22:37.810057+00:00",
-      "scenario": {
-        "decision": [
-          "\u00a74"
-        ],
-        "description": "Sealed tests and code land in one PR",
-        "given": "An ADR with sealed tests and a passing build",
-        "id": "S08",
-        "kind": "example",
-        "then": "The red commit and the green build are on the same branch",
-        "when": "The supervisor merges the PR"
-      }
-    },
-    {
-      "id": "S09",
-      "reason": "\u00a74 is a constraint (Gary, 2026-12-03): the merge guard already refuses red CI",
-      "at": "2026-12-03T21:22:37.810057+00:00",
-      "scenario": {
-        "decision": [
-          "\u00a74"
-        ],
-        "description": "PR cannot merge on red tests",
-        "given": "An ADR with sealed tests but failing CI",
-        "id": "S09",
-        "kind": "negative",
-        "then": "It refuses to merge until CI is green",
-        "when": "The merge guard checks the PR"
-      }
-    },
-    {
-      "id": "S10",
-      "reason": "\u00a76 is a constraint (Gary, 2026-12-03): the inference layer already counts each call's cost",
-      "at": "2026-12-03T21:22:37.810057+00:00",
-      "scenario": {
-        "decision": [
-          "\u00a76"
-        ],
-        "description": "Spend is counted for sealing tests",
-        "given": "An ADR with spec in `SpecState::Accepted`",
-        "id": "S10",
-        "kind": "example",
-        "then": "The model's cost is added to the supervisor's daily spend",
-        "when": "The supervisor runs `hexa spec tests`"
-      }
-    }
+    "§2"
   ]
 }
