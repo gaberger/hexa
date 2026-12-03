@@ -68,6 +68,12 @@ fn append(path: &Path, e: &AskEvent) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The questions open in the checkout at `root`, for the stop hook: a
+/// session waiting on the person's answer is not sent back to finish.
+pub(crate) fn open_in(root: &Path) -> Vec<Ask> {
+    read(&root.join(".hexa/asks.jsonl")).map(|e| ask::open(&e)).unwrap_or_default()
+}
+
 pub fn run(action: AskAction) -> anyhow::Result<()> {
     let path = record_path()?;
     let now = chrono::Utc::now().to_rfc3339();

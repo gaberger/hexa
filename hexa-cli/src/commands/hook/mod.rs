@@ -864,6 +864,19 @@ fn stop_until_finished(project_dir: &Path) -> Result<()> {
         let _ = std::fs::create_dir_all(project_dir.join(".hexa"));
         let _ = std::fs::write(&counts, serde_json::to_string(m).unwrap_or_default());
     };
+    // Work that waits on the person's answer in the hexa panel is handed
+    // over: the session stops at once, naming the questions.
+    let asks = crate::commands::ask::open_in(project_dir);
+    if !open.blocking.is_empty() && !asks.is_empty() {
+        m.remove(&session);
+        save(&m);
+        let q = asks.iter().map(|a| format!("- {}", a.question)).collect::<Vec<_>>().join("\n");
+        println!("[HEX] waiting on you in the hexa panel ({} question(s)):\n{q}\nstill open:\n{}", asks.len(), list(&open.blocking));
+        if !open.reported.is_empty() {
+            println!("[HEX] {}", list(&open.reported));
+        }
+        return Ok(());
+    }
     if !open.blocking.is_empty() && n < STOP_BLOCKS {
         m.insert(session, serde_json::json!(n + 1));
         save(&m);
