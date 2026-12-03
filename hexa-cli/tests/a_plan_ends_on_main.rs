@@ -298,3 +298,22 @@ fn a_session_waiting_on_the_persons_answer_in_the_panel_is_not_sent_back() {
     let again = r.hexa_with(&["hook", "stop"], &stop);
     assert!(again.out.contains("\"decision\":\"block\""), "{}", again.out);
 }
+
+#[test]
+fn an_answer_given_in_the_panel_reaches_the_session_once_even_if_its_message_was_lost() {
+    let r = Repo::new();
+    let stop = serde_json::json!({ "session_id": SESSION, "stop_hook_active": false, "hook_event_name": "Stop" }).to_string();
+    for (id, q) in [("one", "First question?"), ("two", "Second question?")] {
+        assert_eq!(r.hexa(&["ask", "add", id, "--question", q, "--option", "Yes=echo yes", "--option", "No="]).code, 0);
+    }
+    // Both answered at once in the panel; neither message reached the session.
+    assert_eq!(r.hexa(&["ask", "answer", "one", "Yes", "--by", "Gary"]).code, 0);
+    assert_eq!(r.hexa(&["ask", "answer", "two", "No", "--by", "Gary"]).code, 0);
+    let s = r.hexa_with(&["hook", "stop"], &stop);
+    assert!(s.out.contains("\"decision\":\"block\""), "the session is sent back to act on the answers: {}", s.out);
+    for want in ["First question?", "Yes", "echo yes", "Second question?", "No"] {
+        assert!(s.out.contains(want), "names {want}: {}", s.out);
+    }
+    let again = r.hexa_with(&["hook", "stop"], &stop);
+    assert!(!again.out.contains("\"decision\":\"block\""), "each answer is delivered once: {}", again.out);
+}
