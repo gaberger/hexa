@@ -411,8 +411,12 @@ fn entry_age_secs(e: &serde_json::Value, now: chrono::DateTime<chrono::Utc>) -> 
     Some((now - t.with_timezone(&chrono::Utc)).num_seconds().max(0))
 }
 
-fn entry_alive(e: &serde_json::Value, alive: &dyn Fn(u64, Option<u64>) -> bool) -> bool {
-    alive(e.get("pid").and_then(|v| v.as_u64()).unwrap_or(0), e.get("pid_start").and_then(|v| v.as_u64()))
+fn entry_alive(e: &serde_json::Value, alive: &dyn Fn(u64, Option<u64>, Option<i64>) -> bool) -> bool {
+    alive(
+        e.get("pid").and_then(|v| v.as_u64()).unwrap_or(0),
+        e.get("pid_start").and_then(|v| v.as_u64()),
+        entry_updated_unix(e),
+    )
 }
 
 /// How another session's loop is labelled wherever it is offered
@@ -432,7 +436,7 @@ fn loop_listing(
     e: &serde_json::Value,
     me: &str,
     now: chrono::DateTime<chrono::Utc>,
-    alive: &dyn Fn(u64, Option<u64>) -> bool,
+    alive: &dyn Fn(u64, Option<u64>, Option<i64>) -> bool,
 ) -> serde_json::Value {
     let s = |k: &str, d: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(e)
@@ -465,7 +469,7 @@ fn loops_list(
     all: &Entries,
     me: &str,
     now: chrono::DateTime<chrono::Utc>,
-    alive: &dyn Fn(u64, Option<u64>) -> bool,
+    alive: &dyn Fn(u64, Option<u64>, Option<i64>) -> bool,
 ) -> Vec<serde_json::Value> {
     let mut ids: Vec<(&String, &serde_json::Value)> = all.iter().collect();
     let updated = |e: &serde_json::Value| e.get("updated").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -518,6 +522,9 @@ trait ProcessProbe {
     fn proc_stat(&self, pid: u64) -> Option<String>;
     /// The output of `ps -o lstart= -p {pid}`, where that is the way to ask.
     fn ps_lstart(&self, pid: u64) -> Option<String>;
+    /// When the machine booted, in seconds since the epoch: `btime` in
+    /// /proc/stat. `None` where there is no /proc.
+    fn boot_time(&self) -> Option<i64>;
 }
 
 /// The real machine: /proc on Linux, `ps` on macOS.
@@ -538,6 +545,41 @@ impl ProcessProbe for SystemProbe {
             .ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     }
+    fn boot_time(&self) -> Option<i64> {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        stat.lines().find_map(|l| l.strip_prefix("btime ")).and_then(|v| v.trim().parse().ok())
+    }
+}
+
+/// Clock ticks a second, the unit of field 22 of /proc/{pid}/stat.
+fn clock_ticks() -> i64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: sysconf reads a constant and has no preconditions.
+        let t = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        if t > 0 {
+            return t as i64;
+        }
+    }
+    100
+}
+
+/// When the process `pid` started, in seconds since the epoch. On Linux:
+/// the boot time plus field 22 of /proc/{pid}/stat in clock ticks. Without
+/// /proc (macOS): the `ps -o lstart=` text read as local time. `None` when
+/// there is no such process or the time cannot be read. Accurate to about a
+/// second, so it is only compared with a margin.
+fn started_at_with(probe: &dyn ProcessProbe, pid: u64) -> Option<i64> {
+    if let Some(stat) = probe.proc_stat(pid) {
+        let after = &stat[stat.rfind(')')? + 1..];
+        let ticks: i64 = after.split_whitespace().nth(19)?.parse().ok()?;
+        return Some(probe.boot_time()? + ticks / clock_ticks());
+    }
+    let text = probe.ps_lstart(pid)?;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let naive = chrono::NaiveDateTime::parse_from_str(&text, "%a %b %d %H:%M:%S %Y").ok()?;
+    use chrono::TimeZone;
+    Some(chrono::Local.from_local_datetime(&naive).earliest()?.timestamp())
 }
 
 /// When the process `pid` started, as a number that names one process
@@ -569,20 +611,37 @@ pub(crate) fn pid_start(pid: u64) -> Option<u64> {
 /// clear leaves its pid behind, and the kernel hands that pid to whatever
 /// starts next; the start time tells that process from the session's. A
 /// pid of 0 is unknown and counts as ended. An entry from before the start
-/// time was recorded is judged on the pid alone.
-fn pid_alive(pid: u64, start: Option<u64>) -> bool {
-    pid_alive_with(&SystemProbe, pid, start)
+/// time was recorded has only its pid and `updated`, the time it last wrote:
+/// the process that wrote it was running then, so a process under that pid
+/// that started later is another one, and the session has ended. With no
+/// `updated`, or no start time to read, it is judged on the pid alone.
+fn pid_alive(pid: u64, start: Option<u64>, updated: Option<i64>) -> bool {
+    pid_alive_with(&SystemProbe, pid, start, updated)
 }
 
-fn pid_alive_with(probe: &dyn ProcessProbe, pid: u64, start: Option<u64>) -> bool {
+/// How far a start time read from the machine may run past the time the
+/// session last wrote before it counts as a later process: the start time
+/// is whole seconds (ticks rounded down, btime rounded) and so is `updated`
+/// compared here.
+const START_SLACK_SECS: i64 = 2;
+
+fn pid_alive_with(probe: &dyn ProcessProbe, pid: u64, start: Option<u64>, updated: Option<i64>) -> bool {
     if pid == 0 {
         return false;
     }
     match (pid_start_with(probe, pid), start) {
         (None, _) => false,
         (Some(now), Some(then)) => now == then,
-        (Some(_), None) => true,
+        (Some(_), None) => match (started_at_with(probe, pid), updated) {
+            (Some(started), Some(wrote)) => started <= wrote + START_SLACK_SECS,
+            _ => true,
+        },
     }
+}
+
+/// When an entry last wrote, in seconds since the epoch, if it says.
+fn entry_updated_unix(e: &serde_json::Value) -> Option<i64> {
+    Some(chrono::DateTime::parse_from_rfc3339(e.get("updated")?.as_str()?).ok()?.timestamp())
 }
 
 /// The whole file: `{"sessions": {id: entry}}`, or a flat entry from before
@@ -1017,14 +1076,14 @@ pub struct Other {
 /// judged by `alive` from the pid and the start time it was recorded with.
 /// The awareness lines say "also here": a session in another worktree edits
 /// other files, and `hexa status` lists it (ADR-2612011643 §3).
-fn others_of(dir: &Path, session: &str, alive: &dyn Fn(u64, Option<u64>) -> bool) -> Vec<Other> {
+fn others_of(dir: &Path, session: &str, alive: &dyn Fn(u64, Option<u64>, Option<i64>) -> bool) -> Vec<Other> {
     let me = here(dir);
     let mut out: Vec<Other> = repo_entries(dir, session)
         .iter()
         .filter(|(id, e)| id.as_str() != session && entry_worktree(e).is_none_or(|w| w == me))
         .map(|(id, e)| Other {
             session: id.clone(),
-            alive: alive(e.get("pid").and_then(|v| v.as_u64()).unwrap_or(0), e.get("pid_start").and_then(|v| v.as_u64())),
+            alive: entry_alive(e, alive),
             adr: e.get("adr").and_then(|v| v.as_str()).unwrap_or("none").to_string(),
             gate: e.get("gate").and_then(|v| v.as_str()).unwrap_or("none").to_string(),
             stage: e.get("stage").and_then(|v| v.as_str()).unwrap_or("decide").to_string(),
@@ -1059,7 +1118,7 @@ fn has_work(e: &serde_json::Value) -> bool {
 fn previous_of(
     dir: &Path,
     session: &str,
-    alive: &dyn Fn(u64, Option<u64>) -> bool,
+    alive: &dyn Fn(u64, Option<u64>, Option<i64>) -> bool,
 ) -> Option<(String, serde_json::Value)> {
     let all = repo_entries(dir, session);
     let mut ended: Vec<(String, serde_json::Value)> =
@@ -1077,7 +1136,7 @@ fn previous_of(
 fn offer_from(
     all: &Entries,
     session: &str,
-    alive: &dyn Fn(u64, Option<u64>) -> bool,
+    alive: &dyn Fn(u64, Option<u64>, Option<i64>) -> bool,
 ) -> Option<(String, serde_json::Value, bool)> {
     let updated = |e: &serde_json::Value| e.get("updated").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let mut found: Vec<(String, serde_json::Value, bool)> = all
@@ -1197,7 +1256,7 @@ pub fn touch(dir: &Path, path: &str) -> Result<(), String> {
 }
 
 /// The live other sessions that have touched `path`.
-fn touched_by_others_of(dir: &Path, session: &str, path: &str, alive: &dyn Fn(u64, Option<u64>) -> bool) -> Vec<Other> {
+fn touched_by_others_of(dir: &Path, session: &str, path: &str, alive: &dyn Fn(u64, Option<u64>, Option<i64>) -> bool) -> Vec<Other> {
     let rel = Path::new(path).strip_prefix(dir).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string());
     others_of(dir, session, alive).into_iter().filter(|o| o.alive && o.files.iter().any(|f| f == &rel)).collect()
 }
@@ -2253,7 +2312,7 @@ mod sessions_see_each_other {
         dir
     }
 
-    fn live(pid: u64, _start: Option<u64>) -> bool {
+    fn live(pid: u64, _start: Option<u64>, _updated: Option<i64>) -> bool {
         pid == 1
     }
 
@@ -2320,7 +2379,7 @@ mod sessions_see_each_other {
         let e = read_entry(&dir, "aaaa").unwrap();
         assert_eq!(e["files"], serde_json::json!(["src/domain/x.rs", "tests/y.rs"]), "relative, deduplicated, in order: {e}");
         assert_eq!(touched_by_others_of(&dir, "bbbb", &f, &live).len(), 1, "seen while live");
-        assert!(touched_by_others_of(&dir, "bbbb", &f, &|_, _| false).is_empty(), "not seen once ended");
+        assert!(touched_by_others_of(&dir, "bbbb", &f, &|_, _, _| false).is_empty(), "not seen once ended");
         assert!(touched_by_others_of(&dir, "aaaa", &f, &live).is_empty(), "never one's own");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2354,8 +2413,8 @@ mod sessions_see_each_other {
         let warned: Vec<String> = touched_by_others_of(&dir, "bbbb", &f, &pid_alive).into_iter().map(|o| o.session).collect();
         assert_eq!(warned, vec!["live".to_string()], "only the live session's files warn");
 
-        assert!(!pid_alive(0, None));
-        assert!(pid_alive(me, None), "an entry from before the start time was recorded is judged on the pid");
+        assert!(!pid_alive(0, None, None));
+        assert!(pid_alive(me, None, None), "an entry from before the start time was recorded, with no time, is judged on the pid");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2570,7 +2629,7 @@ mod visible_run {
             serde_json::json!({"running": {"verb": "harden", "phase": "fix", "message": "fixing: the lock", "started": at(4), "updated": at(0)}}),
         )
         .unwrap();
-        let o = others_of(&dir, "bbbb", &|_, _| true);
+        let o = others_of(&dir, "bbbb", &|_, _, _| true);
         let line = format!(
             "also here: session {}{} · stage {} · ADR {} · gate {}",
             &o[0].session[..4.min(o[0].session.len())],
@@ -2617,9 +2676,9 @@ mod visible_run {
     fn a_cleared_run_shows_on_neither_line() {
         let dir = project();
         update_entry(&dir, "aaaa", 1, serde_json::json!({"adr": "ADR-A", "running": {"verb": "harden", "phase": "fix", "message": "m", "started": at(1), "updated": at(0)}})).unwrap();
-        assert!(others_of(&dir, "bbbb", &|_, _| true)[0].running.is_some());
+        assert!(others_of(&dir, "bbbb", &|_, _, _| true)[0].running.is_some());
         update_entry(&dir, "aaaa", 1, serde_json::json!({"running": serde_json::Value::Null})).unwrap();
-        assert!(others_of(&dir, "bbbb", &|_, _| true)[0].running.is_none());
+        assert!(others_of(&dir, "bbbb", &|_, _, _| true)[0].running.is_none());
         assert!(!awareness_lines(&dir).iter().any(|l| l.contains("running")), "{:?}", awareness_lines(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2760,6 +2819,9 @@ mod run_gate {
         fn ps_lstart(&self, pid: u64) -> Option<String> {
             self.0.get(&pid).cloned()
         }
+        fn boot_time(&self) -> Option<i64> {
+            None
+        }
     }
     /// A machine as Linux presents it: /proc/{pid}/stat, and no `ps` asked.
     struct LinuxProbe;
@@ -2770,6 +2832,9 @@ mod run_gate {
         fn ps_lstart(&self, pid: u64) -> Option<String> {
             assert_ne!(pid, 42, "ps must not be consulted where /proc answers");
             None
+        }
+        fn boot_time(&self) -> Option<i64> {
+            Some(1_700_000_000)
         }
     }
 
@@ -2783,10 +2848,10 @@ mod run_gate {
         m.insert(7u64, "Thu Nov  5 16:53:17 2026\n".to_string());
         let mac = MacProbe(m);
         let start = pid_start_with(&mac, 7).expect("a live pid has a start time without /proc");
-        assert!(pid_alive_with(&mac, 7, Some(start)), "a live session read as ended");
-        assert!(pid_alive_with(&mac, 7, None), "an entry with no recorded start is judged on the pid");
-        assert!(!pid_alive_with(&mac, 7, Some(start + 1)), "a recycled pid read as the old session");
-        assert!(!pid_alive_with(&mac, 8, Some(start)), "an absent pid read as live");
+        assert!(pid_alive_with(&mac, 7, Some(start), None), "a live session read as ended");
+        assert!(pid_alive_with(&mac, 7, None, None), "an entry with no recorded start is judged on the pid");
+        assert!(!pid_alive_with(&mac, 7, Some(start + 1), None), "a recycled pid read as the old session");
+        assert!(!pid_alive_with(&mac, 8, Some(start), None), "an absent pid read as live");
         let mut m2 = std::collections::HashMap::new();
         m2.insert(7u64, "Fri Nov  6 09:00:00 2026".to_string());
         assert_ne!(pid_start_with(&MacProbe(m2), 7), Some(start), "a different start time must differ");
@@ -2796,6 +2861,65 @@ mod run_gate {
     fn with_proc_the_start_time_is_field_22_and_ps_is_not_asked() {
         assert_eq!(pid_start_with(&LinuxProbe, 42), Some(987654));
         assert_eq!(pid_start_with(&LinuxProbe, 43), None);
+    }
+
+    /// An entry written before hexa recorded start times has a pid and an
+    /// `updated` only. On 2026-12-03 one such entry, last written on
+    /// 2026-10-30, read as a session "working" for five weeks: its pid had
+    /// been handed to a process started after the last write. A process that
+    /// started after the entry last wrote cannot be the one that wrote it.
+    #[test]
+    fn an_entry_with_no_start_time_ends_when_its_pid_started_after_it_last_wrote() {
+        let started = 1_700_000_000 + 987654 / clock_ticks();
+        assert_eq!(started_at_with(&LinuxProbe, 42), Some(started));
+        assert_eq!(started_at_with(&LinuxProbe, 43), None);
+        assert!(!pid_alive_with(&LinuxProbe, 42, None, Some(started - 3600)), "a pid recycled after the last write read as live");
+        assert!(pid_alive_with(&LinuxProbe, 42, None, Some(started + 3600)), "the process that wrote the entry read as ended");
+        assert!(
+            pid_alive_with(&LinuxProbe, 42, None, Some(started + START_SLACK_SECS - 1)),
+            "a write in the second the process started read as another process's"
+        );
+        assert!(pid_alive_with(&LinuxProbe, 42, None, None), "with no time to compare, the pid alone decides");
+        assert!(!pid_alive_with(&LinuxProbe, 43, None, Some(started)), "an absent pid read as live");
+
+        // Without /proc the start time comes from ps, read as local time.
+        let mut m = std::collections::HashMap::new();
+        m.insert(7u64, "Thu Nov  5 16:53:17 2026\n".to_string());
+        let mac = MacProbe(m);
+        let at = started_at_with(&mac, 7).expect("ps's lstart reads as a time");
+        use chrono::TimeZone;
+        let want = chrono::Local
+            .from_local_datetime(&chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap().and_hms_opt(16, 53, 17).unwrap())
+            .earliest()
+            .unwrap()
+            .timestamp();
+        assert_eq!(at, want);
+        assert!(!pid_alive_with(&mac, 7, None, Some(at - 60)));
+        assert!(pid_alive_with(&mac, 7, None, Some(at + 60)));
+    }
+
+    /// The same through the file: a legacy entry whose pid is this test's
+    /// own process reads as ended when it last wrote before this process
+    /// started, and as live when it wrote since.
+    #[test]
+    fn a_legacy_entry_on_a_recycled_pid_reads_as_ended() {
+        let dir = project("legacy-pid");
+        let me = u64::from(std::process::id());
+        let mut m = std::collections::HashMap::new();
+        m.insert(
+            "old".to_string(),
+            serde_json::json!({"adr": "ADR-OLD", "pid": me, "updated": "2001-01-01T00:00:00+00:00", "files": []}),
+        );
+        m.insert(
+            "now".to_string(),
+            serde_json::json!({"adr": "ADR-NOW", "pid": me, "updated": chrono::Utc::now().to_rfc3339(), "files": []}),
+        );
+        write_entries(&dir, m.into_iter().collect()).unwrap();
+        let by_id: std::collections::HashMap<String, bool> =
+            others_of(&dir, "bbbb", &pid_alive).into_iter().map(|o| (o.session, o.alive)).collect();
+        assert!(!by_id["old"], "an entry last written before its pid's process started is a session that ended");
+        assert!(by_id["now"], "an entry written since this process started is this process's");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
