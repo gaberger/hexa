@@ -43,12 +43,15 @@ impl Fixture {
         std::fs::write(dir.join("src/target.rs"), "pub fn at(v: &[i32], i: usize) -> i32 { v[i] }\n").unwrap();
         git(&dir, &["add", "-A"]);
         git(&dir, &["commit", "-q", "-m", "init"]);
-        let log = tmp.path().join("prompts.log");
+        // One file per call: the hunt lenses run in parallel, and a long prompt
+        // appended to a shared file goes out in several writes that interleave.
+        let log = tmp.path().join("prompts");
+        std::fs::create_dir_all(&log).unwrap();
         let claude = tmp.path().join("fake-claude");
         std::fs::write(
             &claude,
             format!(
-                "#!/bin/sh\ncase \"$1\" in --help) echo '--permission-mode <mode> (choices: \"dontAsk\")'; exit 0;; esac\nprintf '%s\\n====\\n' \"$*\" >> '{}'\ncat <<'EOF_BODY'\n{ANSWER}\nEOF_BODY\n",
+                "#!/bin/sh\ncase \"$1\" in --help) echo '--permission-mode <mode> (choices: \"dontAsk\")'; exit 0;; esac\nprintf '%s\\n' \"$*\" > \"$(mktemp '{}/call.XXXXXX')\"\ncat <<'EOF_BODY'\n{ANSWER}\nEOF_BODY\n",
                 log.display()
             ),
         )
@@ -78,11 +81,12 @@ impl Fixture {
 
     /// The hunt prompts the fake was given.
     fn hunts(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.log)
-            .unwrap_or_default()
-            .split("\n====\n")
+        std::fs::read_dir(&self.log)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
             .filter(|p| p.contains("adversarial code reviewer"))
-            .map(str::to_string)
             .collect()
     }
 }
