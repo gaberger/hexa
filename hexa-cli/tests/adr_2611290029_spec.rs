@@ -1901,6 +1901,7 @@ mod part_4 {
                 amend_sealed_test: false,
                 delete_own_branch: false,
                 seal_spec: false,
+                prune_worktrees: false,
             },
             ..Config::default()
         }

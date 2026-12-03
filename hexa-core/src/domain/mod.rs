@@ -2,6 +2,7 @@
 
 pub mod adr_board;
 pub mod ask;
+pub mod worktree_staleness;
 pub mod adr_features;
 // AG-UI events and the rules a producer keeps (ADR-2611161830).
 pub mod agui;

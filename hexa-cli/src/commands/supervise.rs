@@ -1712,6 +1712,7 @@ fn act(
             let _ = readings;
             Ok(format!("deleted {branch} (was {head}); restore with `git push {} {head}:refs/heads/{branch}`", ctx.rn()))
         }
+        sv::Action::PruneWorktrees => anyhow::bail!("pruning worktrees is not built yet (ADR-2612031730)"),
         // `hexa spec tests` writes the tests, proves each fails, commits the red
         // and seals; a refusal from it commits nothing (ADR-2612031508 §3).
         sv::Action::SealSpec { adr, krate } => on_branch(

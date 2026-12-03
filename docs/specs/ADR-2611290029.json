@@ -31,13 +31,22 @@
       "from": "c25899f89647710128991a9c93686026f56eafbd5448fc50124c84a20cd75256",
       "reason": "Fixes tests that were red for the wrong reasons",
       "to": "603708cffbf5daf4243dbd09b6ed4e13fef007c0351517cb7e9b4c7890fcde5d"
+    },
+    {
+      "at": "2026-12-03T22:52:48.140181839+00:00",
+      "base_commit": "5f3ea87bc054bee479f2088e8308f0e6d74a37a7",
+      "by": "Gary",
+      "file": "hexa-cli/tests/adr_2611290029_spec.rs",
+      "from": "603708cffbf5daf4243dbd09b6ed4e13fef007c0351517cb7e9b4c7890fcde5d",
+      "reason": "Read the diff; the tests still assert what the spec says",
+      "to": "5f1a8e6b9bf44eca2edb13042552ad0fb05cc1a3a0176483ea325a86cd6feb82"
     }
   ],
   "description": "A long-running, opt-in hexa supervisor that wakes on a schedule and on events, rereads the record, classifies each ADR's unfinished work, and does what an agent may do behind per-step safeguards, budgets and switches. It reports everything else to the person once.",
   "feature": "Supervisor service",
   "red": "d37894d",
   "sealed": {
-    "hexa-cli/tests/adr_2611290029_spec.rs": "603708cffbf5daf4243dbd09b6ed4e13fef007c0351517cb7e9b4c7890fcde5d"
+    "hexa-cli/tests/adr_2611290029_spec.rs": "5f1a8e6b9bf44eca2edb13042552ad0fb05cc1a3a0176483ea325a86cd6feb82"
   },
   "specs": [
     {

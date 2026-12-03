@@ -64,6 +64,9 @@ pub struct Delegation {
     pub delete_own_branch: bool,
     /// Write and seal an accepted spec's tests (ADR-2612031508 §1).
     pub seal_spec: bool,
+    /// Remove worktrees that lose nothing, and ask the person about idle
+    /// ones holding commits not on main (ADR-2612031730 §3).
+    pub prune_worktrees: bool,
 }
 
 impl Default for Delegation {
@@ -76,6 +79,7 @@ impl Default for Delegation {
             amend_sealed_test: true,
             delete_own_branch: true,
             seal_spec: true,
+            prune_worktrees: true,
         }
     }
 }
@@ -396,6 +400,8 @@ pub enum Action {
         reason: String,
     },
     /// Run `hexa spec tests <adr> --crate <krate>` on its own branch (ADR-2612031508 §3).
+    /// Run `hexa dev worktree cleanup --force` (ADR-2612031730 §3).
+    PruneWorktrees,
     SealSpec {
         adr: String,
         krate: String,
@@ -1521,6 +1527,7 @@ mod tests {
                 amend_sealed_test: false,
                 delete_own_branch: false,
                 seal_spec: false,
+                prune_worktrees: false,
             },
             ..Config::default()
         };
