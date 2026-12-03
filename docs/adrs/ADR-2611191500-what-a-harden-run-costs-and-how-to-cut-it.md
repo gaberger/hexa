@@ -1,6 +1,7 @@
 # ADR-2611191500: What a `hexa harden` run costs, and how to cut it
 
-**Status:** Proposed (§1 implemented; §2–§5 proposed)
+**Status:** Accepted
+> 2026-12-03 Accepted: Reviewed and approved (by Gary via other, recorded by Gary)
 **Date:** 2026-11-19
 **Drivers:** Strata's telemetry (`strata-tools/telemetry/run4.json`, the week to 2026-11-19) puts `hexa.inference_by_source.harden` at 258 calls and $89.51, out of $95.72 for all of hexa's inference. That is 94% of the spend on one verb.
 

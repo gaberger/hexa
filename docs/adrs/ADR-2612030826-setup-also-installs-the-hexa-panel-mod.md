@@ -1,6 +1,7 @@
 # ADR-2612030826: Setup also installs the hexa-panel mod, which opens itself only in a hexa project
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-03 Accepted: Reviewed and approved (by Gary via other, recorded by Gary)
 **Date:** 2026-12-03
 **Drivers:** On 2026-12-03 the operator built `hexa-panel`, a Claude Code mod that shows hexa's state beside the chat and drives its verbs, and asked for it to ship with hexa. It was committed to the embedded marketplace (`1a7b605`), so `claude plugin install hexa-panel@hexa` installs it by hand. The operator then asked that setup install it, as setup installs `question-alert`. ADR-2610301129 §4 fixes setup's list of mods to `["question-alert"]`.
 **Amends:** ADR-2610301129 §4 (which mods setup installs).

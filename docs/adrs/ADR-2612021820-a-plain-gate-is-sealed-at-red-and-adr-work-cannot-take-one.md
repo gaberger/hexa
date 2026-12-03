@@ -1,6 +1,7 @@
 # ADR-2612021820: A plain gate's tests are sealed at red, and work under an ADR cannot take a plain gate
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-03 Accepted: Reviewed and approved (by Gary via other, recorded by Gary)
 **Date:** 2026-12-02
 **Drivers:** A lead session (2026-12-02, the "playback" work) gated a change with a plain gate rather than the spec path. It wrote the gate into a builder's brief, and the builder wrote the tests itself, then the code. Afterwards the lead wrote down what that path loses: "the code does what its tests say. What you lose is the guarantee that the tests say what you meant." Its spec draft for the same work had come back with 5 negative and 2 property scenarios ("racks the step did not touch are not marked", "the view does not scroll twice", "under reduced motion no element's position ever interpolates"), the kind of check a builder writing its own tests tends to skip. Reading the code confirms the gap has two parts. Nothing makes work under an ADR take the spec path. And nothing protects tests written behind a plain gate once they pass.
 **Supersedes:** none. Amends ADR-2610221540 §6 (what is sealed), ADR-2611062141 §1 (what `amend` amends) and ADR-2611231400 (what a red commit records).
