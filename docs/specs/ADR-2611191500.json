@@ -1,0 +1,167 @@
+{
+  "adr": "ADR-2611191500",
+  "description": "Control the cost of `hexa harden` runs through timeouts, cost tracking, caps, and cheaper tiers",
+  "feature": "hexa harden cost control",
+  "specs": [
+    {
+      "id": "S01",
+      "decision": [
+        "\u00a71"
+      ],
+      "kind": "example",
+      "description": "A `claude` call past its deadline is killed",
+      "given": "a fake `claude` that never answers, run through `run_claude` with a 1 s timeout",
+      "when": "the timeout fires",
+      "then": "the `claude` child process is no longer running, and `run_claude` returns a timeout error"
+    },
+    {
+      "id": "S02",
+      "decision": [
+        "\u00a71"
+      ],
+      "kind": "negative",
+      "description": "A retry never runs beside the call it replaces",
+      "given": "a fake `claude` that never answers, run through `claude_run_retry` with a 1 s timeout per try",
+      "when": "the first try times out and the retry starts",
+      "then": "at most one `claude` child is alive at any moment; the timed-out one is gone before the retry's child starts"
+    },
+    {
+      "id": "S03",
+      "decision": [
+        "\u00a72"
+      ],
+      "kind": "example",
+      "description": "A call's context cost is recorded",
+      "given": "a `claude` answer envelope with `input_tokens` 10, `output_tokens` 20, `cache_read_input_tokens` 3000, `cache_creation_input_tokens` 500 and `num_turns` 7",
+      "when": "`take_answer` reads it",
+      "then": "the recorded call carries cache reads 3000, cache writes 500 and 7 turns, beside 10 input and 20 output tokens"
+    },
+    {
+      "id": "S04",
+      "decision": [
+        "\u00a72"
+      ],
+      "kind": "negative",
+      "description": "An envelope without the context fields is still read",
+      "given": "a `claude` answer envelope with `input_tokens` and `output_tokens` but no cache or turn fields",
+      "when": "`take_answer` reads it",
+      "then": "the answer and its token counts are returned as before, and the missing fields are recorded as absent, not as zero and not as an error"
+    },
+    {
+      "id": "S05",
+      "decision": [
+        "\u00a72"
+      ],
+      "kind": "property",
+      "description": "Every envelope field \u00a72 names is kept, whatever its value",
+      "given": "any envelope whose cache read, cache write and turn fields are each absent or a non-negative integer",
+      "when": "`take_answer` reads it",
+      "then": "each present field is recorded with exactly its value, and the input and output token counts are unchanged from before \u00a72"
+    },
+    {
+      "id": "S06",
+      "decision": [
+        "\u00a73"
+      ],
+      "kind": "example",
+      "description": "A run stops issuing calls at its cap",
+      "given": "`hexa harden --max-cost 1.00` against a fake `Frontier` whose calls each cost $0.40, and a spend log",
+      "when": "the run's recorded calls sum past $1.00",
+      "then": "no new hunt, verification or fix call is issued, and the report says the run stopped at the cap and lists the findings left unverified or unfixed"
+    },
+    {
+      "id": "S07",
+      "decision": [
+        "\u00a73"
+      ],
+      "kind": "negative",
+      "description": "Without a cap a run is unchanged",
+      "given": "`hexa harden` with no `--max-cost`, against a fake `Frontier` that yields 3 candidates of which 2 are confirmed",
+      "when": "the run finishes",
+      "then": "it made 4 + 3 + 2 = 9 calls, exactly as before \u00a73"
+    },
+    {
+      "id": "S08",
+      "decision": [
+        "\u00a73"
+      ],
+      "kind": "property",
+      "description": "No call starts once the cap is passed",
+      "given": "any cap and any sequence of call costs from the fake `Frontier`",
+      "when": "a capped run finishes",
+      "then": "every call it issued started while the recorded sum was at or under the cap, so the run's total exceeds the cap by at most the calls already in flight when it was passed"
+    },
+    {
+      "id": "S09",
+      "decision": [
+        "\u00a74"
+      ],
+      "kind": "example",
+      "description": "A cheaper tier generates candidates; the frontier default judges and fixes them",
+      "given": "`hexa harden` configured with a cheaper tier for the hunt",
+      "when": "the run issues its calls",
+      "then": "the 4 hunt calls go to the cheaper tier, and every verification and fix call goes to the frontier default"
+    },
+    {
+      "id": "S10",
+      "decision": [
+        "\u00a74"
+      ],
+      "kind": "negative",
+      "description": "Without the setting every call uses the frontier default",
+      "given": "`hexa harden` with no hunt tier configured",
+      "when": "the run issues its calls",
+      "then": "every hunt, verification and fix call goes to the frontier default, as before \u00a74"
+    },
+    {
+      "id": "S11",
+      "decision": [
+        "\u00a74"
+      ],
+      "kind": "property",
+      "description": "Verification and fixes never leave the frontier default",
+      "given": "any hunt tier configuration",
+      "when": "a run issues its calls",
+      "then": "no verification or fix call is sent to any model but the frontier default"
+    },
+    {
+      "id": "S12",
+      "decision": [
+        "\u00a75"
+      ],
+      "kind": "example",
+      "description": "An unchanged tree with the same gate is not hardened again",
+      "given": "a clean `hexa harden` pass on a target, recorded with its tree hash and gate",
+      "when": "`hexa harden` runs on the same target with the same tree hash and gate, without `--again`",
+      "then": "it issues no calls and reports the earlier result, saying it is the earlier one"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "\u00a75"
+      ],
+      "kind": "negative",
+      "description": "`--again`, a changed tree or a changed gate runs a full pass",
+      "given": "the same recorded clean pass",
+      "when": "`hexa harden` runs with `--again`, or the target's tree hash differs, or the gate differs",
+      "then": "it runs a full pass and issues calls"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "\u00a75"
+      ],
+      "kind": "property",
+      "description": "The earlier result is reused exactly when the key matches",
+      "given": "any recorded pass and any later run",
+      "when": "the later run starts",
+      "then": "it reuses the earlier result if and only if the tree hash and gate both match and `--again` is not given"
+    }
+  ],
+  "universal": [
+    "\u00a72",
+    "\u00a73",
+    "\u00a74",
+    "\u00a75"
+  ]
+}
