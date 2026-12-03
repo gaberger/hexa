@@ -1197,6 +1197,26 @@ let current: J = null
 let stopped = false
 
 /** Asks first when the command changes anything; runs at once when it only reads. */
+/** What to do about one item the supervisor says needs the person: run its
+ * command where it is a complete hexa command, else hand it to Claude. */
+export function svAction(x: { adr: string; why: string; next: string }): { kind: 'run'; argv: string[] } | { kind: 'ask'; text: string } {
+  const next = x.next.trim()
+  if (/^hexa\s/.test(next) && !/[<>]/.test(next)) return { kind: 'run', argv: splitArgs(next) }
+  return {
+    kind: 'ask',
+    text: `The hexa supervisor says ${x.adr} needs me: ${x.why}.${next ? ` Its next step: ${next}.` : ''} Do that step for me, or tell me what you need from me.`,
+  }
+}
+
+/** Hand Claude a request in words, as the person's own message. */
+async function askClaudeText($: J, text: string) {
+  await setView($, { confirm: null, tab: 'overview' })
+  void Promise.resolve()
+    .then(() => $.prompt.submit({ text, asUser: true }))
+    .catch(() => $.ui.toast('Claude could not take it'))
+  $.ui.toast('Sent to Claude')
+}
+
 /** Hand a hexa command to Claude in the chat: it runs there, in the terminal, and Claude reads what it prints. */
 async function askClaude($: J, argv: string[]) {
   const cmd = joinArgs(argv)
@@ -2183,7 +2203,7 @@ export const register: Register = on => {
             {(() => {
               const sv = s.supervisor
               if (!sv) return <Text dimColor wrap="wrap">hexa supervise status gave nothing.</Text>
-              const shown = sv.forYou.slice(0, 6)
+              const shown = v.svAll ? sv.forYou : sv.forYou.slice(0, 6)
               return (
                 <Box flexDirection="column">
                   {!sv.running && (
@@ -2199,16 +2219,30 @@ export const register: Register = on => {
                   {sv.forYou.length > 0 && (
                     <Box flexDirection="column" marginTop={1}>
                       <Text bold color="permission">{`${sv.forYou.length} need${sv.forYou.length === 1 ? 's' : ''} you`}</Text>
-                      {shown.map(x => (
-                        <Box flexDirection="column">
-                          <Button key={`sv-${x.adr}-${x.why}`} plain onPress={() => openAdr($, x.adr)}>
-                            {x.adr}
-                            <Text dimColor>{`  ${x.why}`}</Text>
-                          </Button>
-                          {x.next && <Text dimColor wrap="truncate-end">{`    → ${x.next}`}</Text>}
-                        </Box>
-                      ))}
-                      {sv.forYou.length > shown.length && <Text dimColor>{`… and ${sv.forYou.length - shown.length} more: hexa supervise status lists them all`}</Text>}
+                      {shown.map((x, i) => {
+                        const act = svAction(x)
+                        return (
+                          <Box flexDirection="column">
+                            <Box flexDirection="row" gap={1}>
+                              <Button key={`sv-${x.adr}-${x.why}`} plain onPress={() => openAdr($, x.adr)}>
+                                {x.adr}
+                                <Text dimColor>{`  ${x.why}`}</Text>
+                              </Button>
+                            </Box>
+                            <Box flexDirection="row" gap={1} marginLeft={4}>
+                              {act.kind === 'run' ? (
+                                <RunAction k={`sv-do-${i}`} label="do it" plain argv={act.argv} inClaude />
+                              ) : (
+                                <Button key={`sv-ask-${i}`} label="ask Claude" plain onPress={() => askClaudeText($, act.text)} />
+                              )}
+                              {x.next && <Text dimColor wrap="truncate-end">{`→ ${x.next}`}</Text>}
+                            </Box>
+                          </Box>
+                        )
+                      })}
+                      {sv.forYou.length > 6 && (
+                        <Button key="sv-all" label={v.svAll ? 'show fewer' : `show all ${sv.forYou.length}`} plain dimColor onPress={() => setView($, { svAll: !v.svAll })} />
+                      )}
                     </Box>
                   )}
                   {sv.waiting > 0 && <Text dimColor>{`${sv.waiting} waiting on something else (a gate not run this pass, another step first)`}</Text>}

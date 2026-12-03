@@ -216,6 +216,8 @@ export type View = {
   cmdVerb: string
   /** A command waiting for the person to confirm before it runs. */
   confirm: Confirm | null
+  /** The Supervisor section lists every item that needs the person, not the first six. */
+  svAll?: boolean
 }
 
 /** One verb hexa has, from `hexa --help` and `hexa describe`. */

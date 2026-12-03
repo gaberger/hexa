@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, svAction, parseSupervisor, parseVersion, specMarkdown, headline, parseCi, workCount, parseBoard, plainNext, tidyArgs, amendSha, sealedOf, blockedReason, blockers, pendingAmends, diagnoseTree, fixCommand, guide, parseAcceptances, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -871,4 +871,28 @@ test('a branch not on main can be dropped from the pane, and a copied command ha
   // Dropping commits is confirmed first, and says it reaches the remote.
   const r = risk(['dev', 'worktree', 'remove', 'supervise/ADR-9', '--discard'], [])
   expect(r).toMatchObject({ level: 'outward', confirm: true })
+})
+
+test('each item the supervisor hands the person has a way to act on it from the pane', async ($, on) => {
+  expect(svAction({ adr: 'ADR-5', why: 'its spec is drafted', next: 'hexa spec accept ADR-5' })).toEqual({ kind: 'run', argv: ['hexa', 'spec', 'accept', 'ADR-5'] })
+  // A command with a placeholder, or a step in words, goes to Claude with what the supervisor said.
+  const seal = svAction({ adr: 'ADR-7', why: 'its spec is accepted and has no sealed tests', next: 'hexa spec tests ADR-7 --crate <dir>' })
+  expect(seal.kind).toBe('ask')
+  expect((seal as any).text).toMatch(/ADR-7 needs me: its spec is accepted.*hexa spec tests ADR-7 --crate <dir>/)
+  expect(svAction({ adr: 'ADR-5', why: 'it records no gate', next: 'add a `## Gate` section to ADR-5' }).kind).toBe('ask')
+  const asked: string[] = []
+  engine(on, [], [], [])
+  on('prompt.submit', async (_$: any, e: any) => {
+    asked.push(e.text)
+    return { drop: 'test' } as any
+  })
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
+  try {
+    await ui.press({ key: 'sv-ask-0' })
+    for (let i = 0; i < 10 && !asked.length; i++) await settle()
+    expect(asked[0]).toMatch(/ADR-5 needs me: it records no gate/)
+  } finally {
+    await ui.unmount()
+  }
 })
