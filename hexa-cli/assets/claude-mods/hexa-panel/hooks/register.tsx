@@ -1286,7 +1286,10 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
         },
       },
     ]
+    // A completed ADR is done, every step of it: one decided before specs never had one to draft.
+    const closed = w.status === 'completed'
     for (const p of plan) {
+      if (closed) p.done = true
       const isNow = !p.done && !now
       if (isNow) now = p.now
       steps.push({ label: p.label, state: p.done ? 'done' : isNow ? 'now' : 'todo', who: p.who })
@@ -1682,7 +1685,7 @@ export const register: Register = on => {
           {(() => {
             const gd = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
             const n = gd.now
-            const WHO = { you: 'your step', agent: 'no action needed from you', hexa: 'hexa is on it' } as const
+            const WHO = { you: 'your step', agent: 'an agent\'s step: ask Claude', hexa: 'hexa is on it' } as const
             const a = n.action
             return (
               <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={n.who === 'you' ? 'permission' : 'suggestion'} paddingX={1}>
@@ -1714,7 +1717,9 @@ export const register: Register = on => {
                       return (
                         <Box flexDirection="column">
                           {group !== prevGroup && (
-                            <Text bold color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'} marginTop={i ? 1 : 0}>{group}</Text>
+                            <Box marginTop={i ? 1 : 0}>
+                              <Text bold color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'}>{group}</Text>
+                            </Box>
                           )}
                           <Text wrap="wrap" dimColor={b.who === 'other'}>{`• ${b.text}`}</Text>
                           <Text dimColor wrap="wrap">{`  ${b.why}`}</Text>

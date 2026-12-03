@@ -55,6 +55,10 @@ const FEATURES = {
   ],
 }
 
+/** What `ps` lists: a test sets it to see the pane with nothing running. */
+const PS = { text: '  42  75 /home/u/.local/bin/hexa harden src --gate x\n  43 1 hexa status --json\n  44 9 vim\n' }
+/** What every ADR file reads as: a test sets it to see the pane past acceptance. */
+const ADR_TEXT = { text: '# ADR-9: a new idea\n\n**Status:** Proposed\n' }
 const FINISH = { open: [{ kind: 'unpushed', what: '5 commits not on github/main', fix: 'push it: git push' }] }
 
 const WT = 'worktree /p/hexa\nHEAD abc1234ffff\nbranch refs/heads/main\n\nworktree /p/.agents/x\nHEAD def5678ffff\nbranch refs/heads/agent/x\n'
@@ -75,7 +79,7 @@ function answer(argv: readonly string[], ran: string[]) {
   if (cmd === 'hexa finish --json') return ok(JSON.stringify(FINISH))
   if (cmd === 'git --no-optional-locks worktree list --porcelain') return ok(WT)
   if (cmd === 'git config hexa.person') return ok('Gary\n')
-  if (cmd.startsWith('ps ')) return ok('  42  75 /home/u/.local/bin/hexa harden src --gate x\n  43 1 hexa status --json\n  44 9 vim\n')
+  if (cmd.startsWith('ps ')) return ok(PS.text)
   if (cmd.includes('rev-list')) return ok('180\t11\n')
   if (cmd.includes('status --porcelain')) return ok(argv[3] === '/p/hexa' ? '' : ' M a\n M b\n')
   if (cmd.startsWith('hexa adr accept')) return ok('accepted\n')
@@ -115,7 +119,7 @@ function engine(on: any, ran: string[] = [], asked: string[] = [], spawned: stri
   })
   on('fs.list', (_: any, e: any) =>
     ({ value: String(e.path ?? e).endsWith('adrs') ? [{ name: 'ADR-9-a-new-idea.md', kind: 'file', size: 1 }] : [] }))
-  on('fs.read', () => ({ value: '# ADR-9: a new idea\n\n**Status:** Proposed\n' }))
+  on('fs.read', () => ({ value: ADR_TEXT.text }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.notify', () => ({ value: { isSent: true, channel: 'test' } }))
   on('ui.copy', () => ({ value: { isCopied: true } }))
@@ -639,4 +643,42 @@ test('a spec\'s sealed files are read from the map hexa writes, and from an olde
   expect(sealedOf({ 'hexa-cli/tests/a_spec.rs': 'abc', 'b.rs': 'def' })).toEqual(['hexa-cli/tests/a_spec.rs', 'b.rs'])
   expect(sealedOf(['x.rs'])).toEqual(['x.rs'])
   expect(sealedOf(undefined)).toEqual([])
+})
+
+test('the overview draws the grouped list of what is open, each item with its button', async ($, on) => {
+  const savedNext = STATUS.next
+  const savedOpen = FINISH.open.slice()
+  const savedPs = PS.text
+  const savedAdr = ADR_TEXT.text
+  // The loop's ADR is finished: what is left is housekeeping and a push.
+  const loop = STATUS.loop.loops[0]!
+  const savedAdrId = loop.adr
+  loop.adr = 'ADR-9'
+  const boardAdr = BOARD.adrs.find((a: any) => a.id === 'ADR-9')!
+  boardAdr.state = 'built'
+  ADR_TEXT.text = '# ADR-9: done\n\n**Status:** Completed\n'
+  STATUS.next = { text: 'move to done', command: 'hexa loop stage done' }
+  PS.text = '  44 9 vim\n'
+  FINISH.open.push(
+    { kind: 'landed', what: '1 worktree already on main and clean: agent/cos (/p/y)', fix: 'remove them: hexa dev worktree cleanup --force' },
+    { kind: 'orientation', what: 'the code graph is stale: graph context answers about old code', fix: 'hexa graph build' },
+  )
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  try {
+    expect(await ui.find({ type: 'Text', text: /Nothing here needs you/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Housekeeping/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Yours, optional$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'blk-2' } as any)).toBeDefined()
+  } finally {
+    STATUS.next = savedNext
+    PS.text = savedPs
+    ADR_TEXT.text = savedAdr
+    loop.adr = savedAdrId
+    boardAdr.state = 'proposed'
+    FINISH.open.length = 0
+    FINISH.open.push(...savedOpen)
+    await ui.unmount()
+  }
 })
