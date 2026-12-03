@@ -1,0 +1,179 @@
+{
+  "adr": "ADR-2612031730",
+  "description": "The supervisor removes stale worktrees and asks the person about the rest",
+  "feature": "worktree cleanup",
+  "specs": [
+    {
+      "decision": [
+        "\u00a71"
+      ],
+      "description": "A worktree with a branch merged and no uncommitted changes is classified as Remove",
+      "given": "A worktree with branch 'supervise/ADR-1' that is merged and has no uncommitted changes",
+      "id": "S01",
+      "kind": "example",
+      "then": "Staleness::Remove { why: \"branch merged and worktree clean\" }",
+      "when": "classify(WorktreeFacts { branch: Some('supervise/ADR-1'.into()), branch_exists: true, head_on_main: true, ahead_of_main: 0, dirty: 0, ..Default::default() }, now_days, grace_days)"
+    },
+    {
+      "decision": [
+        "\u00a71"
+      ],
+      "description": "A worktree with uncommitted changes is never classified as Remove",
+      "given": "A worktree with branch 'supervise/ADR-1' that is merged but has uncommitted changes",
+      "id": "S02",
+      "kind": "negative",
+      "then": "Staleness::Keep { why: \"uncommitted changes\" }",
+      "when": "classify(WorktreeFacts { branch: Some('supervise/ADR-1'.into()), branch_exists: true, head_on_main: true, ahead_of_main: 0, dirty: 1, ..Default::default() }, now_days, grace_days)"
+    },
+    {
+      "decision": [
+        "\u00a71"
+      ],
+      "description": "A worktree is classified as Remove if and only if it is clean and loses nothing: its commits are all on main, or it is a supervisor checkout of a branch that no longer exists",
+      "given": "Any WorktreeFacts that is not the main checkout and whose directory exists",
+      "id": "S03",
+      "kind": "property",
+      "then": "It returns Remove exactly when dirty == 0 and (head_on_main, or a branch exists with ahead_of_main == 0 and merged, or owner is Supervisor and branch_exists is false); a worktree with dirty > 0 is never Remove or Prune",
+      "when": "`classify` is called with any now and grace days"
+    },
+    {
+      "decision": [
+        "\u00a72"
+      ],
+      "description": "`hexa dev worktree cleanup` lists worktrees with their class and why in dry run",
+      "given": "A worktree classified as Remove",
+      "id": "S04",
+      "kind": "example",
+      "then": "Lists the worktree with class 'Remove' and why",
+      "when": "`hexa dev worktree cleanup` (no flags)"
+    },
+    {
+      "decision": [
+        "\u00a72"
+      ],
+      "description": "`hexa dev worktree cleanup` never removes a worktree without --force",
+      "given": "A worktree classified as Remove",
+      "id": "S05",
+      "kind": "negative",
+      "then": "Does not remove the worktree",
+      "when": "`hexa dev worktree cleanup` (no flags)"
+    },
+    {
+      "decision": [
+        "\u00a72"
+      ],
+      "description": "`hexa dev worktree cleanup --force` prunes Prune entries and removes Remove worktrees",
+      "given": "Any worktree",
+      "id": "S06",
+      "kind": "property",
+      "then": "Prunes entries classified as Prune and removes worktrees classified as Remove",
+      "when": "`hexa dev worktree cleanup --force`"
+    },
+    {
+      "decision": [
+        "\u00a73"
+      ],
+      "description": "The supervisor runs `hexa dev worktree cleanup --force` when prune_worktrees is on",
+      "given": "Config with delegate.prune_worktrees: true",
+      "id": "S07",
+      "kind": "example",
+      "then": "Runs `hexa dev worktree cleanup --force`",
+      "when": "Action::PruneWorktrees"
+    },
+    {
+      "decision": [
+        "\u00a73"
+      ],
+      "description": "The supervisor does not run cleanup when prune_worktrees is off",
+      "given": "Config with delegate.prune_worktrees: false",
+      "id": "S08",
+      "kind": "negative",
+      "then": "Does not run cleanup",
+      "when": "Action::PruneWorktrees"
+    },
+    {
+      "decision": [
+        "\u00a74"
+      ],
+      "description": "The supervisor files a `hexa ask` for each Ask worktree",
+      "given": "A worktree classified as Ask with branch 'supervise/ADR-1'",
+      "id": "S09",
+      "kind": "example",
+      "then": "Files a `hexa ask` with id `worktree-supervise/ADR-1`",
+      "when": "classify worktrees"
+    },
+    {
+      "decision": [
+        "\u00a74"
+      ],
+      "description": "The supervisor does not file a question for a Keep worktree",
+      "given": "A worktree classified as Keep",
+      "id": "S10",
+      "kind": "negative",
+      "then": "Does not file a `hexa ask`",
+      "when": "classify worktrees"
+    },
+    {
+      "decision": [
+        "\u00a75"
+      ],
+      "description": "The panel shows the outcome of cleanup in the Worktrees section",
+      "given": "A worktree classified as Remove that was removed",
+      "id": "S11",
+      "kind": "example",
+      "then": "Marks the worktree as removed in the Worktrees section",
+      "when": "Panel shows worktrees"
+    },
+    {
+      "decision": [
+        "\u00a75"
+      ],
+      "description": "The panel does not show removed worktrees as present",
+      "given": "A worktree classified as Remove that was removed",
+      "id": "S12",
+      "kind": "negative",
+      "then": "Does not list the worktree as present",
+      "when": "Panel shows worktrees"
+    },
+    {
+      "id": "S13",
+      "decision": [
+        "\u00a73"
+      ],
+      "kind": "property",
+      "description": "Every pass with prune_worktrees on removes exactly the worktrees classify calls Remove or Prune, and no other.",
+      "given": "Any set of worktrees, with supervise.delegate.prune_worktrees on",
+      "when": "The supervisor runs a pass",
+      "then": "After it, every worktree classified Remove or Prune is gone, and every worktree classified Ask or Keep is still there with its files, branch and commits unchanged"
+    },
+    {
+      "id": "S14",
+      "decision": [
+        "\u00a74"
+      ],
+      "kind": "property",
+      "description": "Each Ask worktree has exactly one open question per branch and head; no other worktree has one.",
+      "given": "Any set of worktrees, classified, over any number of passes",
+      "when": "The supervisor files questions",
+      "then": "For each Ask worktree there is one open `hexa ask` with id `worktree-<branch>` and options Drop it, Merge it and Keep it; a new commit on the branch replaces it with one question; no Remove, Prune or Keep worktree has an open question"
+    },
+    {
+      "id": "S15",
+      "decision": [
+        "\u00a75"
+      ],
+      "kind": "property",
+      "description": "The panel's Worktrees section marks each worktree with the class cleanup gives it.",
+      "given": "Any worktrees, and `hexa dev worktree cleanup --json`",
+      "when": "The panel draws its Worktrees section",
+      "then": "Each worktree listed shows its class and why as cleanup reports them, and a worktree cleanup removed is not listed"
+    }
+  ],
+  "universal": [
+    "\u00a71",
+    "\u00a72",
+    "\u00a73",
+    "\u00a74",
+    "\u00a75"
+  ]
+}
