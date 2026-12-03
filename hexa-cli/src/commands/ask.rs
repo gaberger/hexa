@@ -74,6 +74,32 @@ pub(crate) fn open_in(root: &Path) -> Vec<Ask> {
     read(&root.join(".hexa/asks.jsonl")).map(|e| ask::open(&e)).unwrap_or_default()
 }
 
+/// The answers the session has not been handed, each marked delivered as it
+/// is taken: the panel's message to the agent can be lost (four answers
+/// pressed in 27 seconds reached the session as one), so the hooks hand them
+/// over too, once each.
+pub(crate) fn take_undelivered(root: &Path) -> Vec<ask::Answered> {
+    let path = root.join(".hexa/asks.jsonl");
+    let out = read(&path).map(|e| ask::undelivered(&e)).unwrap_or_default();
+    let now = chrono::Utc::now().to_rfc3339();
+    for a in &out {
+        let _ = append(&path, &AskEvent::Delivered { id: a.ask.id.clone(), at: now.clone() });
+    }
+    out
+}
+
+/// The text that hands answers to the agent.
+pub(crate) fn answers_text(answers: &[ask::Answered]) -> String {
+    answers
+        .iter()
+        .map(|a| {
+            let run = if a.option.command.is_empty() { "carry it out".to_string() } else { format!("run `{}`", a.option.command) };
+            format!("- \"{}\": {} (by {}); {run}", a.ask.question, a.option.label, a.by)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn run(action: AskAction) -> anyhow::Result<()> {
     let path = record_path()?;
     let now = chrono::Utc::now().to_rfc3339();

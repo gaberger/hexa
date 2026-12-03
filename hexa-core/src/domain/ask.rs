@@ -26,6 +26,40 @@ pub struct Ask {
 pub enum AskEvent {
     Ask(Ask),
     Answer { id: String, option: String, by: String, at: String },
+    /// The answer to `id` was handed to the agent's session.
+    Delivered { id: String, at: String },
+}
+
+/// An answer the agent's session has not been handed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answered {
+    pub ask: Ask,
+    pub option: AskOption,
+    pub by: String,
+}
+
+/// Answers not yet delivered, oldest first: each answer to the ask it
+/// answered, unless a `Delivered` for its id came after it.
+pub fn undelivered(events: &[AskEvent]) -> Vec<Answered> {
+    let mut asked: Vec<Ask> = Vec::new();
+    let mut out: Vec<Answered> = Vec::new();
+    for e in events {
+        match e {
+            AskEvent::Ask(a) => {
+                asked.retain(|o| o.id != a.id);
+                asked.push(a.clone());
+            }
+            AskEvent::Answer { id, option, by, .. } => {
+                out.retain(|x| &x.ask.id != id);
+                if let Some(a) = asked.iter().find(|a| &a.id == id) {
+                    let o = a.options.iter().find(|o| &o.label == option).cloned().unwrap_or(AskOption { label: option.clone(), command: String::new() });
+                    out.push(Answered { ask: a.clone(), option: o, by: by.clone() });
+                }
+            }
+            AskEvent::Delivered { id, .. } => out.retain(|x| &x.ask.id != id),
+        }
+    }
+    out
 }
 
 /// `label=command`, split at the first `=`; the command may be empty.
@@ -68,6 +102,7 @@ pub fn open(events: &[AskEvent]) -> Vec<Ask> {
                 out.push(a.clone());
             }
             AskEvent::Answer { id, .. } => out.retain(|o| &o.id != id),
+            AskEvent::Delivered { .. } => {}
         }
     }
     out

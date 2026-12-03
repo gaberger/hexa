@@ -864,6 +864,18 @@ fn stop_until_finished(project_dir: &Path) -> Result<()> {
         let _ = std::fs::create_dir_all(project_dir.join(".hexa"));
         let _ = std::fs::write(&counts, serde_json::to_string(m).unwrap_or_default());
     };
+    // Answers the person gave in the hexa panel that this session has not
+    // been handed: the session goes back to act on them, once each.
+    let answers = crate::commands::ask::take_undelivered(project_dir);
+    if !answers.is_empty() {
+        let reason = format!(
+            "The person answered in the hexa panel; act on each answer, then report what it did:\n{}",
+            crate::commands::ask::answers_text(&answers)
+        );
+        println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
+        record_decision("refused", Some("stop-answers-waiting"));
+        return Ok(());
+    }
     // Work that waits on the person's answer in the hexa panel is handed
     // over: the session stops at once, naming the questions.
     let asks = crate::commands::ask::open_in(project_dir);
@@ -1334,6 +1346,13 @@ async fn route(project_dir: &Path) -> Result<()> {
     let hints = route_hints(&lower);
     if !hints.is_empty() {
         println!("[HEX] Relevant: {}", hints.join("; "));
+    }
+
+    // Answers given in the hexa panel reach the agent here, with the
+    // prompt the panel sent or the next one the person types, once each.
+    let answers = crate::commands::ask::take_undelivered(project_dir);
+    if !answers.is_empty() {
+        println!("[HEX] The person answered in the hexa panel; act on each answer:\n{}", crate::commands::ask::answers_text(&answers));
     }
 
     // ADR-2026-04-11-0227: every prompt is sized. pre-edit reads the size

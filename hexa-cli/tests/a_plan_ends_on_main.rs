@@ -317,3 +317,16 @@ fn an_answer_given_in_the_panel_reaches_the_session_once_even_if_its_message_was
     let again = r.hexa_with(&["hook", "stop"], &stop);
     assert!(!again.out.contains("\"decision\":\"block\""), "each answer is delivered once: {}", again.out);
 }
+
+#[test]
+fn an_answer_handed_over_with_a_prompt_is_not_handed_over_again_at_stop() {
+    let r = Repo::new();
+    assert_eq!(r.hexa(&["ask", "add", "one", "--question", "First question?", "--option", "Yes="]).code, 0);
+    assert_eq!(r.hexa(&["ask", "answer", "one", "Yes", "--by", "Gary"]).code, 0);
+    let prompt = serde_json::json!({ "session_id": SESSION, "prompt": "My answer to \"First question?\": Yes.", "hook_event_name": "UserPromptSubmit" }).to_string();
+    let p = r.hexa_with(&["hook", "route"], &prompt);
+    assert!(p.out.contains("First question?"), "the prompt hook hands the answer over: {}", p.out);
+    let stop = serde_json::json!({ "session_id": SESSION, "stop_hook_active": false, "hook_event_name": "Stop" }).to_string();
+    let s = r.hexa_with(&["hook", "stop"], &stop);
+    assert!(!s.out.contains("First question?"), "not again at stop: {}", s.out);
+}
