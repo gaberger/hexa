@@ -1,0 +1,110 @@
+{
+  "adr": "ADR-2612030826",
+  "description": "Setup installs hexa-panel mod and it opens only in hexa projects",
+  "feature": "hexa-panel installation and behavior",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Setup installs both mods in order",
+      "given": "HOME set to a temporary folder, and a `claude` that records its calls and reports no plugins installed",
+      "id": "S01",
+      "kind": "example",
+      "then": "claude is asked to install question-alert@hexa and then hexa-panel@hexa, in that order; one line is printed for each; the command exits 0",
+      "when": "`hexa bootstrap` runs (and, separately, `hexa dev init`)"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Setup does not install mods not in the list",
+      "given": "the same, with `claude` failing every install",
+      "id": "S02",
+      "kind": "negative",
+      "then": "it prints a warning for each failed install, asks claude to install no mod other than question-alert@hexa and hexa-panel@hexa, and exits 0",
+      "when": "`hexa bootstrap` runs"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "All mods in the list are present in the marketplace",
+      "given": "the list of mods setup installs, `MODS` in `hexa-cli/src/commands/claude_mods.rs`",
+      "id": "S03",
+      "kind": "property",
+      "then": "every name in it is a plugin in `hexa-cli/assets/claude-mods/.claude-plugin/marketplace.json` whose folder holds `.claude-plugin/plugin.json` naming it and `hooks/hooks.json`",
+      "when": "it is checked against the embedded marketplace"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The shipped list passes the marketplace check",
+      "given": "the embedded marketplace as shipped, and setup's list [\"question-alert\", \"hexa-panel\"]",
+      "id": "S08",
+      "kind": "example",
+      "then": "the check passes: both are listed with `\"source\": \"./<name>\"`, and each folder holds `.claude-plugin/plugin.json` naming it and `hooks/hooks.json`",
+      "when": "the marketplace check of §2 is run"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A list naming a mod the marketplace lacks is refused by the check, not by claude",
+      "given": "a list of mods holding `no-such-mod` beside question-alert and hexa-panel",
+      "id": "S04",
+      "kind": "negative",
+      "then": "the check fails and names no-such-mod; no claude plugin install is attempted",
+      "when": "the marketplace check of §2 is run over it"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "hexa-panel opens in a hexa project",
+      "given": "a Claude Code session whose working directory holds a `.hexa/` folder",
+      "id": "S05",
+      "kind": "example",
+      "then": "the pane is opened, `hexa status --json` is run, and a 10-second timer is started",
+      "when": "hexa-panel's `session.start` hook runs"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "Outside a hexa project the pane opens nothing, runs nothing and starts no timer",
+      "given": "a Claude Code session whose working directory has no `.hexa/` folder",
+      "id": "S06",
+      "kind": "negative",
+      "then": "no pane is opened, no command is run, and no timer is started; `/hexa-panel` is still registered",
+      "when": "hexa-panel's `session.start` hook runs"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "`/hexa-panel` outside a hexa project says so instead of showing an error",
+      "given": "a Claude Code session whose working directory has no `.hexa/` folder",
+      "id": "S07",
+      "kind": "negative",
+      "then": "the pane opens with one line saying the folder is not a hexa project and naming `hexa init`; no hexa command is run",
+      "when": "the person runs `/hexa-panel`"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "For any working directory, the pane opens and polls exactly when `.hexa/` is there",
+      "given": "working directories with and without a `.hexa/` folder, in any order across sessions",
+      "id": "S09",
+      "kind": "property",
+      "then": "for each, hexa-panel's `session.start` hook opens the pane and starts its timer if and only if that directory holds `.hexa/`",
+      "when": "hexa-panel's `session.start` hook runs in each"
+    }
+  ],
+  "universal": [
+    "§2",
+    "§3"
+  ]
+}
