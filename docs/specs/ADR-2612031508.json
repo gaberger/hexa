@@ -1,4 +1,11 @@
 {
+  "accepted": {
+    "at": "2026-12-03T20:15:27.938619206+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "1530ac246b72fab3ac350c2cf956e3c0156d55569a3a1a37b1f5b5cb432e3027",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612031508",
   "description": "The supervisor writes and seals an accepted spec's tests",
   "feature": "supervisor-seals-tests",
