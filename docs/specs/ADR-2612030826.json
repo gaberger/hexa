@@ -11,7 +11,7 @@
   "feature": "hexa-panel installation and behavior",
   "red": "c7bd17c",
   "sealed": {
-    "hexa-cli/tests/adr_2612030826_spec.rs": "8bfaa429c190ea5066b6222dc5746f3778b97cd28c2b9ea13759a6ccf1c949b3"
+    "hexa-cli/tests/adr_2612030826_spec.rs": "48fb376d25b8885cb3dab058e9163e1f0463056c7ac735ecc2f2edbb2f7a66ca"
   },
   "specs": [
     {
@@ -125,5 +125,16 @@
   "universal": [
     "§2",
     "§3"
+  ],
+  "amendments": [
+    {
+      "at": "2026-12-03T15:24:26.512542108+00:00",
+      "base_commit": "c7bd17cbe6324ad6c0ded7935252f8ebae473c91",
+      "by": "Claude (asked by Gary)",
+      "file": "hexa-cli/tests/adr_2612030826_spec.rs",
+      "from": "8bfaa429c190ea5066b6222dc5746f3778b97cd28c2b9ea13759a6ccf1c949b3",
+      "reason": "Rewritten from the spec's §1-§2 before the code; the first generation was red for the wrong reasons; §3 moves to the pane's own tests. Recorded by Claude at Gary's request in the session (2026-12-03)",
+      "to": "48fb376d25b8885cb3dab058e9163e1f0463056c7ac735ecc2f2edbb2f7a66ca"
+    }
   ]
 }
