@@ -1,0 +1,131 @@
+{
+  "adr": "ADR-2612031508",
+  "description": "The supervisor writes and seals an accepted spec's tests",
+  "feature": "supervisor-seals-tests",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Supervisor seals tests for an accepted spec with a valid gate and crate",
+      "given": "An ADR with spec in `SpecState::Accepted`, a gate that names a crate, and `supervise.delegate.seal_spec` is on",
+      "id": "S01",
+      "kind": "example",
+      "then": "It yields `Action::SealSpec { adr, krate }`",
+      "when": "The supervisor classifies the ADR"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Supervisor refuses to seal tests when the switch is off",
+      "given": "An ADR with spec in `SpecState::Accepted` and `supervise.delegate.seal_spec` is off",
+      "id": "S02",
+      "kind": "negative",
+      "then": "It yields a `Class::Person` item with a refusal naming the switch",
+      "when": "The supervisor classifies the ADR"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "Guard allows sealing only when all conditions are met",
+      "given": "Any `Config` and `AdrReading`",
+      "id": "S03",
+      "kind": "property",
+      "then": "It returns `Ok(krate)` only if: the switch is on, the spec is `Accepted`, the ADR has a gate naming a crate, no task holds the ADR, and no budget refuses the run",
+      "when": "`guard_seal_spec(cfg, a)` is called"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "Guard picks the first crate from the gate",
+      "given": "An ADR with gate `cargo test -p foo -p bar`",
+      "id": "S04",
+      "kind": "example",
+      "then": "It returns `Ok(\"foo\")`",
+      "when": "`guard_seal_spec(cfg, a)` is called"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "Guard refuses when the gate names no crate",
+      "given": "An ADR with gate `hexa spec verify`",
+      "id": "S05",
+      "kind": "negative",
+      "then": "It returns `Err(Refusal)` naming `hexa spec tests <ADR> --crate <dir>`",
+      "when": "`guard_seal_spec(cfg, a)` is called"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "Supervisor runs `hexa spec tests` on its branch",
+      "given": "An ADR with spec in `SpecState::Accepted` and a valid gate",
+      "id": "S06",
+      "kind": "example",
+      "then": "It runs `hexa spec tests <ADR> --crate <dir>` in `supervise/<ADR>`",
+      "when": "The supervisor acts on `Action::SealSpec { adr, krate }`"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "Supervisor refuses to seal if tests pass or compile fails",
+      "given": "An ADR with spec in `SpecState::Accepted`",
+      "id": "S07",
+      "kind": "negative",
+      "then": "It commits and pushes nothing, reports as a failed attempt",
+      "when": "`hexa spec tests <ADR> --crate <dir>` returns a refusal"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "Sealed tests and code land in one PR",
+      "given": "An ADR with sealed tests and a passing build",
+      "id": "S08",
+      "kind": "example",
+      "then": "The red commit and the green build are on the same branch",
+      "when": "The supervisor merges the PR"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "PR cannot merge on red tests",
+      "given": "An ADR with sealed tests but failing CI",
+      "id": "S09",
+      "kind": "negative",
+      "then": "It refuses to merge until CI is green",
+      "when": "The merge guard checks the PR"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "Spend is counted for sealing tests",
+      "given": "An ADR with spec in `SpecState::Accepted`",
+      "id": "S10",
+      "kind": "example",
+      "then": "The model's cost is added to the supervisor's daily spend",
+      "when": "The supervisor runs `hexa spec tests`"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "Sealing is skipped when budget is spent",
+      "given": "An ADR with spec in `SpecState::Accepted` and no budget left",
+      "id": "S11",
+      "kind": "negative",
+      "then": "It yields a `Class::Person` item with a refusal naming the budget",
+      "when": "The supervisor classifies the ADR"
+    }
+  ],
+  "universal": [
+    "§2"
+  ]
+}
