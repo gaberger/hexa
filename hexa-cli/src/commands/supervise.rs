@@ -220,13 +220,22 @@ struct Ctx {
     exe: PathBuf,
     cfg: sv::Config,
     default_branch: String,
-    has_origin: bool,
+    /// The remote the default branch tracks (`branch.<default>.remote`), else
+    /// `origin`; `None` with neither. Every fetch, push and remote ref the
+    /// supervisor reads goes through it: a stale `origin` beside the tracked
+    /// remote once had it judging every ADR against an old main.
+    remote: Option<String>,
 }
 
 impl Ctx {
+    /// The remote's name, `origin` when there is none (a ref that resolves to nothing).
+    fn rn(&self) -> &str {
+        self.remote.as_deref().unwrap_or("origin")
+    }
+
     fn base(&self) -> String {
-        if self.has_origin {
-            format!("origin/{}", self.default_branch)
+        if let Some(r) = &self.remote {
+            format!("{r}/{}", self.default_branch)
         } else {
             self.default_branch.clone()
         }
@@ -551,15 +560,28 @@ fn worktree_at(ctx: &Ctx, name: &str, rev: &str) -> anyhow::Result<PathBuf> {
     Ok(dir)
 }
 
+/// The remote the default branch tracks: `branch.main.remote` (or `master`'s)
+/// where it names a configured remote, else `origin` where that is configured.
+fn tracked_remote(root: &Path) -> Option<String> {
+    let configured = |r: &str| !r.is_empty() && r != "." && git(root, &["config", "--get", &format!("remote.{r}.url")]).ok;
+    for b in ["main", "master"] {
+        let r = git(root, &["config", "--get", &format!("branch.{b}.remote")]).text.trim().to_string();
+        if configured(&r) {
+            return Some(r);
+        }
+    }
+    configured("origin").then(|| "origin".to_string())
+}
+
 fn remote_branch_exists(ctx: &Ctx, branch: &str) -> bool {
-    ctx.has_origin
+    ctx.remote.is_some()
         && git(
             &ctx.root,
             &[
                 "rev-parse",
                 "--verify",
                 "-q",
-                &format!("refs/remotes/origin/{branch}"),
+                &format!("refs/remotes/{}/{branch}", ctx.rn()),
             ],
         )
         .ok
@@ -575,7 +597,7 @@ fn unlanded(ctx: &Ctx, branch: &str) -> bool {
         &[
             "rev-list",
             "--count",
-            &format!("{}..origin/{branch}", ctx.base()),
+            &format!("{}..{}/{branch}", ctx.base(), ctx.rn()),
         ],
     )
     .text
@@ -1118,7 +1140,7 @@ struct View {
 fn view_for(ctx: &Ctx, probe: &Path, id: &str) -> anyhow::Result<View> {
     let branch = sv::branch_for(id);
     if unlanded(ctx, &branch) {
-        let dir = worktree_at(ctx, &format!("view-{id}"), &format!("origin/{branch}"))?;
+        let dir = worktree_at(ctx, &format!("view-{id}"), &format!("{}/{branch}", ctx.rn()))?;
         return Ok(View { dir, own: true });
     }
     Ok(View {
@@ -1357,7 +1379,7 @@ fn on_branch(
 ) -> anyhow::Result<String> {
     let branch = sv::branch_for(id);
     let start_rev = if unlanded(ctx, &branch) {
-        format!("origin/{branch}")
+        format!("{}/{branch}", ctx.rn())
     } else {
         ctx.base()
     };
@@ -1406,9 +1428,9 @@ fn on_branch(
     }
     git_ok(
         &wt,
-        &["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")],
+        &["push", "-q", ctx.rn(), &format!("HEAD:refs/heads/{branch}")],
     )?;
-    let _ = git(&ctx.root, &["fetch", "-q", "origin", &branch]);
+    let _ = git(&ctx.root, &["fetch", "-q", ctx.rn(), &branch]);
     let t = state.branches.entry(branch.clone()).or_default();
     t.adr = id.to_string();
     t.pushed = head.clone();
@@ -1663,7 +1685,7 @@ fn act(
             }
             f.merge_pr(*pr, head_sha)
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            let _ = git(&ctx.root, &["fetch", "-q", "origin"]);
+            let _ = git(&ctx.root, &["fetch", "-q", ctx.rn()]);
             Ok(format!(
                 "merged pull request #{pr} at {}",
                 &head_sha[..12.min(head_sha.len())]
@@ -1675,7 +1697,7 @@ fn act(
             }
             let head = git(
                 &ctx.root,
-                &["rev-parse", &format!("refs/remotes/origin/{branch}")],
+                &["rev-parse", &format!("refs/remotes/{}/{branch}", ctx.rn())],
             )
             .text
             .trim()
@@ -1683,12 +1705,12 @@ fn act(
             // Recorded before it goes, so it can be put back.
             append_wake(
                 &ctx.state_dir,
-                &json!({"at": chrono::Utc::now().to_rfc3339(), "deleted_branch": branch, "pr": pr, "head": head, "restore": format!("git push origin {head}:refs/heads/{branch}")}),
+                &json!({"at": chrono::Utc::now().to_rfc3339(), "deleted_branch": branch, "pr": pr, "head": head, "restore": format!("git push {} {head}:refs/heads/{branch}", ctx.rn())}),
             )?;
-            git_ok(&ctx.root, &["push", "-q", "origin", "--delete", branch])?;
+            git_ok(&ctx.root, &["push", "-q", ctx.rn(), "--delete", branch])?;
             state.branches.remove(branch);
             let _ = readings;
-            Ok(format!("deleted {branch} (was {head}); restore with `git push origin {head}:refs/heads/{branch}`"))
+            Ok(format!("deleted {branch} (was {head}); restore with `git push {} {head}:refs/heads/{branch}`", ctx.rn()))
         }
         sv::Action::Report { .. } | sv::Action::None => Ok(String::new()),
     }
@@ -1774,14 +1796,15 @@ fn context_for(project: Option<&Path>, multi: bool) -> anyhow::Result<Ctx> {
         })?,
     );
     std::env::set_current_dir(&root)?;
-    let has_origin = git(&root, &["config", "--get", "remote.origin.url"]).ok;
+    let remote = tracked_remote(&root);
+    let rn = remote.clone().unwrap_or_else(|| "origin".into());
     let default_branch = git(
         &root,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        &["symbolic-ref", "--short", &format!("refs/remotes/{rn}/HEAD")],
     )
     .text
     .trim()
-    .strip_prefix("origin/")
+    .strip_prefix(&format!("{rn}/"))
     .map(str::to_string)
     .filter(|s| !s.is_empty())
     .unwrap_or_else(|| {
@@ -1792,7 +1815,7 @@ fn context_for(project: Option<&Path>, multi: bool) -> anyhow::Result<Ctx> {
                     "rev-parse",
                     "--verify",
                     "-q",
-                    &format!("refs/remotes/origin/{b}"),
+                    &format!("refs/remotes/{rn}/{b}"),
                 ],
             )
             .ok || git(&root, &["rev-parse", "--verify", "-q", b]).ok
@@ -1819,7 +1842,7 @@ fn context_for(project: Option<&Path>, multi: bool) -> anyhow::Result<Ctx> {
         managed: managed_settings()?,
         exe: std::env::current_exe()?,
         default_branch,
-        has_origin,
+        remote,
     })
 }
 
@@ -1996,8 +2019,8 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
         }),
         ..Default::default()
     };
-    if ctx.has_origin {
-        let f = git(&ctx.root, &["fetch", "-q", "--prune", "origin"]);
+    if ctx.remote.is_some() {
+        let f = git(&ctx.root, &["fetch", "-q", "--prune", ctx.rn()]);
         if !f.ok {
             rep.errors.push(format!("git fetch: {}", f.text.trim()));
         }
@@ -2321,7 +2344,7 @@ fn remote_fingerprint(ctx: &Ctx) -> String {
         &[
             "for-each-ref",
             "--format=%(refname) %(objectname)",
-            "refs/remotes/origin",
+            &format!("refs/remotes/{}", ctx.rn()),
         ],
     )
     .text
@@ -2505,8 +2528,8 @@ fn serve(projects: &[PathBuf], max_passes: Option<u64>) -> anyhow::Result<()> {
                     .max(30);
                 next_fetch = Instant::now() + Duration::from_secs(every);
                 for w in ws.iter_mut() {
-                    if w.ctx.has_origin {
-                        let _ = git(&w.ctx.root, &["fetch", "-q", "origin"]);
+                    if w.ctx.remote.is_some() {
+                        let _ = git(&w.ctx.root, &["fetch", "-q", w.ctx.rn()]);
                     }
                     let fp = remote_fingerprint(&w.ctx);
                     if fp != w.remote_fp {
