@@ -277,3 +277,24 @@ fn a_long_prompt_writes_no_draft_workplan() {
     let n = std::fs::read_dir(&drafts).map(|d| d.count()).unwrap_or(0);
     assert_eq!(n, 0, "no draft was written");
 }
+
+#[test]
+fn a_session_waiting_on_the_persons_answer_in_the_panel_is_not_sent_back() {
+    let r = Repo::new();
+    std::fs::write(r.dir.join("a.txt"), "changed\n").unwrap();
+    let edit = serde_json::json!({ "session_id": SESSION, "tool_name": "Edit", "tool_input": { "file_path": r.dir.join("a.txt") } }).to_string();
+    r.hexa_with(&["hook", "post-edit"], &edit);
+    let stop = serde_json::json!({ "session_id": SESSION, "stop_hook_active": false, "hook_event_name": "Stop" }).to_string();
+    // The work waits on the person: a question is open in the hexa panel.
+    let asked = r.hexa(&["ask", "add", "commit-a", "--question", "Commit a.txt?", "--option", "Yes=", "--option", "No="]);
+    assert_eq!(asked.code, 0, "{}", asked.out);
+    let s = r.hexa_with(&["hook", "stop"], &stop);
+    assert!(!s.out.contains("\"decision\":\"block\""), "the first stop goes through: {}", s.out);
+    assert!(s.out.contains("Commit a.txt?"), "and names what waits on the person: {}", s.out);
+    assert!(s.out.contains("a.txt"), "and still says what is open: {}", s.out);
+
+    // Answered, and the work still open: the session is sent back again.
+    assert_eq!(r.hexa(&["ask", "answer", "commit-a", "Yes"]).code, 0);
+    let again = r.hexa_with(&["hook", "stop"], &stop);
+    assert!(again.out.contains("\"decision\":\"block\""), "{}", again.out);
+}
