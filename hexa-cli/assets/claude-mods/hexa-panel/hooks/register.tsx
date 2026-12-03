@@ -1231,6 +1231,7 @@ async function askClaudeText($: J, text: string) {
 
 /** Hand a hexa command to Claude in the chat: it runs there, in the terminal, and Claude reads what it prints. */
 async function askClaude($: J, argv: string[]) {
+  if (hasPlaceholder(argv)) return askClaudeText($, fillInText(argv))
   const cmd = joinArgs(argv)
   await setView($, { confirm: null, tab: 'overview' })
   // Not awaited: while Claude is mid-turn the prompt waits for the turn to end,
