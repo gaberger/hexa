@@ -144,6 +144,21 @@ pub fn progress(done: u32, total: u32) -> String {
 
 // ── Tests ───────────────────────────────────────────────────────────────
 
+// ── who reads stdout ────────────────────────────────────────────────────
+
+/// Whether stdout is read by a person: true on a terminal, false on a pipe.
+/// `HEXA_OUTPUT` overrides it for a program that runs a verb for a person to
+/// read (hexa-panel's Run tab): `text` is a person, `json` is a program. A
+/// verb's own `--json` still wins, as each caller checks it first.
+pub fn stdout_is_for_a_person() -> bool {
+    use std::io::IsTerminal;
+    match std::env::var("HEXA_OUTPUT").ok().as_deref().map(str::trim) {
+        Some("text") => true,
+        Some("json") => false,
+        _ => std::io::stdout().is_terminal(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,20 +203,5 @@ mod tests {
         }
         let telemetry = HashMap::from([("compression_ratio".to_string(), "8.5x".to_string())]);
         assert_eq!(telemetry_badge(&telemetry, &asset), "🧠 Context: 8.5x");
-    }
-}
-
-// ── who reads stdout ────────────────────────────────────────────────────
-
-/// Whether stdout is read by a person: true on a terminal, false on a pipe.
-/// `HEXA_OUTPUT` overrides it for a program that runs a verb for a person to
-/// read (hexa-panel's Run tab): `text` is a person, `json` is a program. A
-/// verb's own `--json` still wins, as each caller checks it first.
-pub fn stdout_is_for_a_person() -> bool {
-    use std::io::IsTerminal;
-    match std::env::var("HEXA_OUTPUT").ok().as_deref().map(str::trim) {
-        Some("text") => true,
-        Some("json") => false,
-        _ => std::io::stdout().is_terminal(),
     }
 }
