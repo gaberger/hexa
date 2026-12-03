@@ -428,6 +428,9 @@ async function patchDetail($: J, patch: Partial<Detail>) {
 // it was drawn in, so its own `d` can predate the last keystrokes.
 let typedReason = ''
 
+/** Reasons the person can press instead of typing one. */
+export const REASONS = ['Reviewed and approved', 'The right call for now; revisit if it hurts', 'Needed by the work in flight'] as const
+
 async function setRationale($: J, text: string) {
   typedReason = text
   await patchDetail($, { rationale: text, message: null })
@@ -1065,7 +1068,7 @@ export const register: Register = on => {
                   <Text dimColor wrap="wrap">
                     {d.kind === 'spec'
                       ? 'Accepting says the scenarios above state the behaviour you want. Sealed tests are generated from them next.'
-                      : 'hexa records your name and a one-line reason under the ADR\'s status. Type the reason in the field, then press Enter.'}
+                      : 'hexa records your name and a one-line reason under the ADR\'s status. Type one and press Enter, or press one below.'}
                   </Text>
                   {d.kind === 'adr' && (
                     <Input
@@ -1077,6 +1080,15 @@ export const register: Register = on => {
                       onInput={(text: string) => setRationale($, text)}
                       onSubmit={(text: string) => askAccept($, d, text)}
                     />
+                  )}
+                  {d.kind === 'adr' && (
+                    // Buttons reach the pane on every surface; a field's text may not.
+                    <Box flexDirection="column" marginTop={1}>
+                      <Text dimColor>or press a reason:</Text>
+                      {REASONS.map((reason, i) => (
+                        <Button key={`reason-${i}`} label={reason} hotkey={String(i + 6)} plain onPress={() => askAccept($, d, reason)} />
+                      ))}
+                    </Box>
                   )}
                   {d.message && <Text color="warning" wrap="wrap">{d.message}</Text>}
                   <Box flexDirection="row" gap={1} marginTop={1}>

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { adrOf, blockedReason, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
+import { adrOf, blockedReason, REASONS, fingerprint, joinArgs, refusalReason, suggestedCommands, pageOf, parseHelpVerbs, risk, SELECT_MAX, splitArgs, toLines, diff, featureOptions, filterFeatures, parsePs, parseWorktrees, splitPath, tidyPath, tidyText, worktreeNote } from '../hooks/register'
 
 const PANE = {
   plugin: 'hexa-panel',
@@ -462,5 +462,20 @@ test('after hexa refuses the next step, the pane shows why instead of a Run butt
   expect(await ui.find({ type: 'Button', key: 'again' } as any)).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /Run it: hexa refused it .* scenario S03 fails/ }))).toBeDefined()
   delete REFUSE['hexa spec verify ADR-1']
+  await ui.unmount()
+})
+
+test('an ADR can be accepted with a pressed reason, no typing', async ($, on) => {
+  const ran: string[] = []
+  engine(on, ran)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-inbox' })
+  await ui.press({ key: 'review-adr-ADR-9' })
+  await ui.press({ key: 'reason-0' })
+  expect((await ui.find({ type: 'Text', text: /Record ADR-9/ }))?.text).toBe(`Record ADR-9 as accepted by Gary, because: "${REASONS[0]}"?`)
+  await ui.press({ key: 'confirm' })
+  for (let i = 0; i < 20 && !ran.some(c => c.startsWith('hexa adr accept')); i++) await settle()
+  expect(ran).toContain(`hexa adr accept ADR-9 --rationale ${REASONS[0]} --by Gary`)
   await ui.unmount()
 })
