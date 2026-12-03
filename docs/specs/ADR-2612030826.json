@@ -9,6 +9,10 @@
   "adr": "ADR-2612030826",
   "description": "Setup installs hexa-panel mod and it opens only in hexa projects",
   "feature": "hexa-panel installation and behavior",
+  "red": "c7bd17c",
+  "sealed": {
+    "hexa-cli/tests/adr_2612030826_spec.rs": "8bfaa429c190ea5066b6222dc5746f3778b97cd28c2b9ea13759a6ccf1c949b3"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +22,7 @@
       "given": "HOME set to a temporary folder, and a `claude` that records its calls and reports no plugins installed",
       "id": "S01",
       "kind": "example",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::setup_installs_both_mods_in_order",
       "then": "claude is asked to install question-alert@hexa and then hexa-panel@hexa, in that order; one line is printed for each; the command exits 0",
       "when": "`hexa bootstrap` runs (and, separately, `hexa dev init`)"
     },
@@ -29,6 +34,7 @@
       "given": "the same, with `claude` failing every install",
       "id": "S02",
       "kind": "negative",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::setup_does_not_install_mods_not_in_list",
       "then": "it prints a warning for each failed install, asks claude to install no mod other than question-alert@hexa and hexa-panel@hexa, and exits 0",
       "when": "`hexa bootstrap` runs"
     },
@@ -40,6 +46,7 @@
       "given": "the list of mods setup installs, `MODS` in `hexa-cli/src/commands/claude_mods.rs`",
       "id": "S03",
       "kind": "property",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::all_mods_in_list_are_present_in_marketplace",
       "then": "every name in it is a plugin in `hexa-cli/assets/claude-mods/.claude-plugin/marketplace.json` whose folder holds `.claude-plugin/plugin.json` naming it and `hooks/hooks.json`",
       "when": "it is checked against the embedded marketplace"
     },
@@ -51,6 +58,7 @@
       "given": "the embedded marketplace as shipped, and setup's list [\"question-alert\", \"hexa-panel\"]",
       "id": "S08",
       "kind": "example",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::shipped_list_passes_marketplace_check",
       "then": "the check passes: both are listed with `\"source\": \"./<name>\"`, and each folder holds `.claude-plugin/plugin.json` naming it and `hooks/hooks.json`",
       "when": "the marketplace check of §2 is run"
     },
@@ -62,6 +70,7 @@
       "given": "a list of mods holding `no-such-mod` beside question-alert and hexa-panel",
       "id": "S04",
       "kind": "negative",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::list_with_missing_mod_is_refused",
       "then": "the check fails and names no-such-mod; no claude plugin install is attempted",
       "when": "the marketplace check of §2 is run over it"
     },
@@ -73,6 +82,7 @@
       "given": "a Claude Code session whose working directory holds a `.hexa/` folder",
       "id": "S05",
       "kind": "example",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::hexa_panel_opens_in_hexa_project",
       "then": "the pane is opened, `hexa status --json` is run, and a 10-second timer is started",
       "when": "hexa-panel's `session.start` hook runs"
     },
@@ -95,6 +105,7 @@
       "given": "a Claude Code session whose working directory has no `.hexa/` folder",
       "id": "S07",
       "kind": "negative",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::hexa_panel_message_outside_hexa_project",
       "then": "the pane opens with one line saying the folder is not a hexa project and naming `hexa init`; no hexa command is run",
       "when": "the person runs `/hexa-panel`"
     },
@@ -106,6 +117,7 @@
       "given": "working directories with and without a `.hexa/` folder, in any order across sessions",
       "id": "S09",
       "kind": "property",
+      "test": "hexa-cli/tests/adr_2612030826_spec.rs::hexa_panel_behavior_consistent_with_hexa_folder",
       "then": "for each, hexa-panel's `session.start` hook opens the pane and starts its timer if and only if that directory holds `.hexa/`",
       "when": "hexa-panel's `session.start` hook runs in each"
     }
