@@ -1,0 +1,290 @@
+{
+  "adr": "ADR-2612040806",
+  "description": "The hexa panel's Overview shows only what ships next, what needs the person and what is running; one next step, no runnable placeholder, needs grouped by cause.",
+  "feature": "Panel Overview",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Overview is three blocks, in order",
+      "given": "A snapshot with an open release, one ask, a running hexa process and a supervisor",
+      "id": "S01",
+      "kind": "example",
+      "then": "Its section titles are exactly Ships next, Needs you, Running, in that order",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Overview carries none of the moved sections",
+      "given": "A snapshot with a loop, two agents, worktrees, a dirty tree and an ADR board",
+      "id": "S02",
+      "kind": "negative",
+      "then": "No section titled Loop, Agents, Supervisor, CI, Working tree, Worktrees, Decisions (ADRs) or Next step is rendered on Overview",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "No release scoped says so",
+      "given": "A snapshot whose release status names no release, with 11 unscheduled ADRs",
+      "id": "S03",
+      "kind": "example",
+      "then": "Ships next is one line saying no ADR names a release, with the count 11 and a button to where ADRs are scoped",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Overview is always the three blocks",
+      "given": "Any snapshot, with any mix of release, asks, supervisor items, processes and loop",
+      "id": "S04",
+      "kind": "property",
+      "then": "Its section titles are a prefix-free ordered subset of Ships next, Needs you, Running, never anything else",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A sealed spec with nothing pending is never told to seal",
+      "given": "A work state whose spec is `sealed` with 0 pending scenarios, and `hexa status` next `hexa spec tests ADR-X --crate <crate dir>`",
+      "id": "S05",
+      "kind": "example",
+      "then": "The step is not Seal failing tests, and the command `hexa spec tests` is not its action",
+      "when": "`guide()` computes the next step"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "There is no second next step",
+      "given": "A snapshot whose `hexa status` next differs from the step `guide()` picks",
+      "id": "S06",
+      "kind": "negative",
+      "then": "Exactly one next-step card is rendered on Overview, and it is `guide()`'s",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The person's step sits under Needs you",
+      "given": "A snapshot where `guide()` returns a step with who `you`",
+      "id": "S07",
+      "kind": "example",
+      "then": "The next-step card is inside Needs you, not inside Running",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The agent's step sits under Running",
+      "given": "A snapshot where `guide()` returns a step with who `agent`",
+      "id": "S08",
+      "kind": "example",
+      "then": "The next-step card is inside Running, with its Ask Claude action",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "guide() gives one step for any snapshot",
+      "given": "Any snapshot",
+      "id": "S09",
+      "kind": "property",
+      "then": "It returns at most one now-step, and when the spec is sealed with 0 pending it is never Seal failing tests",
+      "when": "`guide()` computes the next step"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A placeholder command is not runnable",
+      "given": "The command `hexa spec tests ADR-2612031602 --crate <crate dir>`",
+      "id": "S10",
+      "kind": "example",
+      "then": "It returns false",
+      "when": "`runnable` is called on it"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A plain command stays runnable",
+      "given": "The command `hexa spec verify ADR-2612031602`",
+      "id": "S11",
+      "kind": "negative",
+      "then": "It returns true",
+      "when": "`runnable` is called on it"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A placeholder step is offered to Claude, not run",
+      "given": "A snapshot whose next step's command contains `<crate dir>`",
+      "id": "S12",
+      "kind": "example",
+      "then": "The card shows the command as text with an Ask Claude action that names the command, and no Run or Copy button for it",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "No Overview action runs a placeholder",
+      "given": "Any snapshot whose commands may contain `<...>` placeholders",
+      "id": "S13",
+      "kind": "property",
+      "then": "No Run or Copy action on Overview carries a command for which `runnable` is false",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "One cause across many ADRs is one group",
+      "given": "76 person items whose why is `its gate does not pass on the default branch`, plus 1 with another why",
+      "id": "S14",
+      "kind": "example",
+      "then": "It returns 2 groups; the first has that why and 76 ADRs, the second 1 ADR",
+      "when": "`groupNeeds` groups them"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "An ADR id in the why does not split a group",
+      "given": "Two items whose whys differ only by the ADR id they name",
+      "id": "S15",
+      "kind": "example",
+      "then": "They are one group of 2",
+      "when": "`groupNeeds` groups them"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "Different causes are never merged",
+      "given": "Three items with three different whys",
+      "id": "S16",
+      "kind": "negative",
+      "then": "It returns 3 groups of 1",
+      "when": "`groupNeeds` groups them"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "Needs you shows at most 5 entries, asks first",
+      "given": "2 open asks, 6 groups from `hexa supervise status --json` and a failing CI run on the pushed head",
+      "id": "S17",
+      "kind": "example",
+      "then": "Needs you shows the 2 asks first, then 3 more entries, then `and 6 more: Work tab`",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "Asks are never grouped",
+      "given": "Two open asks with the same question text",
+      "id": "S18",
+      "kind": "negative",
+      "then": "Needs you shows two asks, each with its own answer buttons",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "Grouping keeps every item exactly once",
+      "given": "Any list of person items",
+      "id": "S19",
+      "kind": "property",
+      "then": "The groups' ADRs together are the input's ADRs, each once; groups are ordered by size, largest first, ties by first ADR id",
+      "when": "`groupNeeds` groups them"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "The Work tab holds what moved",
+      "given": "A snapshot with a loop, agents, supervisor items, a dirty tree, worktrees and an ADR board",
+      "id": "S20",
+      "kind": "example",
+      "then": "It renders Loop, Agents, Supervisor (the full list, ungrouped), Working tree, Worktrees and Decisions (ADRs)",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Work tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "Work is not Overview",
+      "given": "A snapshot with an open release",
+      "id": "S21",
+      "kind": "negative",
+      "then": "No Ships next block is rendered on Work",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Work tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "Tabs are in the decided order",
+      "given": "Any snapshot",
+      "id": "S22",
+      "kind": "property",
+      "then": "The tabs are Overview, Work, Run, Inbox, Features, To finish, with keys 1 to 6 in that order",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the tab bar"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "An ADR in the release is not repeated by title",
+      "given": "A snapshot whose release holds ADR-X, and whose next step concerns ADR-X",
+      "id": "S23",
+      "kind": "example",
+      "then": "ADR-X's title appears once on Overview, in Ships next; the step names ADR-X by id only",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "An ADR outside the release keeps its title",
+      "given": "A snapshot whose next step concerns ADR-Y, which is in no release",
+      "id": "S24",
+      "kind": "negative",
+      "then": "The step shows ADR-Y with its title",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "Each ADR's title appears at most once on Overview",
+      "given": "Any snapshot",
+      "id": "S25",
+      "kind": "property",
+      "then": "No ADR's title is rendered more than once on Overview",
+      "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
+    }
+  ],
+  "universal": [
+    "§1",
+    "§2",
+    "§3",
+    "§4",
+    "§5",
+    "§6"
+  ]
+}
