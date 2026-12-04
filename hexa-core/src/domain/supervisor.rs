@@ -601,8 +601,19 @@ pub fn guard_merge(cfg: &Config, pr: &PrReading) -> Result<(), Refusal> {
 /// unless the person allows it (ADR-2612031808 §1). `unconfined` is whether
 /// that evidence records `confined: none`.
 pub fn guard_merge_confined(cfg: &Config, pr: &PrReading, unconfined: bool) -> Result<(), Refusal> {
-    let _ = unconfined;
-    guard_merge(cfg, pr)
+    guard_merge(cfg, pr)?;
+    if unconfined && !cfg.allow_unconfined {
+        return Err(refusal(
+            "merge",
+            format!(
+                "the gate evidence on pull request #{} ran unconfined (confined: none), \
+                 and ADR-2612031808 §1 merges only confined work",
+                pr.number
+            ),
+            "review it, or set .hexa/project.json → supervise.allow_unconfined: true",
+        ));
+    }
+    Ok(())
 }
 
 /// Mark an ADR Completed: every unit built, the work landed, its workplan
@@ -902,6 +913,14 @@ pub fn guard_dispatch(cfg: &Config, r: &Readings) -> Result<(), Refusal> {
             "dispatch",
             "the supervisor is in report mode",
             "set supervise.mode to \"dispatch\"",
+        ));
+    }
+    if r.unconfined && !cfg.allow_unconfined {
+        return Err(refusal(
+            "dispatch",
+            "no confining adapter is available here (the adapter is none), \
+             and ADR-2612031808 §1 dispatches agent work only under one",
+            "install a confining adapter, or set .hexa/project.json → supervise.allow_unconfined: true",
         ));
     }
     let Some(cap) = cfg.budget_usd_per_day else {
@@ -1260,7 +1279,11 @@ fn classify_pr(cfg: &Config, r: &Readings, pr: &PrReading) -> Vec<Item> {
                 )]
             }
         }
-        Ci::Green | Ci::None => vec![match guard_merge(cfg, pr) {
+        Ci::Green | Ci::None => vec![match guard_merge_confined(
+            cfg,
+            pr,
+            r.unconfined_prs.contains(&pr.number),
+        ) {
             Ok(()) => Item {
                 key: key("merge"),
                 adr: adr.map(str::to_string),

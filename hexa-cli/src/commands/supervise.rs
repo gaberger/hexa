@@ -1317,6 +1317,27 @@ fn read_prs(
     out
 }
 
+/// Whether an agent run started in `dir` would run under the adapter `none`
+/// (ADR-2612031808 §1). A project whose tests run on its own runner
+/// (`test.remote`) counts as confined (ADR-2611291346 §8); a setting that cannot be read
+/// counts as unconfined, so the guard holds rather than passes.
+fn runs_unconfined(dir: &Path) -> bool {
+    match hexa_exec::test_exec::test_config(dir) {
+        Ok(t) if t.remote.is_some() => return false,
+        Ok(_) => {}
+        Err(_) => return true,
+    }
+    hexa_exec::confine::confined_as(dir).map_or(true, |c| c.confined == "none")
+}
+
+/// Whether the gate evidence on a pull request's head, the trailer `hexa do`
+/// writes on its commit, records `confined: none` (ADR-2612031808 §1). A head
+/// that cannot be read, or carries no such record, is not called unconfined.
+fn evidence_unconfined(root: &Path, head_sha: &str) -> bool {
+    let msg = git(root, &["log", "-1", "--format=%B", head_sha]);
+    msg.ok && msg.text.contains("confined: none")
+}
+
 fn spent_today() -> f64 {
     use hexa_infer::spend_report as spend;
     // Each run once, as the budget counts it (ADR-2611300700 §1).
@@ -1680,7 +1701,8 @@ fn act(
             if fresh.head_sha != *head_sha {
                 anyhow::bail!("its head moved since the pass read it");
             }
-            if let Err(r) = sv::guard_merge(&ctx.cfg, &fresh) {
+            let unconfined = evidence_unconfined(&ctx.root, &fresh.head_sha);
+            if let Err(r) = sv::guard_merge_confined(&ctx.cfg, &fresh, unconfined) {
                 anyhow::bail!("{}", r.reason);
             }
             f.merge_pr(*pr, head_sha)
@@ -2052,6 +2074,7 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
     let mut readings = sv::Readings {
         spent_today_usd: spent_today(),
         project_budget_usd_per_day: hexa_infer::spend_budget(),
+        unconfined: runs_unconfined(&probe),
         ..Default::default()
     };
     // Gates are the costly reading: a few per pass, starting where the last pass stopped.
@@ -2099,6 +2122,12 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
     }
     let forge = forge();
     readings.prs = read_prs(&state, forge.as_deref(), &mut rep.errors);
+    readings.unconfined_prs = readings
+        .prs
+        .iter()
+        .filter(|p| p.open && evidence_unconfined(&ctx.root, &p.head_sha))
+        .map(|p| p.number)
+        .collect();
     for p in readings.prs.iter().filter(|p| !p.open && !p.merged) {
         if let Some(a) = &p.adr {
             state.declined.insert(a.clone());
