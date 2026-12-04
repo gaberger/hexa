@@ -23,6 +23,7 @@
   "sealed": {
     "hexa-cli/tests/adr_2612031602_e2e.rs": "8f4f1be48ac3f373e9899ac780e892c759c16e3711e6e894d00236bbe352e93e",
     "hexa-cli/tests/adr_2612031602_go.rs": "df0c6d0e6313ba8fb5a3f578ccf2a2990e225cbf4fef267e6c5eee9c26e6c3f9",
+    "hexa-cli/tests/adr_2612031602_s16.rs": "f527989985671304d804f28db59394df8982081955879ca31b53607b9d0cee45",
     "hexa-cli/tests/adr_2612031602_spec.rs": "fd50a094d7c02d4ece3435c66679660648de6da6402560accb7318ba0ac977fe",
     "hexa-cli/tests/adr_2612031602_supervisor.rs": "0aa9e59a63ccf245f490f4986523171d96b141515406348c11260617f4f5c526"
   },
@@ -230,6 +231,7 @@
       "given": "A newly created ADR via `hexa design adr`",
       "id": "S16",
       "kind": "property",
+      "test": "hexa-cli/tests/adr_2612031602_s16.rs::s16_a_new_adr_accepted_has_no_release_line",
       "then": "It has no `**Release:**` line",
       "when": "The ADR is accepted with `hexa adr accept`"
     },

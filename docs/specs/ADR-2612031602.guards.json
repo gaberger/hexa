@@ -1,0 +1,9 @@
+{
+  "S16": {
+    "at": "e1e2782",
+    "by": "Gary",
+    "recorded": "2026-12-04T15:45:45.497885924+00:00",
+    "test": "hexa-cli/tests/adr_2612031602_s16.rs::s16_a_new_adr_accepted_has_no_release_line",
+    "why": "it held before ADR-2612031602 was built: nothing ever wrote a Release line, so no test of it could fail first. Bound on Gary's instruction 'fix S16 and ship 26.12.2' (2026-12-04)"
+  }
+}
