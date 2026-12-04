@@ -290,6 +290,31 @@ struct Read {
     tag: Option<Version>,
     /// ADRs the board reads as built; empty when it was not read.
     built: std::collections::HashSet<String>,
+    /// The board's (state, done, total) per ADR; empty when it was not read.
+    units: std::collections::HashMap<String, (String, u64, u64)>,
+}
+
+/// An open ADR's counts: its spec's scenarios and how many have a test, and
+/// the board's built units (ADR-2612041155 §8). Zeros where nothing is known.
+fn progress(r: &Read, id: &str) -> Value {
+    let spec = std::fs::read_to_string(r.root.join(format!("docs/specs/{id}.json")))
+        .ok()
+        .and_then(|t| serde_json::from_str::<hexa_core::ports::spec::Spec>(&t).ok());
+    let (scenarios, tested) = spec.map(|s| (s.specs.len(), s.specs.iter().filter(|x| x.test.is_some()).count())).unwrap_or((0, 0));
+    let (done, total) = r.units.get(id).map(|(_, d, t)| (*d, *t)).unwrap_or((0, 0));
+    serde_json::json!({"scenarios": scenarios, "tested": tested, "built_done": done, "built_total": total})
+}
+
+/// When the tag `v<version>` was made: the tagger's date for an annotated
+/// tag, else its commit's, as RFC 3339.
+fn tag_time(root: &Path, v: &Version) -> Option<String> {
+    let o = std::process::Command::new("git")
+        .args(["for-each-ref", "--format=%(creatordate:iso-strict)", &format!("refs/tags/v{v}")])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (!t.is_empty()).then_some(t)
 }
 
 fn read_all() -> anyhow::Result<Read> {
@@ -348,7 +373,8 @@ fn read_at(root: PathBuf) -> anyhow::Result<Read> {
         .collect();
     let plans = workplans(&root)?;
     let tag = latest_tag(&root);
-    Ok(Read { root, adrs, scoped, plans, tag, built })
+    let units = board.unwrap_or_default();
+    Ok(Read { root, adrs, scoped, plans, tag, built, units })
 }
 
 fn workplans(root: &Path) -> anyhow::Result<Vec<WorkplanFacts>> {
@@ -460,6 +486,15 @@ pub fn run(action: ReleaseAction) -> anyhow::Result<()> {
                         .collect::<Vec<_>>());
                     j["next_version"] = Value::from(next_after(&sc.release).to_string());
                 }
+                // Counts, for a gauge (ADR-2612041155 §8): each open ADR's
+                // scenarios and how many have a test, and its built units.
+                if let Some(open) = j["open"].as_array_mut() {
+                    for o in open {
+                        let id = o["adr"].as_str().unwrap_or_default().to_string();
+                        o["progress"] = progress(&r, &id);
+                    }
+                }
+                j["latest_tag_at"] = Value::from(r.tag.and_then(|t| tag_time(&r.root, &t)));
                 j["later"] = serde_json::json!(named(&r).into_iter().filter(|n| Some(*n) > v && r.tag.is_none_or(|t| *n > t)).map(|n| n.to_string()).collect::<Vec<_>>());
                 println!("{}", serde_json::to_string(&j)?);
                 return Ok(());
