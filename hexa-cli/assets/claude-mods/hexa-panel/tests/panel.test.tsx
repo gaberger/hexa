@@ -234,6 +234,22 @@ test('the accept box sits above a long document, never below the fold', async ($
   }
 })
 
+test('a waiting step shows what it waits on, in the panel and not the chat', async ($, on) => {
+  const loop = STATUS.loop.loops[0]! as any
+  const was = loop.checklist
+  loop.checklist = [...was, { n: 3, title: 'Merge the pull request', status: 'waiting', waiting_on: 'PR #12 in the merge queue' }]
+  try {
+    engine(on)
+    await $.command.run({ command: 'hexa-panel', args: '' } as any)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect((await ui.find({ type: 'Text', text: /Merge the pull request/ }))?.text).toBe('~ Merge the pull request  · waiting on PR #12 in the merge queue')
+    expect(await ui.find({ type: 'Button', key: 'task-done-3' } as any)).toBeUndefined()
+    await ui.unmount()
+  } finally {
+    loop.checklist = was
+  }
+})
+
 test('the features tab filters and lists features', async ($, on) => {
   engine(on)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
