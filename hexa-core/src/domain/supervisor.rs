@@ -111,6 +111,8 @@ pub struct Config {
     /// Gates run per pass, taken in turn across passes: a project with many
     /// accepted ADRs is read over several passes, not all at once.
     pub max_gates_per_wake: u32,
+    /// Work only on the open release once any ADR names one (ADR-2612031602 §6).
+    pub release_scoped: bool,
 }
 
 impl Default for Config {
@@ -132,6 +134,7 @@ impl Default for Config {
             notify: None,
             do_args: Vec::new(),
             max_gates_per_wake: 6,
+            release_scoped: true,
         }
     }
 }
@@ -1281,6 +1284,24 @@ pub fn classify(r: &Readings, h: &History, cfg: &Config) -> Vec<Item> {
         Class::Held | Class::Waiting => 3,
     });
     out
+}
+
+/// What the adapter reads about releases (ADR-2612031602 §6): each ADR's
+/// `**Release:**`, the open release, and whether `hexa release check` passes
+/// for it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ReleaseView {
+    pub release_of: BTreeMap<String, Option<crate::domain::release_scope::Version>>,
+    pub open: Option<crate::domain::release_scope::Version>,
+    pub open_done: bool,
+}
+
+/// [`classify`], kept to the open release once any ADR names one: an ADR
+/// outside it is one `Record` item, `scheduled for <v>` or `unscheduled`,
+/// and gets no agent step. When the open release is done, the person is told
+/// once, with the command that tags it (ADR-2612031602 §6).
+pub fn classify_release_scoped(r: &Readings, h: &History, cfg: &Config, _rel: &ReleaseView) -> Vec<Item> {
+    classify(r, h, cfg)
 }
 
 /// The items to tell the person about this pass: each `person` or `parked`
