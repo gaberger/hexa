@@ -246,7 +246,7 @@ fn draft_items(dir: &Path) -> Vec<Item> {
 fn task_items(entry: &Value) -> Vec<Item> {
     crate::commands::loop_cmd::entry_tasks(entry)
         .into_iter()
-        .filter(|(_, _, st)| st != "done")
+        .filter(|(_, _, st)| st != "done" && st != "waiting")
         // The close task is listed as the ADR's own item, closed by `hexa loop
         // stage done`: `task done` refuses it.
         .filter(|(n, _, _)| {
@@ -258,6 +258,29 @@ fn task_items(entry: &Value) -> Vec<Item> {
             fix: format!("finish it, then: hexa loop task done {n}"),
         })
         .collect()
+}
+
+/// The steps waiting on something outside the session (`hexa loop task
+/// wait`): open, and not the session's to finish now.
+fn waiting_items(entry: &Value) -> Vec<Item> {
+    entry["tasks"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .enumerate()
+                .filter(|(_, t)| t.get("status").and_then(|v| v.as_str()) == Some("waiting"))
+                .map(|(i, t)| {
+                    let title = t.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                    let on = t.get("waiting_on").and_then(|v| v.as_str()).unwrap_or("something outside the session");
+                    Item {
+                        kind: "waiting",
+                        what: format!("[~] {} {title} (waiting on {on})", i + 1),
+                        fix: format!("when it arrives: hexa loop task done {}", i + 1),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The `**Status:**` of an ADR file, first word, lowercased.
@@ -297,6 +320,7 @@ pub fn open_work(dir: &Path) -> Vec<Item> {
     out.extend(unpushed_item(dir));
     let entry = loop_entry(dir).unwrap_or(Value::Null);
     out.extend(task_items(&entry));
+    out.extend(waiting_items(&entry));
     out.extend(branch_items(dir, &base, None));
     out.extend(draft_items(dir));
     out.extend(adr_item(dir, &entry));
@@ -355,6 +379,9 @@ pub fn session_open(dir: &Path, session: &str) -> SessionOpen {
     blocking.extend(task_items(&entry));
     let base = base_branch(dir);
     let mut reported: Vec<Item> = unpushed_item(dir).into_iter().collect();
+    // A step waiting on something outside the session is said, never sent back (gap stop-hook-repeats-waiting-work).
+    let waiting = waiting_items(&entry);
+    reported.extend(waiting.iter().cloned());
     // A branch pushed as it stands waits on its pull request: a merge can need someone's approval, as a
     // push can, so the hook says it and does not send the session back (addendum 2026-11-25). `hexa finish`
     // and `loop stage done` still count it (`open_work`, `not_on_main`).
@@ -369,7 +396,8 @@ pub fn session_open(dir: &Path, session: &str) -> SessionOpen {
             _ => blocking.push(item),
         }
     }
-    let all_done = blocking.is_empty();
+    // The ADR cannot close while its work waits: its close-out is not yet the session's to do.
+    let all_done = blocking.is_empty() && waiting.is_empty();
     if all_done {
         blocking.extend(adr_item(dir, &entry));
     }

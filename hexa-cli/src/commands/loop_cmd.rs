@@ -97,6 +97,16 @@ pub enum TaskAction {
     Done {
         n: usize,
     },
+    /// Mark step N as waiting on something outside the session (a pull
+    /// request in a merge queue, a remote run, a person). The Stop hook
+    /// reports it and does not send the session back for it; `start`,
+    /// `done` and `undo` end the wait
+    Wait {
+        n: usize,
+        /// What it waits on, e.g. "PR #12 in the merge queue"
+        #[arg(long)]
+        on: String,
+    },
     /// Uncheck step N
     Undo {
         n: usize,
@@ -441,7 +451,7 @@ fn loop_listing(
     let s = |k: &str, d: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(e)
         .into_iter()
-        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout }))
+        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout, "waiting_on": t.waiting_on }))
         .collect();
     let done = checklist.iter().filter(|t| t["status"] == "done").count();
     let total = checklist.len();
@@ -766,7 +776,7 @@ pub fn loop_summary(dir: &Path) -> serde_json::Value {
     let s = |k: &str, d: &str| entry.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(&entry)
         .into_iter()
-        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout }))
+        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout, "waiting_on": t.waiting_on }))
         .collect();
     let done = checklist.iter().filter(|t| t["status"] == "done").count();
     let mut v = serde_json::json!({
@@ -1170,7 +1180,7 @@ fn previous_summary(
     let s = |k: &str, d: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or(d).to_string();
     let checklist: Vec<serde_json::Value> = task_list(e)
         .into_iter()
-        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout }))
+        .map(|t| serde_json::json!({ "n": t.n, "title": t.title, "status": t.status, "closeout": t.closeout, "waiting_on": t.waiting_on }))
         .collect();
     let done = checklist.iter().filter(|t| t["status"] == "done").count();
     let age = entry_age_secs(e, now);
@@ -1660,7 +1670,7 @@ fn running_line_at(state: &serde_json::Value, now: chrono::DateTime<chrono::Utc>
     Some(format!("running {} {}: {}", where_, elapsed, get("message")))
 }
 
-/// One step of the work. `status` is `todo`, `doing` or `done`.
+/// One step of the work. `status` is `todo`, `doing`, `waiting` or `done`.
 #[derive(Debug, Clone)]
 pub struct Task {
     pub n: usize,
@@ -1668,6 +1678,8 @@ pub struct Task {
     pub status: String,
     /// `land` or `close` for the close-out tasks, which `task done` does not tick.
     pub closeout: Option<String>,
+    /// What a `waiting` step waits on (`hexa loop task wait N --on`).
+    pub waiting_on: Option<String>,
 }
 
 /// The work's own steps, for the counts: the checklist without the close-out
@@ -1691,13 +1703,14 @@ fn task_list(state: &serde_json::Value) -> Vec<Task> {
                     title: t.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                     status: t.get("status").and_then(|v| v.as_str()).unwrap_or("todo").to_string(),
                     closeout: t.get("closeout").and_then(|v| v.as_str()).map(str::to_string),
+                    waiting_on: t.get("waiting_on").and_then(|v| v.as_str()).map(str::to_string),
                 })
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// The checklist as lines: `[x]` done, `[>]` in progress, `[ ]` to do.
+/// The checklist as lines: `[x]` done, `[>]` in progress, `[~]` waiting, `[ ]` to do.
 fn checklist(state: &serde_json::Value) -> Vec<String> {
     let tasks = task_list(state);
     let mut out: Vec<String> = tasks
@@ -1706,9 +1719,13 @@ fn checklist(state: &serde_json::Value) -> Vec<String> {
             let mark = match t.status.as_str() {
                 "done" => "[x]",
                 "doing" => "[>]",
+                "waiting" => "[~]",
                 _ => "[ ]",
             };
-            format!("{mark} {} {}", t.n, t.title)
+            match (&t.waiting_on, t.status.as_str()) {
+                (Some(on), "waiting") => format!("{mark} {} {} (waiting on {on})", t.n, t.title),
+                _ => format!("{mark} {} {}", t.n, t.title),
+            }
         })
         .collect();
     if !tasks.is_empty() {
@@ -1749,6 +1766,14 @@ fn bullet(items: &[crate::commands::finish::Item]) -> String {
     items.iter().map(|i| format!("\n  - {}: {}\n    {}", i.kind, i.what, i.fix)).collect()
 }
 
+/// A step that stops waiting loses what it waited on.
+fn end_wait(t: &mut serde_json::Value) {
+    if let Some(obj) = t.as_object_mut() {
+        obj.remove("waiting_on");
+        obj.remove("waiting_since");
+    }
+}
+
 fn run_task(dir: &Path, action: TaskAction) -> anyhow::Result<()> {
     let mut tasks = tasks_json(dir);
     let index = |n: usize, len: usize| -> anyhow::Result<usize> {
@@ -1777,6 +1802,20 @@ fn run_task(dir: &Path, action: TaskAction) -> anyhow::Result<()> {
                 }
             }
             tasks[i]["status"] = serde_json::json!("doing");
+            end_wait(&mut tasks[i]);
+        }
+        TaskAction::Wait { n, on } => {
+            let i = index(n, tasks.len())?;
+            let on = on.trim().to_string();
+            if on.is_empty() {
+                anyhow::bail!("a wait names what it waits on: hexa loop task wait {n} --on \"<what>\"");
+            }
+            if tasks[i].get("status").and_then(|v| v.as_str()) == Some("done") {
+                anyhow::bail!("step {n} is done; undo it first if it is waiting again");
+            }
+            tasks[i]["status"] = serde_json::json!("waiting");
+            tasks[i]["waiting_on"] = serde_json::json!(on);
+            tasks[i]["waiting_since"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
         }
         TaskAction::Done { n } => {
             let i = index(n, tasks.len())?;
@@ -1797,6 +1836,7 @@ fn run_task(dir: &Path, action: TaskAction) -> anyhow::Result<()> {
             }
             tasks[i]["status"] = serde_json::json!("done");
             tasks[i]["done_at"] = serde_json::json!(chrono::Utc::now().to_rfc3339());
+            end_wait(&mut tasks[i]);
             // The next unstarted step becomes the one in progress, unless one is.
             let any_doing = tasks.iter().any(|t| t.get("status").and_then(|v| v.as_str()) == Some("doing"));
             if !any_doing {
@@ -1811,6 +1851,7 @@ fn run_task(dir: &Path, action: TaskAction) -> anyhow::Result<()> {
             if let Some(obj) = tasks[i].as_object_mut() {
                 obj.remove("done_at");
             }
+            end_wait(&mut tasks[i]);
         }
         TaskAction::Rm { n } => {
             let i = index(n, tasks.len())?;

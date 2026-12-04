@@ -862,7 +862,15 @@ fn stop_until_finished(project_dir: &Path) -> Result<()> {
     let counts = project_dir.join(".hexa").join("stop-blocks.json");
     let mut m: serde_json::Map<String, serde_json::Value> =
         std::fs::read_to_string(&counts).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let n = m.get(&session).and_then(|x| x.as_u64()).unwrap_or(0);
+    // Per session: `{"n": blocks so far, "passed": the open set last let through}`.
+    // The old form, a bare count, is read as `{"n": count}`.
+    let n = m.get(&session).and_then(|x| x.as_u64().or_else(|| x.get("n").and_then(|n| n.as_u64()))).unwrap_or(0);
+    let passed = m.get(&session).and_then(|x| x.get("passed")).and_then(|p| p.as_str()).map(String::from);
+    let signature = {
+        let mut all: Vec<String> = open.blocking.iter().chain(open.reported.iter()).map(|i| format!("{}: {}", i.kind, i.what)).collect();
+        all.sort();
+        all.join("\n")
+    };
     let list = |items: &[crate::commands::finish::Item]| items.iter().map(|i| format!("- {}: {}\n  {}", i.kind, i.what, i.fix)).collect::<Vec<_>>().join("\n");
     let save = |m: &serde_json::Map<String, serde_json::Value>| {
         let _ = std::fs::create_dir_all(project_dir.join(".hexa"));
@@ -893,8 +901,26 @@ fn stop_until_finished(project_dir: &Path) -> Result<()> {
         }
         return Ok(());
     }
+    if open.blocking.is_empty() && open.reported.is_empty() {
+        if m.remove(&session).is_some() {
+            save(&m);
+        }
+        return Ok(());
+    }
+    // An open set already let through is not news: the panel shows it, and the
+    // chat does not hear it again until it changes (gap stop-hook-repeats-waiting-work).
+    if passed.as_deref() == Some(signature.as_str()) {
+        println!(
+            "[HEX] still open, unchanged since the last stop: {} to finish, {} said (the hexa panel lists them)",
+            open.blocking.len(),
+            open.reported.len()
+        );
+        return Ok(());
+    }
+    // A set that changed since it was let through starts a fresh count.
+    let n = if passed.is_some() { 0 } else { n };
     if !open.blocking.is_empty() && n < STOP_BLOCKS {
-        m.insert(session, serde_json::json!(n + 1));
+        m.insert(session, serde_json::json!({ "n": n + 1 }));
         save(&m);
         let mut reason = format!(
             "Your work is not finished: a plan ends with its tasks done, its ADR closed and everything on main (ADR-2611161800). Finish these, or say plainly why one cannot be finished now:\n{}",
@@ -907,7 +933,7 @@ fn stop_until_finished(project_dir: &Path) -> Result<()> {
         record_decision("refused", Some("stop-until-finished"));
         return Ok(());
     }
-    m.remove(&session);
+    m.insert(session, serde_json::json!({ "n": n, "passed": signature }));
     save(&m);
     if !open.blocking.is_empty() {
         println!("[HEX] stopping with work still open, after {STOP_BLOCKS} times sent back to finish it:\n{}", list(&open.blocking));
