@@ -1,6 +1,7 @@
 # ADR-2612041155: The panel is one "road to release" screen: every ADR's steps, checklist, running work and the button you press, on its own lane
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-04 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Release:** 26.12.3
 **Drivers:** On 2026-12-04 the operator said: "i need a better design for hexa-panel i dont want to keep switching tabs to know what is going on ... use graphics better layouts", "put my checklists and progress towards release charts", and "i need to see an overview of where we are in the release build, whats done and what is still needed to do". A three-designer review the same day (an audit, a "cockpit" layout and a "road to release" layout) found that every everyday question needs a tab switch. "What needs me?" needs the Inbox tab, which holds the only Accept button. "What's the checklist?" needs the Work tab, where ADR-2612040806 §5 moved it. "Did my answer land?" can't be answered at all, because an answered ask leaves no trace. Most Run buttons also jump to the Run tab, and many ask for a second Confirm.
