@@ -357,6 +357,36 @@ export function parseRelease(j: J): Release | null {
   }
 }
 
+/** One step of an ADR on its way into a release. */
+export type ReleaseStep = { step: string; done: boolean; detail?: string }
+
+/**
+ * Every step of an open ADR, from accepted to built, done or not, read from
+ * what `hexa release status` says it misses. A step after a missing
+ * acceptance or spec cannot be done; built is read apart (from the board).
+ * Whatever hexa says that is none of these is kept as a step of its own.
+ */
+export function releaseSteps(missing: string[]): ReleaseStep[] {
+  const has = (re: RegExp) => missing.find(m => re.test(m))
+  const notAccepted = has(/^not accepted|^status is/)
+  const noSpec = has(/^no spec/)
+  const specNot = has(/^spec /)
+  const tests = has(/scenarios have no test/)
+  const built = has(/^built |^not built/)
+  const blocked = !!(notAccepted || noSpec)
+  const steps: ReleaseStep[] = [
+    { step: 'accepted', done: !notAccepted },
+    { step: 'spec', done: !notAccepted && !noSpec },
+    { step: 'spec accepted', done: !blocked && !specNot },
+    tests
+      ? { step: 'tests', done: false, detail: tests.replace(/ scenarios have no test$/, ' have none') }
+      : { step: 'tests', done: !blocked },
+    built ? { step: 'built', done: false, detail: built.replace(/^built /, '') } : { step: 'built', done: !notAccepted },
+  ]
+  for (const m of missing) if (![notAccepted, noSpec, specNot, tests, built].includes(m)) steps.push({ step: m, done: false })
+  return steps
+}
+
 /** How many unbuilt ADRs `hexa release status --json` says are in no release; null when it gave nothing. */
 export function unscheduledCount(j: J): number | null {
   return j && typeof j === 'object' && Array.isArray(j.unscheduled_adrs) ? j.unscheduled_adrs.length : null
@@ -2368,7 +2398,7 @@ export const register: Register = on => {
                       <Text>{` ${o.title}`}</Text>
                     </Text>
                     <Box flexDirection="column" paddingLeft={2}>
-                      <Text dimColor wrap="wrap">{o.missing.join('; ')}</Text>
+                      <Text wrap="wrap">{releaseSteps(o.missing).map(x => `${x.done ? '✓' : '○'} ${x.step}${x.detail ? ` (${x.detail})` : ''}`).join('  ')}</Text>
                       {ru.deferring === o.adr ? (
                         <Box flexDirection="column">
                           <Input
@@ -2403,6 +2433,9 @@ export const register: Register = on => {
                 {r.deferred.map(o => (
                   <Text key={`rel-f-${o.adr}`} dimColor wrap="truncate-end">{`↷ ${o.adr} ${o.title} (deferred to ${o.to ?? 'no release'})`}</Text>
                 ))}
+                <Text wrap="wrap">
+                  {`${r.open.length ? '○' : '✓'} ADRs done ${r.done.length} of ${total}  ${r.open.length ? '○' : '✓'} release check  ○ tag v${r.version}${r.latestTag ? ` · last shipped v${r.latestTag}` : ''}`}
+                </Text>
                 {r.open.length === 0 ? (
                   <Text color="success" wrap="wrap">{`Everything in ${r.version} is done. Tag it: scripts/release.sh ${r.version}`}</Text>
                 ) : (
