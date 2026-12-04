@@ -1376,6 +1376,14 @@ async function answerAsk($: J, a: Ask, o: AskOption) {
   const acc = acceptTarget(o.command)
   if (acc) {
     await (acc.kind === 'spec' ? openSpec($, acc.id) : acc.kind === 'amend' ? openAmend($, acc.id, acc.file ?? '') : openAdr($, acc.id))
+    // Accepted since the question was put: there is nothing to accept, so say so
+    // where the Accept box would be, and close the question.
+    const sn = await read($, snapshot)
+    if (acc.kind !== 'amend' && sn && !sn.pending.some(p => p.kind === acc.kind && p.id === acc.id)) {
+      await patchDetail($, { canAccept: false, settled: `${acc.kind === 'spec' ? 'This spec' : acc.id} is already accepted: there is nothing to accept. The question is closed.` })
+      await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
+      await update($, snapshot, x => (x ? { ...x, asks: (x.asks ?? []).filter(y => y.id !== a.id) } : x))
+    }
     return
   }
   const r = await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
