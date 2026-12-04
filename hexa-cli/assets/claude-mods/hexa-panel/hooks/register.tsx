@@ -79,7 +79,7 @@ function toLoop(l: J): Loop {
     thisSession: l.this_session === true,
     worktree: str(l.worktree),
     checklist: Array.isArray(l.checklist)
-      ? l.checklist.map((s: J) => ({ n: num(s.n) ?? 0, title: str(s.title), status: str(s.status), ...(typeof s.closeout === 'string' ? { closeout: s.closeout } : {}) }))
+      ? l.checklist.map((s: J) => ({ n: num(s.n) ?? 0, title: str(s.title), status: str(s.status), ...(typeof s.closeout === 'string' ? { closeout: s.closeout } : {}), ...(typeof s.waiting_on === 'string' ? { waitingOn: s.waiting_on } : {}) }))
       : [],
   }
 }
@@ -2450,8 +2450,12 @@ export const register: Register = on => {
                     )}
                     {open.map(c => (
                       <Box flexDirection="row" gap={1}>
-                        <Text wrap="truncate-end" color={c.status === 'doing' ? 'suggestion' : undefined} bold={c.status === 'doing'}>
-                          {c.status === 'doing' ? `▸ ${c.title}  ← now` : `  ${c.title}`}
+                        <Text wrap="truncate-end" color={c.status === 'doing' ? 'suggestion' : c.status === 'waiting' ? 'warning' : undefined} bold={c.status === 'doing'}>
+                          {c.status === 'doing'
+                            ? `▸ ${c.title}  ← now`
+                            : c.status === 'waiting'
+                              ? `~ ${c.title}  · waiting on ${c.waitingOn ?? 'something outside the session'}`
+                              : `  ${c.title}`}
                         </Text>
                         {c.status === 'doing' && !s.loopIsPrevious && (
                           <RunAction k={`task-done-${c.n}`} label="mark done" plain dimColor argv={['hexa', 'loop', 'task', 'done', String(c.n)]} />

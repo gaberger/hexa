@@ -1,5 +1,6 @@
 /** A checklist step. `closeout`: land or close, which `hexa loop stage done` itself carries out. */
-export type Step = { n: number; title: string; status: 'done' | 'doing' | 'todo' | string; closeout?: string }
+/** A loop step. `waiting`: on something outside the session (`hexa loop task wait N --on`), named in `waitingOn`. */
+export type Step = { n: number; title: string; status: 'done' | 'doing' | 'waiting' | 'todo' | string; closeout?: string; waitingOn?: string }
 
 export type Loop = {
   session: string
