@@ -9,6 +9,9 @@
   "adr": "ADR-2612031808",
   "description": "The supervisor's guards refuse unconfined agent work; carried from ADR-2611291346 §7 (S18-S21) when its phase S3 moved here.",
   "feature": "confined supervisor and eval",
+  "sealed": {
+    "hexa-core/tests/adr_2612031808_supervisor.rs": "ba6f779afd3a558df313a8a61d4d6b1d8c2e4e33716d720d5df6822bb1f839fc"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +21,8 @@
       "given": "an agent item ready to dispatch, a resolved adapter of none, and no supervise.allow_unconfined",
       "id": "S01",
       "kind": "negative",
+      "red": "106f3d0",
+      "test": "hexa-core/tests/adr_2612031808_supervisor.rs::s01_no_dispatch_when_the_adapter_is_none",
       "then": "the item is a person item that names this decision and the setting supervise.allow_unconfined, and no do run, build or harden is started",
       "when": "the supervisor's classification runs"
     },
@@ -40,6 +45,8 @@
       "given": "a pull request of the supervisor's own, green and mergeable, whose gate evidence records confined: none, and no allow_unconfined",
       "id": "S03",
       "kind": "negative",
+      "red": "106f3d0",
+      "test": "hexa-core/tests/adr_2612031808_supervisor.rs::s03_guard_merge_refuses_unconfined_evidence",
       "then": "it refuses, naming the confinement; with allow_unconfined true the same pull request passes this check",
       "when": "guard_merge is asked"
     },

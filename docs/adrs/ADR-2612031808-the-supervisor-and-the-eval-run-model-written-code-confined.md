@@ -5,6 +5,7 @@
 **Date:** 2026-12-03
 **Drivers:** On 2026-12-03 the operator chose to close out ADR-2611291346 by splitting it ("Split and close", in the hexa panel). Its phases S1, S2 and S4 are built. This ADR takes over the one that is not: S3 (the supervisor and the eval).
 **Splits from:** ADR-2611291346 (its phase S3, as written there on 2026-12-03).
+**Built:** on 2026-12-04, red `106f3d0`, green `f46126b`, on `claude/project-thread-c0n7ic`: `hexa spec verify ADR-2612031808` gives 2 passed, 0 failed, 2 pending. S02 and S04 passed before the code, so they are guards, and they stay pending until the person vouches for binding them. The supervisor's CLI reads the adapter from the probe worktree (a project on `test.remote` counts as confined) and reads each pull request's evidence from its head commit's `Gate:` trailer.
 
 ## Context
 
