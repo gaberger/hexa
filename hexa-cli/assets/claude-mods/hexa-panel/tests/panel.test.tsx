@@ -213,6 +213,27 @@ test('the inbox lists an ADR to accept, and accepting records the reason and the
   await ui.unmount()
 })
 
+test('the accept box sits above a long document, never below the fold', async ($, on) => {
+  const was = ADR_TEXT.text
+  ADR_TEXT.text = '# ADR-9: a new idea\n\n**Status:** Proposed\n\n' + Array.from({ length: 200 }, (_, i) => `line ${i} of a long decision`).join('\n\n')
+  try {
+    engine(on)
+    await $.command.run({ command: 'hexa-panel', args: '' } as any)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'tab-inbox' })
+    await ui.press({ key: 'review-adr-ADR-9' })
+    const texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
+    const box = texts.findIndex(t => /Accept this decision/.test(t))
+    const fold = texts.findIndex(t => /more lines in the file/.test(t))
+    expect(box).toBeGreaterThan(-1)
+    expect(fold).toBeGreaterThan(-1)
+    expect(box).toBeLessThan(fold)
+    await ui.unmount()
+  } finally {
+    ADR_TEXT.text = was
+  }
+})
+
 test('the features tab filters and lists features', async ($, on) => {
   engine(on)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
