@@ -281,6 +281,7 @@
       "given": "an open release",
       "id": "S20",
       "kind": "negative",
+      "test": "hexa-cli/tests/release_progress_counts.rs::s20_every_field_release_status_gave_before_is_still_there",
       "then": "version, open[].adr, open[].missing and open[].command are present as before",
       "when": "hexa release status --json runs"
     }
