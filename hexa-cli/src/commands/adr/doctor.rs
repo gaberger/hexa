@@ -64,6 +64,9 @@ pub enum FindingKind {
     DanglingCitation,
     /// `**Design:**` names a path that is not a file in the project (ADR-2610281011 §4).
     DanglingDesign,
+    /// `**Release:**` names no version (YY.M.N): every release verb reads the
+    /// ADR as unscheduled (ADR-2612031602).
+    UnreadableRelease,
 }
 
 /// What the daemon is allowed to do without human consent (ADR-2026-04-27-0800 §1a).
@@ -109,6 +112,7 @@ const RULE_TABLE: &[(FindingKind, AutoFixTier, Severity)] = &[
     (FindingKind::SupersededUnlinked,  AutoFixTier::B, Severity::Warning),
     (FindingKind::DanglingCitation,    AutoFixTier::C, Severity::Error),
     (FindingKind::DanglingDesign,      AutoFixTier::C, Severity::Error),
+    (FindingKind::UnreadableRelease,   AutoFixTier::C, Severity::Error),
 ];
 
 /// Look up the (tier, severity) for a given finding kind. Panics if the rule
@@ -155,7 +159,31 @@ pub async fn run() -> anyhow::Result<Vec<Finding>> {
     // A citation of one of hexa's own decisions is resolved, not dangling
     // (ADR-2610281552 §2): the project's ledger first, then hexa's.
     findings.extend(dangling_designs(&adrs, &|rel| root.join(rel).is_file()));
+    findings.extend(unreadable_releases(&adrs));
     Ok(findings)
+}
+
+/// One `UnreadableRelease` finding per ADR whose `**Release:**` line names
+/// no version: the release verbs would read it as in no release.
+pub(crate) fn unreadable_releases(adrs: &[(PathBuf, String)]) -> Vec<Finding> {
+    adrs.iter()
+        .filter_map(|(path, content)| {
+            let line = content.lines().find_map(|l| l.strip_prefix("**Release:**"))?;
+            if hexa_core::ports::release_scope::release_of(content).is_some() {
+                return None;
+            }
+            let adr_id = extract_filename_adr_id(path).unwrap_or_default();
+            Some(finding(
+                adr_id.clone(),
+                path.clone(),
+                FindingKind::UnreadableRelease,
+                format!(
+                    "{adr_id}: **Release:** {} is not a version (YY.M.N), so it is in no release. Set one with `hexa release scope {adr_id} <V>`",
+                    line.trim()
+                ),
+            ))
+        })
+        .collect()
 }
 
 /// One `DanglingDesign` finding per ADR whose `**Design:**` line names a path
@@ -1329,6 +1357,7 @@ fn kind_slug(kind: FindingKind) -> &'static str {
         FindingKind::SupersededUnlinked => "superseded-unlinked",
         FindingKind::DanglingCitation => "dangling-citation",
         FindingKind::DanglingDesign => "dangling-design",
+        FindingKind::UnreadableRelease => "unreadable-release",
     }
 }
 
@@ -1963,6 +1992,7 @@ mod tests {
             FindingKind::SupersededUnlinked,
             FindingKind::DanglingCitation,
             FindingKind::DanglingDesign,
+            FindingKind::UnreadableRelease,
         ];
         for k in all {
             let _ = rule_for(k);

@@ -77,9 +77,24 @@ fn repo() -> tempfile::TempDir {
     one(4, "Delta", "Accepted", Some("soon"));
     git(r, &["init", "-q", "-b", "main"]);
     git(r, &["add", "-A"]);
-    git(r, &["commit", "-qm", "init"]);
+    // Committed long ago: A and B are Proposed for more than 30 days.
+    let o = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", "commit", "-qm", "init"])
+        .current_dir(r)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_DATE", "2025-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2025-01-01T00:00:00Z")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     git(r, &["tag", "v26.12.2"]);
     d
+}
+
+/// The JSON object a verb printed, pretty or on one line, after any text.
+fn json(out: &str) -> Value {
+    let at = out.find("\n{").map(|i| i + 1).or_else(|| out.starts_with('{').then_some(0)).unwrap_or_else(|| panic!("no JSON: {out}"));
+    serde_json::Deserializer::from_str(&out[at..]).into_iter::<Value>().next().unwrap().unwrap_or_else(|e| panic!("{e}: {out}"))
 }
 
 fn shows(out: &str, n: u32) -> bool {
@@ -129,7 +144,7 @@ fn board_filters_by_release_and_each_row_carries_it() {
     let d = repo();
     let (code, out) = hexa(d.path(), &["adr", "board", "--json", "--release", "26.12.3"]);
     assert_eq!(code, 0, "{out}");
-    let v: Value = serde_json::from_str(out.lines().rev().find(|l| l.starts_with('{')).unwrap()).unwrap();
+    let v: Value = json(&out);
     let ids: Vec<&str> = v["adrs"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert_eq!(ids, vec![adr(1).as_str()], "{v}");
     assert_eq!(v["adrs"][0]["release"], "26.12.3", "{v}");
@@ -140,7 +155,7 @@ fn features_filter_by_release() {
     let d = repo();
     let (code, out) = hexa(d.path(), &["adr", "features", "--json", "--release", "26.12.4"]);
     assert_eq!(code, 0, "{out}");
-    let v: Value = serde_json::from_str(out.lines().rev().find(|l| l.starts_with('{')).unwrap()).unwrap();
+    let v: Value = json(&out);
     let adrs: Vec<&str> = v["features"].as_array().unwrap().iter().map(|f| f["adr"].as_str().unwrap()).collect();
     assert_eq!(adrs, vec![adr(2).as_str()], "{v}");
 }
@@ -192,7 +207,7 @@ fn accept_with_a_shipped_release_is_refused_and_accepts_nothing() {
 fn doctor_flags_a_release_line_it_cannot_read() {
     let d = repo();
     let (_, out) = hexa(d.path(), &["adr", "doctor", "--json"]);
-    let v: Value = serde_json::from_str(out.lines().rev().find(|l| l.starts_with('{')).unwrap_or("{}")).unwrap_or(Value::Null);
+    let v: Value = json(&out);
     let hit = v["findings"].as_array().into_iter().flatten().any(|f| f.to_string().contains(&adr(4)) && f.to_string().to_lowercase().contains("release"));
     assert!(hit, "{out}");
     let clean = v["findings"].as_array().into_iter().flatten().any(|f| f.to_string().contains(&adr(1)) && f.to_string().to_lowercase().contains("release"));

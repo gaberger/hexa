@@ -114,6 +114,69 @@ fn latest_tag(root: &Path) -> Option<Version> {
     String::from_utf8_lossy(&o.stdout).lines().filter_map(parse_version).max()
 }
 
+/// What a `--release` argument on an `hexa adr` verb names: one version
+/// (`open` resolves to the open release), or ADRs that name none.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Wanted {
+    Version(Version),
+    Unscheduled,
+}
+
+impl Wanted {
+    /// Whether the ADR with this text is in what was asked for. A
+    /// `**Release:**` line that names no version is in no release.
+    pub(crate) fn holds(&self, adr_text: &str) -> bool {
+        match self {
+            Wanted::Version(v) => release_of(adr_text).as_ref() == Some(v),
+            Wanted::Unscheduled => release_of(adr_text).is_none(),
+        }
+    }
+}
+
+/// Read a `--release` argument in the project at `dir`: a version (YY.M.N),
+/// `open`, or `unscheduled`. `open` with no release open is refused.
+pub(crate) fn wanted(dir: &Path, arg: &str) -> anyhow::Result<Wanted> {
+    match arg.trim() {
+        "unscheduled" | "none" => Ok(Wanted::Unscheduled),
+        "open" => {
+            let mut named: Vec<Version> = adr_files(dir)?.iter().filter_map(|a| release_of(&a.text)).collect();
+            named.sort();
+            named.dedup();
+            open_release(&named, latest_tag(dir).as_ref())
+                .map(Wanted::Version)
+                .with_context(|| "no release is open: no ADR names a version above the newest tag (`hexa release scope <ADR> <V>`)")
+        }
+        s => parse_version(s)
+            .map(Wanted::Version)
+            .with_context(|| format!("--release {s}: expected a version (YY.M.N), `open` or `unscheduled`")),
+    }
+}
+
+/// The release an ADR's text names, for display: the version, `—` for none.
+pub(crate) fn shown(adr_text: &str) -> String {
+    release_of(adr_text).map(|v| v.to_string()).unwrap_or_else(|| "\u{2014}".into())
+}
+
+/// `version`, when an ADR may still be put in it: above the newest tag.
+pub(crate) fn schedulable(dir: &Path, version: &str) -> anyhow::Result<Version> {
+    let v = parse_version(version).with_context(|| format!("{version} is not a release version (YY.M.N)"))?;
+    if let Some(t) = latest_tag(dir) {
+        if v <= t {
+            bail!("release {v} is at or below the newest release tag {t}: it has shipped; name a later one");
+        }
+    }
+    Ok(v)
+}
+
+/// Set the ADR at `path` into release `version`, refused at or below the
+/// newest tag: `hexa adr accept --release`.
+pub(crate) fn schedule(dir: &Path, path: &Path, version: &str) -> anyhow::Result<Version> {
+    let v = schedulable(dir, version)?;
+    let text = std::fs::read_to_string(path)?;
+    std::fs::write(path, insert_release(&text, &v, None))?;
+    Ok(v)
+}
+
 /// The board's built state per ADR, from `hexa adr board --json`. `None`
 /// when the board cannot be read: every ADR not Completed is then open, with
 /// that said, never quietly done.
