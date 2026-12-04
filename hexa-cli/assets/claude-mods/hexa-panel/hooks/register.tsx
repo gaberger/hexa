@@ -2050,14 +2050,6 @@ export const register: Register = on => {
             <Text bold wrap="truncate-end">{`${d.kind === 'spec' ? 'Spec' : d.kind === 'amend' ? 'Sealed test of' : 'ADR'} ${d.id}`}</Text>
           </Box>
           <Text dimColor wrap="truncate-end">{d.title}</Text>
-          <Box flexDirection="column" marginTop={1}>
-            {d.kind !== 'adr' && !d.markdown ? (
-              <Code source={lines.slice(0, room).join('\n')} wrap="truncate-end" />
-            ) : (
-              <Markdown text={lines.slice(0, room).join('\n')} />
-            )}
-            {lines.length > room && <Text dimColor>{`… ${lines.length - room} more lines in the file`}</Text>}
-          </Box>
           {d.settled && <Text color="success" wrap="wrap">{`✓ ${d.settled}`}</Text>}
           {d.uncommitted && d.kind !== 'amend' && (
             <Box flexDirection="column" marginTop={1}>
@@ -2141,6 +2133,15 @@ export const register: Register = on => {
               {d.step === 'running' && <Text color="suggestion">Recording with hexa…</Text>}
             </Box>
           )}
+          {/* The document after the box: its wrapped lines can outgrow the pane, and the box must stay on screen. */}
+          <Box flexDirection="column" marginTop={1}>
+            {d.kind !== 'adr' && !d.markdown ? (
+              <Code source={lines.slice(0, room).join('\n')} wrap="truncate-end" />
+            ) : (
+              <Markdown text={lines.slice(0, room).join('\n')} />
+            )}
+            {lines.length > room && <Text dimColor>{`… ${lines.length - room} more lines in the file`}</Text>}
+          </Box>
           {footer}
         </Box>
       )
