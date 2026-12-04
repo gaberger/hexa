@@ -224,6 +224,17 @@
     },
     {
       "decision": [
+        "§3"
+      ],
+      "description": "A new ADR starts unscheduled.",
+      "given": "A newly created ADR via `hexa design adr`",
+      "id": "S16",
+      "kind": "property",
+      "then": "It has no `**Release:**` line",
+      "when": "The ADR is accepted with `hexa adr accept`"
+    },
+    {
+      "decision": [
         "§1"
       ],
       "description": "A release's scope is exactly the ADRs whose header names it: no more, no fewer.",
@@ -335,23 +346,5 @@
     "§5",
     "§6",
     "§7"
-  ],
-  "dropped": [
-    {
-      "at": "2026-12-04T13:45:20.072203+00:00",
-      "id": "S16",
-      "reason": "it holds before any code: no path writes a **Release:** line on accept or in hexa design adr (hexa-exec/src/egm.rs writes Status, Date, Drivers, Design only), so no test can be red first, and it would hold the release open forever. §3 stays covered by S05 and S06.",
-      "scenario": {
-        "decision": [
-          "§3"
-        ],
-        "description": "A new ADR starts unscheduled.",
-        "given": "A newly created ADR via `hexa design adr`",
-        "id": "S16",
-        "kind": "property",
-        "then": "It has no `**Release:**` line",
-        "when": "The ADR is accepted with `hexa adr accept`"
-      }
-    }
   ]
 }
