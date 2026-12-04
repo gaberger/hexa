@@ -729,10 +729,12 @@ async function gather($: J): Promise<Snapshot> {
     run($, ['hexa', 'adr', 'features']),
     run($, ['hexa', 'finish', '--json']),
   ])
-  if (!person) {
-    const p = await run($, ['git', 'config', 'hexa.person'])
-    const u = p?.exitCode === 0 && p.stdout.trim() ? p : await run($, ['git', 'config', 'user.name'])
-    person = u?.exitCode === 0 ? u.stdout.trim() : ''
+  {
+    // The person who accepts: HEXA_PERSON, else git config hexa.person. Never
+    // git user.name, which names the checkout, not a person (ADR-2612011643 §4).
+    const e = await run($, ['printenv', 'HEXA_PERSON'])
+    const p = e?.exitCode === 0 && e.stdout.trim() ? e : await run($, ['git', 'config', 'hexa.person'])
+    person = p?.exitCode === 0 ? p.stdout.trim() : ''
   }
 
   const status = json(statusR)
@@ -849,6 +851,20 @@ async function openTab($: J, tab: Tab) {
   await setView($, tab === 'inbox' ? { tab, detail: null, inboxSeenAt: now } : { tab, detail: null })
 }
 
+/**
+ * Where an ADR's file is: this checkout first, then each worktree (`git worktree list`) and
+ * each other loop's worktree. An ADR written on a branch exists only in the worktree holding it.
+ */
+async function findAdr($: J, s: Snapshot, id: string): Promise<{ root: string; path: string } | null> {
+  const roots = [s.project, ...s.worktrees.map(w => w.path), ...s.otherLoops.map(o => o.worktree)]
+    .filter((r, i, a): r is string => !!r && a.indexOf(r) === i)
+  for (const root of roots) {
+    const path = await adrFile($, root, id)
+    if (path) return { root, path }
+  }
+  return null
+}
+
 async function adrFile($: J, project: string, id: string): Promise<string | null> {
   try {
     const entries: J[] = await $.fs.list(`${project}/docs/adrs`)
@@ -863,9 +879,14 @@ async function openAdr($: J, id: string, from?: Feature) {
   typedReason = ''
   const s = await read($, snapshot)
   if (!s) return
-  const path = await adrFile($, s.project, id)
+  const hit = await findAdr($, s, id)
+  const path = hit?.path ?? null
   const body = path ? await $.fs.read(path).catch(() => '') : ''
+  // In another worktree, the ADR waits when its own file says Proposed: the inbox reads this checkout only.
+  const elsewhere = hit && hit.root !== s.project ? hit.root : null
   const pending = s.pending.find(p => p.kind === 'adr' && p.id === id)
+    ?? (elsewhere && /^\*\*Status:\*\*\s*Proposed/im.test(body) ? { kind: 'adr' as const, id, title: body.match(/^# (.+)$/m)?.[1] ?? id, scenarios: null } : undefined)
+  const where = elsewhere ? ` (in the worktree ${s.worktrees.find(w => w.path === elsewhere)?.branch || elsewhere})` : ''
   const feature = from ?? s.features.find(f => f.adr === id)
   // Opened from a feature, the heading says where that feature stands.
   const about = from
@@ -874,9 +895,10 @@ async function openAdr($: J, id: string, from?: Feature) {
   const detail: Detail = {
     kind: 'adr',
     id,
-    title: about ?? pending?.title ?? feature?.feature ?? id,
-    body: body || `No file for ${id} in docs/adrs.`,
+    title: `${about ?? pending?.title ?? feature?.feature ?? id}${where}`,
+    body: body || `No file for ${id} in docs/adrs of this checkout or any of its worktrees.`,
     canAccept: !!pending,
+    ...(elsewhere ? { root: elsewhere } : {}),
     rationale: '',
     step: 'reason',
     message: null,
@@ -916,10 +938,10 @@ async function uncommitted($: J, path: string): Promise<boolean> {
  * Commit one decision record (an ADR or a spec record) by itself, as hexa wants an acceptance
  * committed: only files under docs/adrs or docs/specs, never source.
  */
-async function commitRecord($: J, path: string, message: string): Promise<string | null> {
+async function commitRecord($: J, path: string, message: string, root?: string): Promise<string | null> {
   if (!/^docs\/(adrs|specs)\/[^/]+$/.test(path)) return `not a decision record: ${path}`
   const s = await read($, snapshot)
-  const cwd = s?.project || undefined
+  const cwd = root || s?.project || undefined
   const add = await run($, ['git', 'add', '--', path], cwd)
   if (add?.exitCode !== 0) return (add?.stderr || 'git add failed').trim()
   const c = await run($, ['git', 'commit', '-q', '-m', message, '--', path], cwd)
@@ -931,8 +953,9 @@ async function recordPath($: J, d: Detail): Promise<string | null> {
   if (d.kind === 'spec') return `docs/specs/${d.id}.json`
   if (d.kind !== 'adr') return null
   const s = await read($, snapshot)
-  const abs = s ? await adrFile($, s.project, d.id) : null
-  return abs && s ? abs.slice(s.project.replace(/\/+$/, '').length + 1) : null
+  const root = d.root || s?.project || ''
+  const abs = s ? await adrFile($, root, d.id) : null
+  return abs ? abs.slice(root.replace(/\/+$/, '').length + 1) : null
 }
 
 /**
@@ -947,7 +970,8 @@ async function syncDetail($: J, snap: Snapshot) {
   const path = await recordPath($, d)
   const dirty = path ? await uncommitted($, path) : false
   const patch: Partial<Detail> = {}
-  if (d.canAccept && !waiting) {
+  // An ADR read from another worktree is not in this checkout's inbox: its own file decides.
+  if (d.canAccept && !waiting && !d.root) {
     patch.canAccept = false
     patch.settled = `${d.kind === 'spec' ? 'This spec' : d.id} is accepted.${dirty ? ' The acceptance is not committed yet.' : ''}`
   }
@@ -1033,13 +1057,16 @@ async function currentDetail($: J, fallback: Detail): Promise<Detail> {
   return v.detail && v.detail.id === fallback.id && v.detail.kind === fallback.kind ? v.detail : fallback
 }
 
+/** What the accept box says when no person is named: git user.name names the checkout, not a person. */
+const NO_PERSON = 'No person is named to accept as. Set yours once for this checkout: git config hexa.person "<your name>" (or HEXA_PERSON), then press r.'
+
 /** First press: check what hexa needs, then ask to confirm inside the box. */
 async function askAccept($: J, drawn: Detail, typed?: string) {
   const d = await currentDetail($, drawn)
   const s = await read($, snapshot)
   const rationale = [typed, typedReason, d.rationale].map(x => (x ?? '').trim()).find(Boolean) ?? ''
   if (!s?.person) {
-    await patchDetail($, { message: 'No name to record. Run: git config hexa.person "<your name>"' })
+    await patchDetail($, { message: NO_PERSON })
     return
   }
   if ((d.kind === 'adr' || d.kind === 'amend') && !rationale) {
@@ -1062,11 +1089,11 @@ async function confirmAccept($: J, drawn: Detail) {
       : d.kind === 'amend'
         ? ['hexa', 'spec', 'amend', d.id, '--file', d.file ?? '', '--reason', d.rationale.trim(), '--confirm', d.sha ?? '', '--by', who]
         : ['hexa', 'adr', 'accept', d.id, '--rationale', d.rationale.trim(), '--by', who]
-  const r = await run($, argv, s?.project || undefined, 60_000)
+  const r = await run($, argv, d.root || s?.project || undefined, 60_000)
   if (r?.exitCode === 0) {
     // An acceptance counts once a commit holds it: commit the record alone, as hexa asks.
     const path = d.kind === 'amend' ? null : await recordPath($, d)
-    const failed = path ? await commitRecord($, path, `${d.kind === 'spec' ? 'spec' : 'adr'}: ${d.id} accepted by ${who}`) : null
+    const failed = path ? await commitRecord($, path, `${d.kind === 'spec' ? 'spec' : 'adr'}: ${d.id} accepted by ${who}`, d.root) : null
     $.ui.toast(
       d.kind === 'amend'
         ? `Sealed test edit of ${d.id} recorded by ${who}`
@@ -1379,7 +1406,8 @@ async function answerAsk($: J, a: Ask, o: AskOption) {
     // Accepted since the question was put: there is nothing to accept, so say so
     // where the Accept box would be, and close the question.
     const sn = await read($, snapshot)
-    if (acc.kind !== 'amend' && sn && !sn.pending.some(p => p.kind === acc.kind && p.id === acc.id)) {
+    const opened = (await read($, view))?.detail
+    if (acc.kind !== 'amend' && sn && opened && !opened.canAccept && !opened.body.startsWith('No file')) {
       await patchDetail($, { canAccept: false, settled: `${acc.kind === 'spec' ? 'This spec' : acc.id} is already accepted: there is nothing to accept. The question is closed.` })
       await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
       await update($, snapshot, x => (x ? { ...x, asks: (x.asks ?? []).filter(y => y.id !== a.id) } : x))
@@ -2114,10 +2142,12 @@ export const register: Register = on => {
                   {d.message && <Text color="warning" wrap="wrap">{d.message}</Text>}
                   <Box flexDirection="row" gap={1} marginTop={1}>
                     {d.kind === 'spec' ? (
-                      <Button key="accept" label={`Accept as ${s.person || '?'}…`} variant="primary" onPress={() => askAccept($, d)} />
+                      s.person
+                        ? <Button key="accept" label={`Accept as ${s.person}…`} variant="primary" onPress={() => askAccept($, d)} />
+                        : <Text color="warning" wrap="wrap">{NO_PERSON}</Text>
                     ) : (
                       // The field's text reaches the pane on Enter; a button press cannot read it.
-                      <Text color="permission">{`Enter in the field accepts as ${s.person || '?'}`}</Text>
+                      <Text color={s.person ? 'permission' : 'warning'} wrap="wrap">{s.person ? `Enter in the field accepts as ${s.person}` : NO_PERSON}</Text>
                     )}
                     <Button key="cancel" label="Not now" onPress={() => setView($, { detail: null })} />
                   </Box>

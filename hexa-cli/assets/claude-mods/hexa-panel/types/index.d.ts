@@ -257,6 +257,8 @@ export type Detail = {
   uncommitted?: boolean
   /** Said once the document no longer waits, such as when it was accepted meanwhile. */
   settled?: string | null
+  /** The worktree the document was read from, when it is not this checkout: accepted and committed there. */
+  root?: string
 }
 
 export type View = {
