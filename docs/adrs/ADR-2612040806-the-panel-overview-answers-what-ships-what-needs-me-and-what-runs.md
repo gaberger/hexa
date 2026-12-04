@@ -1,6 +1,7 @@
 # ADR-2612040806: The panel's Overview answers three questions: what ships next, what needs me, and what is running
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-04 Accepted: Accepted in conversation ("accept") after reading the Overview redesign (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Drivers:** On 2026-12-04 the operator asked "what is our next release window", could not find the answer in the hexa panel, then shared a screenshot of the Overview and asked "do you think this is the best way to track hexa projects". The answer was no. That screenshot showed:
 - 10 sections on one tab.
