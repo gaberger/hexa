@@ -229,10 +229,16 @@ test('S02 a failing part of the header says what failed', async ($, on) => {
 })
 
 test('S03 the header is always first, one line at 60 columns or more and at most two below', async ($, on) => {
+  // The engine is set up once: the harness takes hooks only before the first call.
+  W = CALM()
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
   for (const make of [CALM, TROUBLE]) {
     for (const columns of [40, 48, 59, 60, 80, 120]) {
       W = make()
-      const ui = await open$($, on, columns)
+      const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: columns }, surface: 'terminal' })
+      await ui.press({ key: 'refresh' })
+      await ui.press({ key: 'tab-overview' })
       const t = await texts(ui)
       expect(t[0] ?? '').toContain('CI ')
       if (columns >= 60) expect(t[0] ?? '').toContain('◆')
@@ -254,8 +260,10 @@ test('S04 the open release is a gauge with one cell per ADR', async ($, on) => {
     deferred_items: [], later: [], unscheduled_adrs: [], unscheduled_workplans: [],
   }
   const ui = await open$($, on)
-  expect(await ui.find({ type: 'Progress' })).toBeDefined()
   const t = await texts(ui)
+  // A Progress is drawn as text on the terminal: the bar's own line names the release and its share.
+  const all = JSON.stringify(((await ui.findAll({})) as any[]).map((x: any) => x.label ?? x.text ?? ''))
+  expect(/Release 26\.12\.3[^"]*%/.test(all)).toBe(true)
   const cells = t.find(x => x.includes('█') && x.includes('▓') && x.includes('◆'))
   expect(cells).toBeDefined()
   expect(t.some(x => x.includes('1 of 3 ADRs ready'))).toBe(true)
@@ -280,6 +288,7 @@ test('S05 with no release open, the screen offers to start one with the furthest
   expect(await ui.find({ key: 'rel-start-ADR-7' })).toBeDefined()
   expect(await ui.find({ key: 'rel-start-ADR-9' })).toBeDefined()
   expect(await ui.find({ key: 'rel-start-ADR-8' })).toBeUndefined()
-  expect(await ui.find({ type: 'Progress' })).toBeUndefined()
+  const all = JSON.stringify(((await ui.findAll({})) as any[]).map((x: any) => x.label ?? x.text ?? ''))
+  expect(/ADRs ready/.test(all)).toBe(false)
   await ui.unmount()
 })

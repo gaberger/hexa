@@ -340,6 +340,9 @@ export function parseRelease(j: J): Release | null {
             title: str(x.title),
             missing: open && Array.isArray(x.missing) ? x.missing.map(str) : [],
             command: open ? str(x.command) : '',
+            ...(open && x.progress && typeof x.progress === 'object'
+              ? { progress: { scenarios: num(x.progress.scenarios) ?? 0, tested: num(x.progress.tested) ?? 0, builtDone: num(x.progress.built_done) ?? 0, builtTotal: num(x.progress.built_total) ?? 0 } }
+              : {}),
             ...(x.to !== undefined ? { to: typeof x.to === 'string' ? x.to : null } : {}),
           }]
         : [],
@@ -385,6 +388,86 @@ export function releaseSteps(missing: string[]): ReleaseStep[] {
   ]
   for (const m of missing) if (![notAccepted, noSpec, specNot, tests, built].includes(m)) steps.push({ step: m, done: false })
   return steps
+}
+
+/**
+ * One short line for an open ADR in Ships next: the spec steps folded into
+ * one, then tests and built as counts. `spec ✓ · tests 5 of 15 · built 0 of 1`.
+ * Anything hexa said that is none of the steps is kept, after them.
+ */
+export function releaseSummary(missing: string[], progress?: ReleaseItem['progress']): string {
+  const steps = releaseSteps(missing)
+  const at = (name: string) => steps.find(x => x.step === name)!
+  const spec = !at('accepted').done ? 'ADR not accepted' : !at('spec').done ? 'no spec' : !at('spec accepted').done ? 'spec waits on you' : 'spec ✓'
+  const tests = at('tests').done ? 'tests ✓' : progress && progress.scenarios ? `tests ${progress.tested} of ${progress.scenarios}` : at('tests').detail ? `tests: ${at('tests').detail}` : 'tests'
+  const built = at('built').done ? 'built ✓' : progress && progress.builtTotal ? `built ${progress.builtDone} of ${progress.builtTotal}` : at('built').detail ? `built ${at('built').detail}` : 'built'
+  const extra = steps.slice(5).map(x => x.step)
+  return [spec, tests, built, ...extra].join(' · ')
+}
+
+/** With no release open: the next version and the ADRs in no release, to start one with (ADR-2612041155 §2). */
+export function parseStartable(j: J): Snapshot['startable'] {
+  if (!j || typeof j !== 'object' || j.is_open) return null
+  const tag = typeof j.latest_tag === 'string' ? j.latest_tag : null
+  const next = typeof j.next_version === 'string' && j.next_version ? j.next_version : tag ? bumpPatch(tag) : ''
+  const adrs = (Array.isArray(j.unscheduled_adrs) ? j.unscheduled_adrs : []).filter((x: J) => x && typeof x.adr === 'string').map((x: J) => ({ adr: x.adr, title: str(x.title) }))
+  return next ? { latestTag: tag, nextVersion: next, adrs } : null
+}
+
+/** `26.12.2` → `26.12.3`. */
+function bumpPatch(v: string): string {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.replace(/^v/, ''))
+  return m ? `${m[1]}.${m[2]}.${Number(m[3]) + 1}` : ''
+}
+
+/**
+ * The health header (ADR-2612041155 §1): the version, CI, the supervisor,
+ * main, what runs and what needs the person, each a glyph and a short value.
+ * One line at 60 columns or more; two below.
+ */
+export function header(s: Snapshot, columns: number): string[] {
+  const ci = s.ci
+  const failedJobs = ci?.runs.flatMap(r => r.failed.map(f => f.split(':')[0]!.trim())).filter(Boolean) ?? []
+  const ciPart = !ci || ci.state === 'none'
+    ? 'CI —'
+    : ci.state === 'passing'
+      ? 'CI ✓'
+      : ci.state === 'running'
+        ? 'CI ◌'
+        : `CI ✗${failedJobs.length ? ` ${[...new Set(failedJobs)].join(',')}` : ''}`
+  const sv = s.supervisor
+  const supPart = sv == null ? 'sup —' : sv.running ? 'sup ●' : 'sup ✗'
+  const ahead = s.git?.ahead ?? 0
+  const dirty = s.git?.dirty ?? 0
+  const mainPart = ahead || dirty ? `main${ahead ? ` ↑${ahead}` : ''}${dirty ? ` ±${dirty}` : ''}` : 'main ✓'
+  const running = s.procs.length + s.subagents.length
+  const needs = (s.asks?.length ?? 0) + (sv?.forYou.length ?? 0) + s.pending.length
+  const a = [`hexa ${s.hexa?.version ?? '?'}`, ciPart, supPart]
+  const b = [mainPart, `⚙${running}`, `◆${needs}`]
+  return columns >= 60 ? [[...a, ...b].join(' │ ')] : [a.join(' │ '), b.join(' │ ')]
+}
+
+/** One ADR's cell in the release gauge, and whether it waits on the person. */
+function cell(missing: string[], width: number): { text: string; you: boolean; frac: number } {
+  const steps = releaseSteps(missing)
+  const frac = steps.filter(x => x.done).length / steps.length
+  const you = missing.some(m => /^not accepted|^spec /.test(m))
+  const k = Math.min(width - 1, Math.round(frac * width))
+  return { text: `${'█'.repeat(k)}${you ? '◆' : '▓'}${'░'.repeat(Math.max(0, width - k - 1))}`, you, frac }
+}
+
+/**
+ * The release gauge (ADR-2612041155 §2): the share of steps done across the
+ * release, one cell per ADR (█ done, ▓ in progress, ◆ waiting on the
+ * person, ░ to do), and how many ADRs are ready.
+ */
+export function gauge(r: Release, columns: number): { percent: number; cells: string; ready: number; total: number } {
+  const total = r.done.length + r.open.length
+  const width = Math.max(3, Math.min(10, Math.floor((columns - 4) / Math.max(1, total)) - 1))
+  const open = r.open.map(o => cell(o.missing, width))
+  const cells = [...r.done.map(() => '█'.repeat(width)), ...open.map(c => c.text)].join(' ')
+  const sum = r.done.length + open.reduce((n, c) => n + c.frac, 0)
+  return { percent: total ? Math.round((sum / total) * 100) : 0, cells, ready: r.done.length, total }
 }
 
 /** How many unbuilt ADRs `hexa release status --json` says are in no release; null when it gave nothing. */
@@ -624,16 +707,19 @@ function json(r: J): J {
 
 /** Each accepted spec's sealed test files, by ADR: an edit to one waits for a person's amend. */
 const sealedFiles = new Map<string, string[]>()
+/** Each sealed file's recorded sha256, from the spec record in the working tree (what hexa spec amend reads). */
+const sealHashes = new Map<string, string>()
 
 /**
  * Sealed tests changed in the tree: each waits for a person to review the diff
  * and record it with hexa spec amend, before anything can commit it.
  */
-export function pendingAmends(sealed: ReadonlyMap<string, readonly string[]>, changed: readonly string[]): Pending[] {
+export function pendingAmends(sealed: ReadonlyMap<string, readonly string[]>, changed: readonly string[], matched: ReadonlySet<string> = new Set()): Pending[] {
   const out: Pending[] = []
   for (const [adr, files] of sealed)
     for (const f of files)
-      if (changed.includes(f)) out.push({ kind: 'amend', id: adr, title: `Sealed test edited: ${f}`, scenarios: null, file: f })
+      // A file that already matches its seal was amended: amend has nothing to do (factum, 2026-12-04).
+      if (changed.includes(f) && !matched.has(f)) out.push({ kind: 'amend', id: adr, title: `Sealed test edited: ${f}`, scenarios: null, file: f })
   return out
 }
 
@@ -659,6 +745,8 @@ async function pendingSpecs($: J, project: string): Promise<Pending[]> {
     try {
       const j = JSON.parse(await $.fs.read(`${dir}/${e.name}`))
       if (j?.adr && sealedOf(j.sealed).length) sealedFiles.set(str(j.adr), sealedOf(j.sealed))
+      if (j?.sealed && typeof j.sealed === 'object' && !Array.isArray(j.sealed))
+        for (const [f, h] of Object.entries(j.sealed)) if (typeof h === 'string') sealHashes.set(f, h)
       if (j && !j.accepted && j.adr) {
         out.push({
           kind: 'spec',
@@ -811,7 +899,23 @@ async function gather($: J): Promise<Snapshot> {
     }
     tree = diagnoseTree(porc.stdout, acc?.exitCode === 0 ? acc.stdout : '', branchFiles)
   }
-  const amends = tree ? pendingAmends(sealedFiles, [...tree.staged, ...tree.unstaged]) : []
+  let matched = new Set<string>()
+  if (tree) {
+    const changed = [...tree.staged, ...tree.unstaged]
+    const candidates = [...sealedFiles.values()].flat().filter(f => changed.includes(f) && sealHashes.has(f))
+    if (candidates.length) {
+      const h = await run($, ['sha256sum', '--', ...candidates])
+      if (h?.exitCode === 0)
+        matched = new Set(
+          h.stdout
+            .split('\n')
+            .map((l: string) => /^([0-9a-f]{64})\s+\*?(.+)$/.exec(l.trim()))
+            .filter((m: RegExpExecArray | null): m is RegExpExecArray => !!m && sealHashes.get(m[2]!) === m[1])
+            .map((m: RegExpExecArray) => m[2]!),
+        )
+    }
+  }
+  const amends = tree ? pendingAmends(sealedFiles, [...tree.staged, ...tree.unstaged], matched) : []
 
   const work = await workState($, st.project, st.loop?.adr ?? '')
   const ci = await readCi($)
@@ -823,6 +927,7 @@ async function gather($: J): Promise<Snapshot> {
   const relJ = relR?.exitCode === 0 ? json(relR) : null
   const release = parseRelease(relJ)
   const unscheduled = unscheduledCount(relJ)
+  const startable = parseStartable(relJ)
   const verR = await run($, ['hexa', '--version'])
   const hexa = verR?.exitCode === 0 ? parseVersion(verR.stdout) : null
 
@@ -837,6 +942,7 @@ async function gather($: J): Promise<Snapshot> {
     asks,
     release,
     unscheduled,
+    startable,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -2124,6 +2230,14 @@ export const register: Register = on => {
       { id: 'features', label: 'Features', key: '5' },
       { id: 'finish', label: `To finish${s.finish.length ? ` (${s.finish.length})` : ''}`, key: '6' },
     ]
+    // The health header (ADR-2612041155 §1): first on every view.
+    const head = (
+      <Box flexDirection="column">
+        {header(s, width).map((line, i) => (
+          <Text key={`header-${i}`} bold wrap="truncate-end">{line}</Text>
+        ))}
+      </Box>
+    )
     const tabBar = (
       <Box flexDirection="column">
         <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -2159,6 +2273,7 @@ export const register: Register = on => {
       const room = Math.max(6, rows - (d.canAccept ? 16 : 10))
       return (
         <Box flexDirection="column">
+          {head}
           {tabBar}
           <Box flexDirection="row" gap={1}>
             <Button key="back" label="← Back" hotkey="b" onPress={() => setView($, { detail: null })} />
@@ -2370,8 +2485,36 @@ export const register: Register = on => {
     // One next step, guide()'s (§2): the person's sits under Needs you, anyone else's under Running.
     const cardIsYours = topGuide.now.who === 'you'
     const sv = s.supervisor
+    // With no release open, offer to start the next one with the furthest-along ADRs (ADR-2612041155 §2).
+    const startable = s.startable
+    const furthest = startable
+      ? startable.adrs
+          .map(a => {
+            const b = s.board?.building.find(x => x.id === a.adr)
+            return { ...a, frac: b && b.total ? b.done / b.total : 0 }
+          })
+          .filter(a => a.frac > 0)
+          .sort((x, y) => y.frac - x.frac)
+          .slice(0, 3)
+      : []
     const noRelease = (
       <Box flexDirection="column">
+        {startable && (
+          <Box flexDirection="column" marginBottom={1}>
+            <Text wrap="wrap">{`No release is open${startable.latestTag ? ` (v${startable.latestTag} shipped)` : ''}: the supervisor has nothing to work on.`}</Text>
+            {furthest.length > 0 && <Text dimColor wrap="wrap">{`Start ${startable.nextVersion} with the furthest-along ADRs:`}</Text>}
+            <Box flexDirection="row" gap={1} flexWrap="wrap">
+              {furthest.map(a => (
+                <Button
+                  key={`rel-start-${a.adr}`}
+                  label={`+ ${a.adr} (${Math.round(a.frac * 100)}%)`}
+                  plain
+                  onPress={() => releaseStep($, ['hexa', 'release', 'scope', a.adr, startable.nextVersion], `release: ${a.adr} scoped to ${startable.nextVersion}, starting it (${s.person || 'the person'}, in the hexa panel)`)}
+                />
+              ))}
+            </Box>
+          </Box>
+        )}
         <Text wrap="wrap">{s.unscheduled == null ? 'hexa release status gave nothing: no release is read.' : `No ADR names a release: ${s.unscheduled} unbuilt ADR${s.unscheduled === 1 ? ' is' : 's are'} in no release.`}</Text>
         <Button key="rel-none-scope" label="See the ADRs in Features" plain dimColor onPress={() => openTab($, 'features')} />
       </Box>
@@ -2386,68 +2529,84 @@ export const register: Register = on => {
             const who = s.person || ''
             return (
               <Box flexDirection="column" borderStyle="round" borderColor={r.open.length ? 'suggestion' : 'success'} paddingX={1} marginBottom={1}>
-                <Text wrap="truncate-end">
-                  <Text bold color={r.open.length ? 'suggestion' : 'success'}>{`Release ${r.version}`}</Text>
-                  <Text>{` · ${r.done.length} of ${total} done`}</Text>
-                  <Text dimColor>{r.latestTag ? ` · after v${r.latestTag}` : ''}</Text>
-                </Text>
-                {r.open.map(o => (
-                  <Box key={`rel-o-${o.adr}`} flexDirection="column">
-                    <Text wrap="truncate-end">
-                      <Text color="suggestion">{'○ '}</Text>
-                      <Text bold>{o.adr}</Text>
-                      <Text>{` ${o.title}`}</Text>
-                    </Text>
-                    <Box flexDirection="column" paddingLeft={2}>
-                      <Text wrap="wrap">{releaseSteps(o.missing).map(x => `${x.done ? '✓' : '○'} ${x.step}${x.detail ? ` (${x.detail})` : ''}`).join('  ')}</Text>
-                      {ru.deferring === o.adr ? (
-                        <Box flexDirection="column">
-                          <Input
-                            key={`rel-defer-${o.adr}`}
-                            label={`Defer to ${r.nextVersion}, because`}
-                            placeholder="why it waits"
-                            submitLabel="defer"
-                            autoFocus
-                            onSubmit={(text: string) =>
-                              text.trim()
-                                ? releaseStep($, ['hexa', 'release', 'defer', o.adr, r.nextVersion, '--reason', text.trim(), ...(who ? ['--by', who] : [])], `release: ${o.adr} deferred from ${r.version} to ${r.nextVersion} (${who || 'the person'}, in the hexa panel): ${text.trim()}`)
-                                : $.ui.toast('Type why it waits, then press Enter')
-                            }
-                          />
-                          <Button key={`rel-defer-x-${o.adr}`} label="Cancel" plain onPress={() => update($, releaseUi, u => ({ ...u, deferring: null }))} />
-                        </Box>
-                      ) : (
-                        <Box flexDirection="row" gap={1} flexWrap="wrap">
-                          {o.command ? <RunAction k={`rel-run-${o.adr}`} label={o.command.replace(/^hexa /, '')} argv={splitArgs(o.command)} plain /> : null}
-                          <Button key={`rel-defer-${o.adr}`} label={`Defer to ${r.nextVersion}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, deferring: o.adr }))} />
-                        </Box>
-                      )}
+                {r.latestTag ? <Text color="success" wrap="truncate-end">{`✓ v${r.latestTag} shipped`}</Text> : null}
+                {(() => {
+                  // One bar: the release's share, then one cell per ADR and what the cells mean.
+                  const g = gauge(r, width)
+                  return (
+                    <Box flexDirection="column">
+                      <Text bold color={r.open.length ? 'suggestion' : 'success'} wrap="truncate-end">{`Release ${r.version} · ${g.percent}% · ${g.ready} of ${g.total} ADRs ready`}</Text>
+                      <Text wrap="truncate-end">{g.cells}</Text>
+                      <Text dimColor wrap="truncate-end">{'█ done  ▓ building  ◆ needs you  ░ to do'}</Text>
                     </Box>
-                  </Box>
-                ))}
-                {r.done.map(o => (
-                  <Text key={`rel-d-${o.adr}`} wrap="truncate-end">
-                    <Text color="success">{'✓ '}</Text>
-                    <Text>{`${o.adr} ${o.title}`}</Text>
-                  </Text>
-                ))}
-                {r.deferred.map(o => (
-                  <Text key={`rel-f-${o.adr}`} dimColor wrap="truncate-end">{`↷ ${o.adr} ${o.title} (deferred to ${o.to ?? 'no release'})`}</Text>
-                ))}
-                <Text wrap="wrap">
-                  {`${r.open.length ? '○' : '✓'} ADRs done ${r.done.length} of ${total}  ${r.open.length ? '○' : '✓'} release check  ○ tag v${r.version}${r.latestTag ? ` · last shipped v${r.latestTag}` : ''}`}
-                </Text>
-                {r.open.length === 0 ? (
-                  <Text color="success" wrap="wrap">{`Everything in ${r.version} is done. Tag it: scripts/release.sh ${r.version}`}</Text>
-                ) : (
-                  <Box flexDirection="row" gap={1}>
-                    <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />
+                  )
+                })()}
+                {r.open.map(o => {
+                  // A command hexa can run is a button; anything else is what to do, said in words.
+                  const runnable = /^hexa\s/.test(o.command) && !/[`<>]/.test(o.command)
+                  const room = Math.max(16, width - 10)
+                  const short = (t: string) => (t.length > room ? `${t.slice(0, room - 1)}…` : t)
+                  return (
+                    <Box key={`rel-o-${o.adr}`} flexDirection="column" marginTop={1}>
+                      <Text wrap="truncate-end">
+                        <Text color="suggestion">{'○ '}</Text>
+                        <Text bold>{o.adr}</Text>
+                      </Text>
+                      <Box flexDirection="column" paddingLeft={2}>
+                        <Text dimColor wrap="truncate-end">{o.title}</Text>
+                        <Text wrap="truncate-end">{releaseSummary(o.missing, o.progress)}</Text>
+                        {o.command && !runnable ? <Text dimColor wrap="wrap">{`next: ${o.command}`}</Text> : null}
+                        {ru.deferring === o.adr ? (
+                          <Box flexDirection="column">
+                            <Input
+                              key={`rel-defer-${o.adr}`}
+                              label={`Defer to ${r.nextVersion}, because`}
+                              placeholder="why it waits"
+                              submitLabel="defer"
+                              autoFocus
+                              onSubmit={(text: string) =>
+                                text.trim()
+                                  ? releaseStep($, ['hexa', 'release', 'defer', o.adr, r.nextVersion, '--reason', text.trim(), ...(who ? ['--by', who] : [])], `release: ${o.adr} deferred from ${r.version} to ${r.nextVersion} (${who || 'the person'}, in the hexa panel): ${text.trim()}`)
+                                  : $.ui.toast('Type why it waits, then press Enter')
+                              }
+                            />
+                            <Button key={`rel-defer-x-${o.adr}`} label="Cancel" plain onPress={() => update($, releaseUi, u => ({ ...u, deferring: null }))} />
+                          </Box>
+                        ) : (
+                          <Box flexDirection="column">
+                            {runnable ? <RunAction k={`rel-run-${o.adr}`} label={`▸ ${short(o.command.replace(/^hexa /, ''))}`} argv={splitArgs(o.command)} plain /> : null}
+                            <Button key={`rel-defer-${o.adr}`} label={`Defer to ${r.nextVersion}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, deferring: o.adr }))} />
+                          </Box>
+                        )}
+                      </Box>
+                    </Box>
+                  )
+                })}
+                {r.done.length + r.deferred.length > 0 && (
+                  <Box flexDirection="column" marginTop={1}>
+                    {r.done.map(o => (
+                      <Text key={`rel-d-${o.adr}`} wrap="truncate-end">
+                        <Text color="success">{'✓ '}</Text>
+                        <Text>{`${o.adr} ${o.title}`}</Text>
+                      </Text>
+                    ))}
+                    {r.deferred.map(o => (
+                      <Text key={`rel-f-${o.adr}`} dimColor wrap="truncate-end">{`↷ ${o.adr} ${o.title} (deferred to ${o.to ?? 'no release'})`}</Text>
+                    ))}
                   </Box>
                 )}
+                <Box flexDirection="column" marginTop={1}>
+                  {r.open.length === 0 ? (
+                    <Text color="success" wrap="wrap">{`Everything in ${r.version} is done. Tag it: scripts/release.sh ${r.version}`}</Text>
+                  ) : (
+                    <Text wrap="wrap">{`To ship: ${r.open.length} ADR${r.open.length === 1 ? '' : 's'} to finish, then check, then tag v${r.version}`}</Text>
+                  )}
+                  {r.open.length > 0 && <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />}
+                </Box>
                 <Text dimColor wrap="wrap">
                   {[
                     r.later.length ? `after it: ${r.later.join(', ')}` : '',
-                    `${r.unscheduled.length} unbuilt ADR(s) and ${r.unscheduledPlans.length} workplan(s) in no release`,
+                    `not in any release: ${r.unscheduled.length} ADR${r.unscheduled.length === 1 ? '' : 's'}, ${r.unscheduledPlans.length} workplan${r.unscheduledPlans.length === 1 ? '' : 's'}`,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -3119,6 +3278,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
+        {head}
         {tabBar}
         {v.tab === 'overview' && overview()}
         {v.tab === 'work' && workTab()}

@@ -204,8 +204,10 @@ test('Ships next shows the steps of each open ADR and the release steps: ADRs do
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-overview' })
-  expect((await ui.find({ type: 'Text', text: /spec accepted/ }))?.text).toBe('✓ accepted  ✓ spec  ✓ spec accepted  ○ tests (10 of 15 have none)  ○ built (0 of 1)')
-  expect((await ui.find({ type: 'Text', text: /ADRs done/ }))?.text).toBe('○ ADRs done 1 of 2  ○ release check  ○ tag v26.12.3 · last shipped v26.12.2')
+  // One short line per open ADR: the spec steps folded, tests and built as counts.
+  expect((await ui.find({ type: 'Text', text: /^spec ✓/ }))?.text).toBe('spec ✓ · tests: 10 of 15 have none · built 0 of 1')
+  expect((await ui.find({ type: 'Text', text: /^To ship/ }))?.text).toBe('To ship: 1 ADR to finish, then check, then tag v26.12.3')
+  expect(await ui.find({ key: 'rel-run-ADR-1' } as any)).toBeDefined()
   await ui.unmount()
 })
 
@@ -221,6 +223,32 @@ test('a release with every ADR done says the next step is the tag', async ($, on
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-overview' })
-  expect((await ui.find({ type: 'Text', text: /ADRs done/ }))?.text).toBe('✓ ADRs done 1 of 1  ✓ release check  ○ tag v26.12.3 · last shipped v26.12.2')
+  expect((await ui.find({ type: 'Text', text: /is done/ }))?.text).toBe('Everything in 26.12.3 is done. Tag it: scripts/release.sh 26.12.3')
+  await ui.unmount()
+})
+
+test('the one-line summary of an open ADR uses its counts, and says when the spec waits on the person', () => {
+  expect(P.releaseSummary(['10 of 15 scenarios have no test', 'built 0 of 1'], { scenarios: 15, tested: 5, builtDone: 0, builtTotal: 1 })).toBe('spec ✓ · tests 5 of 15 · built 0 of 1')
+  expect(P.releaseSummary([])).toBe('spec ✓ · tests ✓ · built ✓')
+  expect(P.releaseSummary(['spec not accepted'])).toBe('spec waits on you · tests ✓ · built ✓')
+  expect(P.releaseSummary(['not accepted'])).toBe('ADR not accepted · tests · built')
+  expect(P.releaseSummary(['the board could not be read'])).toBe('spec ✓ · tests ✓ · built ✓ · the board could not be read')
+})
+
+test('a next step that is prose, not a hexa command, is said in words and is never a button', async ($, on) => {
+  W = world({
+    release: {
+      version: '26.12.3', is_open: true, latest_tag: '26.12.2', next_version: '26.12.4',
+      done_items: [],
+      open: [{ adr: 'ADR-1', title: 'The thing', missing: ['10 of 15 scenarios have no test'], command: 'write a failing test for S06, commit it with `hexa do gate --expect-red`' }],
+      deferred_items: [], later: [], unscheduled_adrs: [], unscheduled_workplans: [],
+    },
+  })
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-overview' })
+  expect(await ui.find({ key: 'rel-run-ADR-1' } as any)).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^next: write a failing test/ }))).toBeDefined()
   await ui.unmount()
 })

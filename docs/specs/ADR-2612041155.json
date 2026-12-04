@@ -7,10 +7,21 @@
     "via": "claude-code"
   },
   "adr": "ADR-2612041155",
+  "amendments": [
+    {
+      "at": "2026-12-04T20:12:56.632016887+00:00",
+      "base_commit": "9c715310b383b5743ccd275a4551b0e52933e1a2",
+      "by": "Gary",
+      "file": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx",
+      "from": "d95d555c4b698ddb499574de83d3ee110c43cc27c56a80dc391df9027912d5e7",
+      "reason": "Read the diff; the tests still assert what the spec says",
+      "to": "8ebc3534a8615554eb7e845951091777e61ea8cd446c52fe3ccab97d4de3dd17"
+    }
+  ],
   "description": "Every ADR in the open release on its own lane, with the health header, gauge, needs, one-press buttons and activity on one screen",
   "feature": "The panel is one road-to-release screen",
   "sealed": {
-    "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx": "d95d555c4b698ddb499574de83d3ee110c43cc27c56a80dc391df9027912d5e7",
+    "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx": "8ebc3534a8615554eb7e845951091777e61ea8cd446c52fe3ccab97d4de3dd17",
     "hexa-cli/tests/release_progress_counts.rs": "78fd356b43521bc697cdda77574c9220585f7de33520dd69f2b64d6da53d5d9f"
   },
   "specs": [

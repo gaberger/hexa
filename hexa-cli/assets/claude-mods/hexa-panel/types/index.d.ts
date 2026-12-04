@@ -112,6 +112,8 @@ export type Snapshot = {
   release?: Release | null
   /** With no release open: how many unbuilt ADRs are in no release (null: release status gave nothing). */
   unscheduled?: number | null
+  /** With no release open: the version to start and the ADRs it could hold (ADR-2612041155 §2). */
+  startable?: { latestTag: string | null; nextVersion: string; adrs: { adr: string; title: string }[] } | null
 }
 
 /** One ADR in a release, open or not. */
@@ -124,6 +126,8 @@ export interface ReleaseItem {
   command: string
   /** The release it was deferred to (deferred items only). */
   to?: string | null
+  /** Its counts, from release status (open items, ADR-2612041155 §8). */
+  progress?: { scenarios: number; tested: number; builtDone: number; builtTotal: number }
 }
 
 /** Where the open release stands. */

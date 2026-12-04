@@ -790,6 +790,15 @@ test('an edited sealed test waits in the inbox and the guide, with the sha hexa 
   expect(g.now).toMatchObject({ who: 'you', text: 'Review the edit to a sealed test of ADR-7 and record it.', action: { kind: 'tab', tab: 'inbox' } })
 })
 
+test('a sealed test that already matches its recorded seal waits for no amend (factum, 2026-12-04)', () => {
+  // The edit was amended and resealed in the working tree, the spec record not yet
+  // committed: hexa spec amend says "nothing to amend", so the panel must not offer it.
+  const sealed = new Map([['ADR-7', ['a.rs', 'b.rs']]])
+  const p = pendingAmends(sealed, ['a.rs', 'b.rs'], new Set(['a.rs']))
+  expect(p.map(x => x.file)).toEqual(['b.rs'])
+  expect(pendingAmends(sealed, ['a.rs'], new Set(['a.rs']))).toEqual([])
+})
+
 test('every command the pane runs carries this session\'s id, so hexa answers for this session\'s loop', async ($, on) => {
   ENVS.length = 0
   engine(on)
