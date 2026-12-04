@@ -23,7 +23,8 @@
   "sealed": {
     "hexa-cli/tests/adr_2612031602_e2e.rs": "8f4f1be48ac3f373e9899ac780e892c759c16e3711e6e894d00236bbe352e93e",
     "hexa-cli/tests/adr_2612031602_go.rs": "df0c6d0e6313ba8fb5a3f578ccf2a2990e225cbf4fef267e6c5eee9c26e6c3f9",
-    "hexa-cli/tests/adr_2612031602_spec.rs": "fd50a094d7c02d4ece3435c66679660648de6da6402560accb7318ba0ac977fe"
+    "hexa-cli/tests/adr_2612031602_spec.rs": "fd50a094d7c02d4ece3435c66679660648de6da6402560accb7318ba0ac977fe",
+    "hexa-cli/tests/adr_2612031602_supervisor.rs": "0aa9e59a63ccf245f490f4986523171d96b141515406348c11260617f4f5c526"
   },
   "specs": [
     {
@@ -164,6 +165,8 @@
       "given": "ADRs scoped to 26.12.2 and 26.12.3, latest tag is 26.12.1",
       "id": "S11",
       "kind": "example",
+      "red": "a94da4e",
+      "test": "hexa-cli/tests/adr_2612031602_supervisor.rs::s11_the_supervisor_works_only_on_the_open_release",
       "then": "It processes only ADRs in the 26.12.2 release",
       "when": "The supervisor runs with `supervise.release_scoped` enabled"
     },
@@ -175,6 +178,8 @@
       "given": "An ADR scoped to 26.12.3 and latest tag is 26.12.1",
       "id": "S12",
       "kind": "negative",
+      "red": "a94da4e",
+      "test": "hexa-cli/tests/adr_2612031602_supervisor.rs::s12_an_adr_in_a_later_release_is_recorded_not_worked",
       "then": "It does not process the ADR",
       "when": "The supervisor runs with `supervise.release_scoped` enabled"
     },
@@ -275,6 +280,8 @@
       "given": "Any readings in which at least one ADR names a release, with `supervise.release_scoped` on",
       "id": "S20",
       "kind": "property",
+      "red": "a94da4e",
+      "test": "hexa-cli/tests/adr_2612031602_supervisor.rs::s20_out_of_release_adrs_are_records_whatever_the_readings",
       "then": "No item of class Agent names an ADR whose release is not the open release, and each such ADR's item is Record with why `scheduled for <v>` or `unscheduled`",
       "when": "The supervisor classifies them"
     },
