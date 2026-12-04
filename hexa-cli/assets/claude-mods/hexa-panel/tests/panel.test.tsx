@@ -86,6 +86,15 @@ const settle = async () => {
 
 const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 
+/** `git config hexa.person` (empty: unset) and `git config user.name`; a test changes them. */
+const PERSON = { hexa: 'Gary', user: 'datum lead' }
+
+/** Each `docs/adrs` listing by folder, when a test sets it; otherwise every folder holds ADR-9. */
+const ADR_DIRS: { map: Record<string, string[]> | null } = { map: null }
+
+/** The folder each command ran in. */
+const CWDS: { argv: string; cwd: string | undefined }[] = []
+
 /** The open questions `hexa ask list --json` gives; a test sets them. */
 const ASKS: { list: any[] } = { list: [] }
 
@@ -101,7 +110,8 @@ function answer(argv: readonly string[], ran: string[]) {
   if (cmd === 'hexa --version') return ok('hexa 26.11.19 (1a99fa6-dirty)\n')
   if (cmd === 'hexa supervise status --json') return ok(JSON.stringify(SUPERVISE))
   if (cmd === 'git --no-optional-locks worktree list --porcelain') return ok(WT)
-  if (cmd === 'git config hexa.person') return ok('Gary\n')
+  if (cmd === 'git config hexa.person') return PERSON.hexa ? ok(`${PERSON.hexa}\n`) : { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+  if (cmd === 'git config user.name') return ok(`${PERSON.user}\n`)
   if (cmd.startsWith('ps ')) return ok(PS.text)
   if (cmd.includes('rev-list')) return ok(AGENT_X.revList)
   if (cmd.includes('status --porcelain')) return ok(argv[3] === '/p/hexa' ? '' : AGENT_X.status)
@@ -138,10 +148,14 @@ function engine(on: any, ran: string[] = [], asked: string[] = [], spawned: stri
   on('session.cwd', () => ({ value: '/p/hexa' }))
   on('process.run', (_: any, e: any) => {
     ENVS.push(e.env ?? e.init?.env ?? null)
+    CWDS.push({ argv: e.argv.join(' '), cwd: e.cwd ?? e.init?.cwd })
     return { value: answer(e.argv, ran) }
   })
-  on('fs.list', (_: any, e: any) =>
-    ({ value: String(e.path ?? e).endsWith('adrs') ? [{ name: 'ADR-9-a-new-idea.md', kind: 'file', size: 1 }] : [] }))
+  on('fs.list', (_: any, e: any) => {
+    const path = String(e.path ?? e)
+    if (ADR_DIRS.map) return { value: (ADR_DIRS.map[path] ?? []).map(name => ({ name, kind: 'file', size: 1 })) }
+    return { value: path.endsWith('adrs') ? [{ name: 'ADR-9-a-new-idea.md', kind: 'file', size: 1 }] : [] }
+  })
   on('fs.read', () => ({ value: ADR_TEXT.text }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.notify', () => ({ value: { isSent: true, channel: 'test' } }))
@@ -270,6 +284,50 @@ test('an ask to accept what is already accepted says so at the top, and closes',
     expect(ran).toContain('hexa ask answer reaccept-7 Open it to accept')
     await ui.unmount()
   } finally {
+    ASKS.list = []
+  }
+})
+
+test('the accept box names the person from hexa.person, never git user.name, and asks for one when unset', async ($, on) => {
+  PERSON.hexa = ''
+  try {
+    engine(on)
+    await $.command.run({ command: 'hexa-panel', args: '' } as any)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'tab-inbox' })
+    await ui.press({ key: 'review-adr-ADR-9' })
+    const texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
+    expect(texts.some(t => /datum lead/.test(t))).toBe(false)
+    expect(texts.some(t => /hexa\.person/.test(t))).toBe(true)
+    await ui.unmount()
+  } finally {
+    PERSON.hexa = 'Gary'
+  }
+})
+
+test('an ADR that exists only in another worktree is read and accepted there', async ($, on) => {
+  const was = ADR_TEXT.text
+  ADR_TEXT.text = '# ADR-77: adopt factum\n\n**Status:** Proposed\n'
+  ADR_DIRS.map = { '/p/hexa/docs/adrs': [], '/p/.agents/x/docs/adrs': ['ADR-77-adopt-factum.md'] }
+  ASKS.list = [{ id: 'accept-77', question: 'Accept ADR-77?', options: [{ label: 'Open it to accept', command: 'hexa adr accept ADR-77' }] }]
+  CWDS.length = 0
+  try {
+    const ran: string[] = []
+    engine(on, ran)
+    await $.command.run({ command: 'hexa-panel', args: '' } as any)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'ask-accept-77-0' })
+    expect(await ui.find({ type: 'Text', text: /Accept this decision/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /\/p\/\.agents\/x|agent\/x/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /already accepted/ })).toBeUndefined()
+    await ui.input({ key: 'rationale', text: 'it is right' })
+    await ui.press({ key: 'confirm' })
+    const accept = CWDS.find(c => c.argv.startsWith('hexa adr accept ADR-77'))
+    expect(accept?.cwd).toBe('/p/.agents/x')
+    await ui.unmount()
+  } finally {
+    ADR_TEXT.text = was
+    ADR_DIRS.map = null
     ASKS.list = []
   }
 })
