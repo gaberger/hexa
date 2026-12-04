@@ -2116,7 +2116,18 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
     }
     rep.spent_today_usd = readings.spent_today_usd;
     rep.budget_usd_per_day = ctx.cfg.budget_usd_per_day;
-    let items = sv::classify(&readings, &state.history, &ctx.cfg);
+    // Only the open release is worked on, once any ADR names one (ADR-2612031602 §6).
+    // A release view that cannot be read is said, and the pass is not scoped.
+    let release = match crate::commands::release::supervisor_view(&probe) {
+        Ok(v) => v,
+        Err(e) => {
+            rep.errors.push(format!(
+                "the releases could not be read, so this pass was not kept to the open release: {e}. Run `hexa release status` in the checkout and fix what it reports"
+            ));
+            sv::ReleaseView::default()
+        }
+    };
+    let items = sv::classify_release_scoped(&readings, &state.history, &ctx.cfg, &release);
 
     if !dry_run && ctx.cfg.mode == sv::Mode::Dispatch {
         let mut dispatched = 0u32;

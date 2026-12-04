@@ -1300,8 +1300,40 @@ pub struct ReleaseView {
 /// outside it is one `Record` item, `scheduled for <v>` or `unscheduled`,
 /// and gets no agent step. When the open release is done, the person is told
 /// once, with the command that tags it (ADR-2612031602 §6).
-pub fn classify_release_scoped(r: &Readings, h: &History, cfg: &Config, _rel: &ReleaseView) -> Vec<Item> {
-    classify(r, h, cfg)
+pub fn classify_release_scoped(r: &Readings, h: &History, cfg: &Config, rel: &ReleaseView) -> Vec<Item> {
+    let items = classify(r, h, cfg);
+    let any_named = rel.release_of.values().any(Option::is_some);
+    if !cfg.release_scoped || !any_named {
+        return items;
+    }
+    // Each ADR outside the open release: one Record item in place of its own.
+    let outside = |id: &str| rel.release_of.get(id).copied().flatten() != rel.open || rel.open.is_none();
+    let mut folded: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<Item> = Vec::new();
+    for it in items {
+        match it.adr.clone() {
+            Some(id) if outside(&id) => {
+                if folded.insert(id.clone()) {
+                    let why = match rel.release_of.get(&id).copied().flatten() {
+                        Some(v) => format!("scheduled for {v}: the supervisor works only on the open release"),
+                        None => "unscheduled: no release names it, and the supervisor works only on the open release".to_string(),
+                    };
+                    out.push(item(format!("{id}:release"), &id, Class::Record, Action::None, why));
+                }
+            }
+            _ => out.push(it),
+        }
+    }
+    if let (Some(v), true) = (rel.open, rel.open_done) {
+        out.push(Item {
+            key: format!("release-{v}:complete"),
+            adr: None,
+            class: Class::Person,
+            action: Action::Report { command: format!("scripts/release.sh {v}") },
+            why: format!("release {v} is complete: every ADR in it is done. Tagging and publishing it is yours"),
+        });
+    }
+    out
 }
 
 /// The items to tell the person about this pass: each `person` or `parked`

@@ -205,6 +205,22 @@ pub(crate) fn open_scope(dir: &Path) -> Option<ReleaseScope> {
     Some(scope(&v, &r.scoped, &r.plans))
 }
 
+/// What the supervisor reads about releases in the checkout `dir` (§6):
+/// each ADR's release, the open one, and whether it is done.
+pub(crate) fn supervisor_view(dir: &Path) -> anyhow::Result<hexa_core::ports::supervisor::ReleaseView> {
+    let r = read_at(dir.to_path_buf())?;
+    let open = open_release(&named(&r), r.tag.as_ref());
+    let open_done = open.is_some_and(|v| {
+        let s = scope(&v, &r.scoped, &r.plans);
+        s.open.is_empty() && !s.done.is_empty()
+    });
+    Ok(hexa_core::ports::supervisor::ReleaseView {
+        release_of: r.scoped.iter().map(|a| (a.id.clone(), a.release)).collect(),
+        open,
+        open_done,
+    })
+}
+
 /// `<v>: <done>/<total> done`.
 pub(crate) fn count_line(s: &ReleaseScope) -> String {
     format!("{}: {}/{} done", s.release, s.done.len(), s.done.len() + s.open.len())
