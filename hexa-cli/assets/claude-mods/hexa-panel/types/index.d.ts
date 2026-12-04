@@ -1,4 +1,5 @@
-export type Step = { n: number; title: string; status: 'done' | 'doing' | 'todo' | string }
+/** A checklist step. `closeout`: land or close, which `hexa loop stage done` itself carries out. */
+export type Step = { n: number; title: string; status: 'done' | 'doing' | 'todo' | string; closeout?: string }
 
 export type Loop = {
   session: string
@@ -12,7 +13,8 @@ export type Loop = {
   checklist: Step[]
 }
 
-export type Proc = { pid: number; secs: number; args: string }
+/** A hexa process. `supervisor`: started by `hexa supervise serve`, so it works in the supervisor's own worktree, not this checkout. */
+export type Proc = { pid: number; secs: number; args: string; supervisor?: boolean }
 
 export type Run = { verb: string; target: string; ageSecs: number | null }
 

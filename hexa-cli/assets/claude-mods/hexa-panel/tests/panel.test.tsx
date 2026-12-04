@@ -1013,3 +1013,25 @@ test('a sealed spec with scenarios left asks for them by hand, never a regenerat
   const none = guide({ ...SNAP, tree: null, work: WORK(), loop: null }).now.action as any
   if (none?.kind === 'copy') expect(none.cmd).not.toContain('<crate dir>')
 })
+
+test('a job the supervisor started runs in its own worktree: it is marked, and is not the work that blocks this checkout', () => {
+  const ps = [
+    '  10     1   7200 /home/u/.local/bin/hexa supervise serve',
+    '  20    10     52 /home/u/.local/bin/hexa spec tests ADR-1 --crate hexa-exec',
+    '  30    25      5 /home/u/.local/bin/hexa do gate --files a -e t -m m',
+    '  25     1    900 bash',
+  ].join('\n')
+  const p = parsePs(ps)
+  expect(p.find(x => x.pid === 20)?.supervisor).toBe(true)
+  expect(p.find(x => x.pid === 30)?.supervisor).toBeUndefined()
+  const g = guide({ ...SNAP, tree: null, work: WORK({ spec: 'sealed', sealed: ['t.rs'] }), procs: p.filter(x => x.pid !== 30) })
+  expect(g.now.text).not.toContain('is running')
+  expect(parsePs('  42  75 /x/hexa do run t')[0]).toEqual({ pid: 42, secs: 75, args: 'hexa do run t' })
+})
+
+test('the close-out steps never block hexa loop stage done, which carries them out', () => {
+  const loop = { ...(SNAP as any).loop, checklist: [{ n: 1, title: 'Land on main', status: 'done', closeout: 'land' }, { n: 2, title: 'Close ADR-1', status: 'todo', closeout: 'close' }] }
+  expect(blockedReason(['hexa', 'loop', 'stage', 'done'], { ...SNAP, loop } as any, [], 0)).toBeNull()
+  const work = { ...loop, checklist: [...loop.checklist, { n: 3, title: 'Build it', status: 'todo' }] }
+  expect(blockedReason(['hexa', 'loop', 'stage', 'done'], { ...SNAP, loop: work } as any, [], 0)).toContain('Build it')
+})

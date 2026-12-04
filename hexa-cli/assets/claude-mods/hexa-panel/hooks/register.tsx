@@ -79,7 +79,7 @@ function toLoop(l: J): Loop {
     thisSession: l.this_session === true,
     worktree: str(l.worktree),
     checklist: Array.isArray(l.checklist)
-      ? l.checklist.map((s: J) => ({ n: num(s.n) ?? 0, title: str(s.title), status: str(s.status) }))
+      ? l.checklist.map((s: J) => ({ n: num(s.n) ?? 0, title: str(s.title), status: str(s.status), ...(typeof s.closeout === 'string' ? { closeout: s.closeout } : {}) }))
       : [],
   }
 }
@@ -194,18 +194,37 @@ export function parseWorktrees(porcelain: string): Worktree[] {
 // Our own polling commands are not "what hexa is doing".
 const OWN = new Set(['hexa status --json', 'hexa adr board', 'hexa adr features', 'hexa finish --json'])
 
+/** `ps -eo pid=,ppid=,etimes=,args=` (the ppid column optional). A hexa
+ *  process under `hexa supervise serve` is marked as the supervisor's. */
 export function parsePs(out: string): Proc[] {
-  const procs: Proc[] = []
+  const all = new Map<number, { ppid: number | null; args: string }>()
+  const rows: { pid: number; secs: number; args: string }[] = []
   for (const line of out.split('\n')) {
-    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)
+    const m = line.trim().match(/^(\d+)\s+(?:(\d+)\s+)?(\d+)\s+(.*)$/)
     if (!m) continue
-    const args = m[3] ?? ''
-    const argv0 = args.split(/\s+/)[0] ?? ''
+    const pid = Number(m[1])
+    const args = m[4] ?? ''
+    all.set(pid, { ppid: m[2] !== undefined ? Number(m[2]) : null, args })
+    rows.push({ pid, secs: Number(m[3]), args })
+  }
+  const underSupervisor = (pid: number): boolean => {
+    let at = all.get(pid)?.ppid ?? null
+    for (let hops = 0; at !== null && hops < 32; hops++) {
+      const p = all.get(at)
+      if (!p) return false
+      if (/\bhexa supervise serve\b/.test(['hexa', ...p.args.split(/\s+/).slice(1)].join(' ')) && (p.args.split(/\s+/)[0] ?? '').split('/').pop() === 'hexa') return true
+      at = p.ppid
+    }
+    return false
+  }
+  const procs: Proc[] = []
+  for (const r of rows) {
+    const argv0 = r.args.split(/\s+/)[0] ?? ''
     if (argv0.split('/').pop() !== 'hexa') continue
-    const shown = ['hexa', ...args.split(/\s+/).slice(1)].join(' ')
+    const shown = ['hexa', ...r.args.split(/\s+/).slice(1)].join(' ')
     // hexa's own hooks run on every tool call and end in a moment: not work in flight.
     if (OWN.has(shown) || /^hexa (hook|spec show|spec accept|adr accept)\b/.test(shown)) continue
-    procs.push({ pid: Number(m[1]), secs: Number(m[2]), args: shown })
+    procs.push(underSupervisor(r.pid) ? { pid: r.pid, secs: r.secs, args: shown, supervisor: true } : { pid: r.pid, secs: r.secs, args: shown })
   }
   return procs
 }
@@ -706,7 +725,7 @@ async function gather($: J): Promise<Snapshot> {
     run($, ['hexa', 'status', '--json']),
     run($, ['hexa', 'adr', 'board']),
     run($, ['git', '--no-optional-locks', 'worktree', 'list', '--porcelain']),
-    run($, ['ps', '-eo', 'pid=,etimes=,args=']),
+    run($, ['ps', '-eo', 'pid=,ppid=,etimes=,args=']),
     run($, ['hexa', 'adr', 'features']),
     run($, ['hexa', 'finish', '--json']),
   ])
@@ -1108,7 +1127,8 @@ export function blockedReason(argv: readonly string[], s: Snapshot | null, refus
   const full = argv[0] === 'hexa' ? [...argv] : ['hexa', ...argv]
   const cmd = joinArgs(full)
   if (s?.loop && !s.loopIsPrevious && cmd === 'hexa loop stage done') {
-    const open = s.loop.checklist.filter(c => c.status !== 'done')
+    // The close-out steps are what `stage done` itself carries out: they never block it.
+    const open = s.loop.checklist.filter(c => c.status !== 'done' && !c.closeout)
     if (open.length)
       return `${open.length} checklist step${open.length === 1 ? ' is' : 's are'} not done (first: ${open[0]?.title})`
   }
@@ -1611,7 +1631,8 @@ export function blockers(s: Snapshot): Blocker[] {
 }
 
 export function guide(s: Snapshot, blocked: string | null = null): Guide {
-  const busy = s.procs[0]?.args.replace(/^.*?\bhexa /, 'hexa ')
+  // The supervisor's jobs run in its own worktree: they cannot collide with work here.
+  const busy = s.procs.find(p => !p.supervisor && !/^hexa supervise serve\b/.test(p.args))?.args.replace(/^.*?\bhexa /, 'hexa ')
   const treeError = s.tree?.findings.find(f => f.tone === 'error')
   const w = s.work
   const steps: GuideStep[] = []
@@ -2370,7 +2391,7 @@ export const register: Register = on => {
                   <Text color="suggestion">● </Text>
                   <Text bold>{verb}</Text>
                   {` ${rest.join(' ')}`}
-                  <Text dimColor>{`  for ${ago(p.secs)}`}</Text>
+                  <Text dimColor>{`  for ${ago(p.secs)}${p.supervisor ? ' · the supervisor, in its own worktree' : ''}`}</Text>
                 </Text>
               )
             })}
