@@ -1529,7 +1529,10 @@ fn report_seals(root: &Path, id: &str, raw: &Value, also: &[String], ci: bool) -
     fatal
 }
 
-pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, local: bool) -> anyhow::Result<()> {
+pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, local: bool, built: bool) -> anyhow::Result<()> {
+    if built && adr.is_none() {
+        anyhow::bail!("--built records one ADR as built: name it");
+    }
     let root = std::env::current_dir()?;
     println!("{} each scenario's sealed test, run alone", "\u{2b21} spec verify".cyan().bold());
     let adrs = match adr {
@@ -1730,6 +1733,28 @@ pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, loc
         anyhow::bail!(
             "spec verification proved nothing: 0 passed and {pending} pending. Generate the tests (`hexa spec tests <ADR> --crate <dir>`) before using this as a gate"
         );
+    }
+    if built {
+        // Every scenario passed here and none waits: that is the evidence.
+        if pending > 0 || unproven > 0 || passed == 0 {
+            anyhow::bail!("not recorded as built: {pending} pending and {unproven} not proven here; every scenario must pass");
+        }
+        let a = &adrs[0];
+        let head = std::process::Command::new("git")
+            .args(["rev-parse", "--short", "HEAD"])
+            .current_dir(&root)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let text = std::fs::read_to_string(&a.path)?;
+        let line = format!(
+            "**Built:** on {} at `{head}`: `hexa spec verify {} --built` gave {passed} passed, 0 failed, 0 pending.",
+            chrono::Local::now().format("%Y-%m-%d"),
+            a.id
+        );
+        std::fs::write(&a.path, super::supervise::insert_built_line(&text, &line))?;
+        println!("  \u{2713} {} recorded as built: commit {}", a.id, a.path.strip_prefix(&root).unwrap_or(&a.path).display());
     }
     Ok(())
 }

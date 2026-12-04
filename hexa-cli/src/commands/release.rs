@@ -141,6 +141,24 @@ fn board(root: &Path) -> Option<std::collections::HashMap<String, (String, u64, 
     )
 }
 
+/// The crate a test file is in, relative to `root`: the nearest directory
+/// above it with a Cargo.toml that is a package. `.` for the root package.
+fn crate_dir(root: &Path, file: &str) -> Option<String> {
+    let mut dir = Path::new(file).parent();
+    loop {
+        let d = dir.unwrap_or(Path::new(""));
+        let toml = std::fs::read_to_string(root.join(d).join("Cargo.toml")).unwrap_or_default();
+        if toml.contains("[package]") {
+            let s = d.to_string_lossy().to_string();
+            return Some(if s.is_empty() { ".".into() } else { s });
+        }
+        dir = d.parent();
+        if d.as_os_str().is_empty() {
+            return None;
+        }
+    }
+}
+
 /// What an ADR not Completed still lacks, and the command for the first of it.
 fn missing(root: &Path, a: &AdrFile, board: Option<&std::collections::HashMap<String, (String, u64, u64)>>) -> (Vec<String>, String) {
     let id = &a.id;
@@ -163,19 +181,38 @@ fn missing(root: &Path, a: &AdrFile, board: Option<&std::collections::HashMap<St
                 miss.push(format!("spec {}", e.split(':').next().unwrap_or("not accepted")));
                 next.get_or_insert(format!("hexa spec accept {id}"));
             }
-            let pending = spec.specs.iter().filter(|s| s.test.is_none()).count();
-            if pending > 0 {
-                miss.push(format!("{pending} of {} scenarios have no test", spec.specs.len()));
-                // Once some are sealed, `spec tests` would regenerate that file
-                // (a new seal): the rest are written apart, and verify lists them.
-                let some_bound = spec.specs.iter().any(|s| s.test.is_some());
-                next.get_or_insert(if some_bound { format!("hexa spec verify {id}") } else { format!("hexa spec tests {id} --crate <crate>") });
+            let pending: Vec<&str> = spec.specs.iter().filter(|s| s.test.is_none()).map(|s| s.id.as_str()).collect();
+            if !pending.is_empty() {
+                miss.push(format!("{} of {} scenarios have no test", pending.len(), spec.specs.len()));
+                // The pending ones are written apart (`--only`, a new file), so
+                // a sealed file is never regenerated. hexa writes Rust tests
+                // only: for any other, the person or agent writes them.
+                let files: Vec<&str> = spec.specs.iter().filter_map(|s| s.test.as_deref()).filter_map(|t| t.split("::").next()).collect();
+                let rust = files.iter().all(|f| f.ends_with(".rs"));
+                let krate = files.first().and_then(|f| crate_dir(root, f)).or_else(|| (files.is_empty()).then(|| crate_dir(root, "x")).flatten());
+                match (rust, krate) {
+                    (true, Some(k)) => {
+                        next.get_or_insert(format!("hexa spec tests {id} --crate {k} --only {}", pending.join(",")));
+                    }
+                    _ => {
+                        miss.push(format!(
+                            "write a failing test for {} beside {}, commit it with `hexa do gate --expect-red`, bind it with `hexa spec red {id} <commit> --test <scenario>=<file>::<name>`",
+                            pending.join(", "),
+                            files.first().map(|f| f.rsplit_once('/').map(|(d, _)| d).unwrap_or(".")).unwrap_or("its tests")
+                        ));
+                        next.get_or_insert(String::new());
+                    }
+                }
             }
         }
     }
     match board.and_then(|b| b.get(id)) {
         None if board.is_none() => miss.push("the board could not be read (`hexa adr board`)".into()),
-        Some((state, done, total)) if state != "built" => miss.push(format!("built {done} of {total}")),
+        Some((state, done, total)) if state != "built" => {
+            miss.push(format!("built {done} of {total}"));
+            // Every scenario has its test: a full pass writes the Built line.
+            next.get_or_insert(format!("hexa spec verify {id} --built"));
+        }
         _ => {}
     }
     let next = next.unwrap_or_else(|| format!("hexa spec verify {id}"));
@@ -319,7 +356,11 @@ fn print_scope(s: &ReleaseScope, r: &Read, open: bool) {
     for o in &s.open {
         println!("  ○ {}  {}", o.adr, o.title);
         println!("      missing: {}", o.missing.join("; "));
-        println!("      next: {}", o.command);
+        if o.command.is_empty() {
+            println!("      next: by hand, as missing says");
+        } else {
+            println!("      next: {}", o.command);
+        }
     }
     for id in &s.deferred {
         let to = r.scoped.iter().find(|a| &a.id == id).and_then(|a| a.release).map(|v| v.to_string()).unwrap_or_else(|| "unscheduled".into());
@@ -412,7 +453,9 @@ pub fn run(action: ReleaseAction) -> anyhow::Result<()> {
             eprintln!("✗ release {v}: {} open of {}", s.open.len(), s.open.len() + s.done.len());
             for o in &s.open {
                 eprintln!("  ○ {}  {}: {}", o.adr, o.title, o.missing.join("; "));
-                eprintln!("      close: {}", o.command);
+                if !o.command.is_empty() {
+                    eprintln!("      close: {}", o.command);
+                }
                 eprintln!("      or defer: hexa release defer {} {} --reason \"<why>\"", o.adr, next_after(&v));
             }
             std::process::exit(1);

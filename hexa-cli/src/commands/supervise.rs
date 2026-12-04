@@ -1464,7 +1464,7 @@ fn on_branch(
     Ok(said)
 }
 
-fn insert_built_line(text: &str, line: &str) -> String {
+pub(crate) fn insert_built_line(text: &str, line: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut put = false;
     let mut in_header = false;
