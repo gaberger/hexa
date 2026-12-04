@@ -343,6 +343,10 @@ async fn session_start(project_dir: &Path) -> Result<()> {
     for line in crate::commands::provenance::session_lines(project_dir).await {
         println!("{} {}", "\u{26a0}".yellow(), line);
     }
+    // The pane is read in place from ~/.hexa/claude-mods: keep it this binary's.
+    if let Some(line) = crate::commands::claude_mods::refresh_mods() {
+        println!("{} {}", "\u{21bb}".cyan(), line);
+    }
 
     let project_json = project_dir.join(".hexa/project.json");
 

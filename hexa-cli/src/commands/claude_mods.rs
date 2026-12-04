@@ -63,6 +63,36 @@ pub fn install_mods(dry_run: bool) {
     println!();
 }
 
+/// Session start's refresh (gap `stale-claude-mods`): Claude Code reads each
+/// mod in place from `~/.hexa/claude-mods`, so a binary rebuilt or updated
+/// since setup left the pane showing the old copy, and nothing said so.
+/// Rewrites the files that differ from this binary's, and returns the line
+/// to print when it changed any. A machine that never ran setup is left alone.
+pub fn refresh_mods() -> Option<String> {
+    if std::env::var_os(OPT_OUT).is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    refresh_in(&mods_dir(home()?))
+}
+
+fn refresh_in(dir: &std::path::Path) -> Option<String> {
+    if !dir.join(".claude-plugin/marketplace.json").is_file() {
+        return None;
+    }
+    match crate::assets::Assets::extract_owned("claude-mods/", dir) {
+        Ok(written) if written.is_empty() => None,
+        Ok(written) => Some(format!(
+            "hexa's Claude Code mods updated to this binary's ({} file(s) in {}): run /reload-plugins to load them",
+            written.len(),
+            dir.display()
+        )),
+        Err(e) => Some(format!(
+            "hexa's Claude Code mods not refreshed in {}: {e}",
+            dir.display()
+        )),
+    }
+}
+
 /// The home directory. A `HOME` set to empty means none: `dirs` would fall
 /// back to the password database and write somewhere the caller ruled out.
 fn home() -> Option<PathBuf> {
@@ -98,4 +128,43 @@ fn print_step(step: &Step, outcome: &Result<(), String>) {
 
 fn warn(line: &str) {
     println!("{}", format!("⚠ {line}").yellow());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PANEL: &str = "hexa-panel/hooks/register.tsx";
+
+    fn embedded(rel: &str) -> Vec<u8> {
+        crate::assets::Assets::get(&format!("claude-mods/{rel}"))
+            .unwrap()
+            .data
+            .to_vec()
+    }
+
+    #[test]
+    fn a_stale_installed_panel_is_rewritten_once_and_said() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::assets::Assets::extract_owned("claude-mods/", dir.path()).unwrap();
+        std::fs::write(dir.path().join(PANEL), "// the old panel").unwrap();
+        let line = refresh_in(dir.path()).expect("a stale panel is reported");
+        assert!(line.contains("/reload-plugins"), "{line}");
+        assert_eq!(
+            std::fs::read(dir.path().join(PANEL)).unwrap(),
+            embedded(PANEL)
+        );
+        assert_eq!(
+            refresh_in(dir.path()),
+            None,
+            "a current copy is left alone, silently"
+        );
+    }
+
+    #[test]
+    fn a_machine_without_the_mods_is_not_given_them() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(refresh_in(dir.path()), None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 }
