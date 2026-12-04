@@ -9,6 +9,9 @@
   "adr": "ADR-2612040806",
   "description": "The hexa panel's Overview shows only what ships next, what needs the person and what is running; one next step, no runnable placeholder, needs grouped by cause.",
   "feature": "Panel Overview",
+  "sealed": {
+    "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx": "9f262f1d98e987e4f52468388ad55762a20faab3c003c7aed11e55156123aac6"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +21,8 @@
       "given": "A snapshot with an open release, one ask, a running hexa process and a supervisor",
       "id": "S01",
       "kind": "example",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S01 overview is three blocks, in order",
       "then": "Its section titles are exactly Ships next, Needs you, Running, in that order",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -29,6 +34,8 @@
       "given": "A snapshot with a loop, two agents, worktrees, a dirty tree and an ADR board",
       "id": "S02",
       "kind": "negative",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S02 overview carries none of the moved sections",
       "then": "No section titled Loop, Agents, Supervisor, CI, Working tree, Worktrees, Decisions (ADRs) or Next step is rendered on Overview",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -40,6 +47,8 @@
       "given": "A snapshot whose release status names no release, with 11 unscheduled ADRs",
       "id": "S03",
       "kind": "example",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S03 no release scoped says so",
       "then": "Ships next is one line saying no ADR names a release, with the count 11 and a button to where ADRs are scoped",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -51,6 +60,8 @@
       "given": "Any snapshot, with any mix of release, asks, supervisor items, processes and loop",
       "id": "S04",
       "kind": "property",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S04 overview is always the three blocks",
       "then": "Its section titles are a prefix-free ordered subset of Ships next, Needs you, Running, never anything else",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -73,6 +84,8 @@
       "given": "A snapshot whose `hexa status` next differs from the step `guide()` picks",
       "id": "S06",
       "kind": "negative",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S06 there is no second next step",
       "then": "Exactly one next-step card is rendered on Overview, and it is `guide()`'s",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -84,6 +97,8 @@
       "given": "A snapshot where `guide()` returns a step with who `you`",
       "id": "S07",
       "kind": "example",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S07 the person's step sits under Needs you",
       "then": "The next-step card is inside Needs you, not inside Running",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -95,6 +110,8 @@
       "given": "A snapshot where `guide()` returns a step with who `agent`",
       "id": "S08",
       "kind": "example",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S08 the agent's step sits under Running",
       "then": "The next-step card is inside Running, with its Ask Claude action",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -106,6 +123,8 @@
       "given": "Any snapshot",
       "id": "S09",
       "kind": "property",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S09 guide() gives one step for any snapshot",
       "then": "It returns at most one now-step, and when the spec is sealed with 0 pending it is never Seal failing tests",
       "when": "`guide()` computes the next step"
     },
@@ -117,6 +136,8 @@
       "given": "The command `hexa spec tests ADR-2612031602 --crate <crate dir>`",
       "id": "S10",
       "kind": "example",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S10 a placeholder command is not runnable",
       "then": "It returns false",
       "when": "`runnable` is called on it"
     },
@@ -128,6 +149,8 @@
       "given": "The command `hexa spec verify ADR-2612031602`",
       "id": "S11",
       "kind": "negative",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S11 a plain command stays runnable",
       "then": "It returns true",
       "when": "`runnable` is called on it"
     },
@@ -139,6 +162,8 @@
       "given": "A snapshot whose next step's command contains `<crate dir>`",
       "id": "S12",
       "kind": "example",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S12 a placeholder step is offered to Claude, not run",
       "then": "The card shows the command as text with an Ask Claude action that names the command, and no Run or Copy button for it",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
@@ -150,6 +175,8 @@
       "given": "Any snapshot whose commands may contain `<...>` placeholders",
       "id": "S13",
       "kind": "property",
+      "red": "8c8c02e",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx::S13 no overview action runs a placeholder",
       "then": "No Run or Copy action on Overview carries a command for which `runnable` is false",
       "when": "`hexa-cli/assets/claude-mods/hexa-panel/hooks/register.tsx` renders the Overview tab for that snapshot"
     },
