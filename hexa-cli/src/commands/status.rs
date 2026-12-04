@@ -68,8 +68,20 @@ pub async fn run_text() -> anyhow::Result<()> {
     emit(&StatusArgs::default(), false)
 }
 
+/// The project a directory belongs to: the nearest directory at or above it
+/// holding `.hexa/project.json`, else the git work tree's top, else the
+/// directory itself. Run from `crates/x/src`, status still names the project
+/// whose `docs/adrs` and `.hexa/` the panel and the loop read.
+fn project_root(dir: &Path) -> std::path::PathBuf {
+    dir.ancestors()
+        .find(|d| d.join(".hexa").join("project.json").is_file())
+        .map(Path::to_path_buf)
+        .or_else(|| git(dir, &["rev-parse", "--show-toplevel"]).ok().map(|t| std::path::PathBuf::from(t.trim())))
+        .unwrap_or_else(|| dir.to_path_buf())
+}
+
 fn emit(args: &StatusArgs, as_json: bool) -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
+    let cwd = project_root(&std::env::current_dir()?);
     let mut report = gather(&cwd, args.remote, args.all);
     // The open release, counted (ADR-2612031602 §7).
     let root = git(&cwd, &["rev-parse", "--show-toplevel"]).map(std::path::PathBuf::from).unwrap_or_else(|_| cwd.clone());
