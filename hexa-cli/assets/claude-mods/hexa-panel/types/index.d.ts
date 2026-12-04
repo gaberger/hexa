@@ -110,6 +110,8 @@ export type Snapshot = {
   asks?: Ask[]
   /** The release target (`hexa release status --json`, ADR-2612031602); null when none is open. */
   release?: Release | null
+  /** With no release open: how many unbuilt ADRs are in no release (null: release status gave nothing). */
+  unscheduled?: number | null
 }
 
 /** One ADR in a release, open or not. */
@@ -200,8 +202,10 @@ export type GuideAction =
   | { kind: 'open'; label: string; doc: 'adr' | 'spec'; id: string }
   | { kind: 'tab'; label: string; tab: Tab }
   | { kind: 'copy'; label: string; cmd: string }
-  /** Work Claude does from a request in words: no single command does it. */
-  | { kind: 'ask'; label: string; text: string }
+  /** Work Claude does from a request in words: no single command does it.
+   *  `cmd`: the command it stands for, shown as text, when that command holds a
+   *  placeholder and so is never offered to run or copy (ADR-2612040806 §3). */
+  | { kind: 'ask'; label: string; text: string; cmd?: string }
 
 /** Where the work stands and the one thing to do now, in plain words. */
 /** One thing hexa says is open, with whose it is and what deals with it. */
@@ -232,7 +236,8 @@ export type TreeReport = {
   findings: TreeFinding[]
 }
 
-export type Tab = 'overview' | 'run' | 'inbox' | 'features' | 'finish'
+/** The tabs, in their order and keyboard keys 1-6 (ADR-2612040806 §5). */
+export type Tab = 'overview' | 'work' | 'run' | 'inbox' | 'features' | 'finish'
 
 export type FeatureFilter = 'open' | 'all' | 'proposed' | 'accepted' | 'completed'
 

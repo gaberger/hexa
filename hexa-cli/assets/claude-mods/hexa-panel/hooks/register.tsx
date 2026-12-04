@@ -357,6 +357,11 @@ export function parseRelease(j: J): Release | null {
   }
 }
 
+/** How many unbuilt ADRs `hexa release status --json` says are in no release; null when it gave nothing. */
+export function unscheduledCount(j: J): number | null {
+  return j && typeof j === 'object' && Array.isArray(j.unscheduled_adrs) ? j.unscheduled_adrs.length : null
+}
+
 /** What Claude is told when the person answers an ask: the answer, and the command it chose, to run. */
 export function answerText(a: Ask, o: AskOption): string {
   const said = `My answer to "${a.question}": ${o.label}.`
@@ -785,7 +790,9 @@ async function gather($: J): Promise<Snapshot> {
   const askR = await run($, ['hexa', 'ask', 'list', '--json'])
   const asks = askR?.exitCode === 0 ? parseAsks(json(askR)) : []
   const relR = await run($, ['hexa', 'release', 'status', '--json'])
-  const release = relR?.exitCode === 0 ? parseRelease(json(relR)) : null
+  const relJ = relR?.exitCode === 0 ? json(relR) : null
+  const release = parseRelease(relJ)
+  const unscheduled = unscheduledCount(relJ)
   const verR = await run($, ['hexa', '--version'])
   const hexa = verR?.exitCode === 0 ? parseVersion(verR.stdout) : null
 
@@ -799,6 +806,7 @@ async function gather($: J): Promise<Snapshot> {
     hexa,
     asks,
     release,
+    unscheduled,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
@@ -1387,12 +1395,40 @@ export function svAction(x: { adr: string; why: string; next: string }): { kind:
  *  `--crate <dir>`: run as it stands, its words reach hexa as `'<dir>'`, or
  *  split as `'<crate' 'dir>'`. Such a command is never run; Claude fills it in. */
 export function hasPlaceholder(argv: string[]): boolean {
-  return /<[^<>]+>/.test(argv.join(' ')) || argv.some(a => a.startsWith('<') || a.endsWith('>'))
+  return !runnable(argv.join(' ')) || argv.some(a => a.startsWith('<') || a.endsWith('>'))
+}
+
+/**
+ * Whether a command can be offered to run or copy as it stands: false when it
+ * holds a `<placeholder>` such as `<crate dir>` (ADR-2612040806 §3). guide() and
+ * every Overview action go through this one check.
+ */
+export function runnable(cmd: string): boolean {
+  return !/<[^>]+>/.test(cmd)
 }
 
 /** What Claude is asked when a suggested command holds a placeholder. */
 export function fillInText(argv: string[]): string {
-  return `hexa suggests \`${joinArgs(argv)}\`, which has a placeholder to fill in. Work out the right value from this project, run it, and tell me what it did.`
+  return fillInCmd(joinArgs(argv))
+}
+
+/** The same, for a command as hexa wrote it, placeholder and all. */
+export function fillInCmd(cmd: string): string {
+  return `hexa suggests \`${cmd}\`, which has a placeholder to fill in. Work out the right value from this project, run it, and tell me what it did.`
+}
+
+/** A guide action for a command: run or copy when it is runnable, else Claude is asked to fill it in. */
+function cmdAction(kind: 'run' | 'copy', label: string, cmd: string): GuideAction {
+  if (!runnable(cmd)) return { kind: 'ask', label: 'Ask Claude to fill it in', text: fillInCmd(cmd), cmd }
+  return kind === 'run' ? { kind: 'run', label, argv: splitArgs(cmd) } : { kind: 'copy', label, cmd }
+}
+
+/** Any run or copy action left holding a placeholder becomes Claude's to fill in. */
+function safeAction(a: GuideAction | null): GuideAction | null {
+  if (!a) return a
+  if (a.kind === 'run' && hasPlaceholder(a.argv)) return { kind: 'ask', label: 'Ask Claude to fill it in', text: fillInText(a.argv), cmd: a.argv.join(' ') }
+  if (a.kind === 'copy' && !runnable(a.cmd)) return { kind: 'ask', label: 'Ask Claude to fill it in', text: fillInCmd(a.cmd), cmd: a.cmd }
+  return a
 }
 
 /** The person answers an ask: hexa records it, and Claude is told, to carry it out. */
@@ -1736,7 +1772,7 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
                   who: 'agent' as const,
                   action: krate
                     ? { kind: 'run' as const, label: 'Generate the tests', argv: ['hexa', 'spec', 'tests', w.adr, '--crate', krate] }
-                    : { kind: 'copy' as const, label: 'Copy the command', cmd: `hexa spec tests ${w.adr} --crate <crate>` },
+                    : cmdAction('copy', 'Copy the command', `hexa spec tests ${w.adr} --crate <crate>`),
                 }
               })(),
       },
@@ -1773,11 +1809,15 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
     }
   }
 
+  // hexa status's next is one input: it never asks to seal a spec that is sealed with
+  // nothing pending, whatever it says (ADR-2612040806 §2).
+  const sealedNext = !!w && w.spec === 'sealed' && !w.pending && /^hexa\s+spec\s+tests\b/.test(s.next?.command ?? '')
+
   // What stands in the way comes before the pipeline's next step.
   if (treeError)
     now = {
       text: 'Sort out the working tree first.',
-      why: `${treeError.text}. Every step that commits would trip on it. The Working tree section below has the commands.`,
+      why: `${treeError.text}. Every step that commits would trip on it. The Working tree section on the Work tab has the commands.`,
       who: 'you',
       action: null,
     }
@@ -1822,9 +1862,9 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
             who: chores.length ? 'agent' : 'you',
             action: null,
           }
-      return { title: guideTitle(s), steps, blockers: bs, now }
-    } else if (s.next?.command)
-      now = { text: plainNext(s.next.text), why: 'hexa status picks this as the next step.', who: 'agent', action: { kind: 'run', label: 'Run it', argv: splitArgs(s.next.command) } }
+      return { title: guideTitle(s), steps, blockers: bs.map(safeBlocker), now: { ...now!, action: safeAction(now!.action) } }
+    } else if (s.next?.command && !sealedNext)
+      now = { text: plainNext(s.next.text), why: 'hexa status picks this as the next step.', who: 'agent', action: cmdAction('run', 'Run it', s.next.command) }
     else
       now = {
         text: 'Nothing is in flight.',
@@ -1833,7 +1873,12 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
         action: null,
       }
   }
-  return { title: guideTitle(s), steps, blockers: [], now }
+  return { title: guideTitle(s), steps, blockers: [], now: { ...now!, action: safeAction(now!.action) } }
+}
+
+/** A blocker whose actions hold no placeholder to run or copy. */
+function safeBlocker(b: Blocker): Blocker {
+  return { ...b, action: safeAction(b.action), ...(b.more ? { more: b.more.map(m => safeAction(m)!) } : {}) }
 }
 
 function guideTitle(s: Snapshot): string {
@@ -1976,7 +2021,7 @@ export const register: Register = on => {
     await $.ui.open({ id: PANE, title: TITLE, focus: true } as J)
     if (!here.isHexa) return { text: `${here.cwd || 'This folder'} is not a hexa project; the pane says how to start one.` }
     await Promise.all([refresh($), loadCatalog($)])
-    return { text: 'hexa pane opened with the keyboard: 1–4 switch tabs, Esc returns to the prompt.' }
+    return { text: 'hexa pane opened with the keyboard: 1–6 switch tabs, Esc returns to the prompt.' }
   })
 
   // A shell command can change everything the pane shows: refresh after it.
@@ -2021,13 +2066,16 @@ export const register: Register = on => {
 
     // A button that runs one command, or, when hexa would refuse it now, the reason in its place.
     const nowMs = now * 1000
-    // The guide, once per draw; the Next step card is left out when the guide already offers that command.
+    // The guide, once per draw: the one next step (ADR-2612040806 §2).
     const topGuide = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
-    const guideOffersNext =
-      !!s.next?.command && topGuide.now.action?.kind === 'run' && joinArgs(topGuide.now.action.argv) === joinArgs(splitArgs(s.next.command))
     const RunAction = (p: { k: string; label: string; argv: string[]; hotkey?: string; variant?: 'primary' | 'secondary'; plain?: boolean; dimColor?: boolean; inClaude?: boolean }) => {
       if (hasPlaceholder(p.argv)) {
-        return <Button key={p.k} label={`${p.label} (ask Claude)`} hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => askClaudeText($, fillInText(p.argv))} />
+        return (
+          <Box flexDirection="row" gap={1}>
+            <Button key={p.k} label="Ask Claude to fill it in" hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => askClaudeText($, fillInText(p.argv))} />
+            <Text dimColor wrap="truncate-end">{p.argv.join(' ')}</Text>
+          </Box>
+        )
       }
       const why = blockedReason(p.argv, s, rn.refusals ?? [], nowMs)
       return why ? (
@@ -2040,10 +2088,11 @@ export const register: Register = on => {
     // ── the tab bar, always on top
     const tabs: { id: Tab; label: string; key: string }[] = [
       { id: 'overview', label: 'Overview', key: '1' },
-      { id: 'run', label: rn.running ? 'Run ●' : 'Run', key: '2' },
-      { id: 'inbox', label: `Inbox${waiting ? ` (${waiting} for you)` : unread ? ' · updates' : ''}`, key: '3' },
-      { id: 'features', label: 'Features', key: '4' },
-      { id: 'finish', label: `To finish${s.finish.length ? ` (${s.finish.length})` : ''}`, key: '5' },
+      { id: 'work', label: 'Work', key: '2' },
+      { id: 'run', label: rn.running ? 'Run ●' : 'Run', key: '3' },
+      { id: 'inbox', label: `Inbox${waiting ? ` (${waiting} for you)` : unread ? ' · updates' : ''}`, key: '4' },
+      { id: 'features', label: 'Features', key: '5' },
+      { id: 'finish', label: `To finish${s.finish.length ? ` (${s.finish.length})` : ''}`, key: '6' },
     ]
     const tabBar = (
       <Box flexDirection="column">
@@ -2068,7 +2117,7 @@ export const register: Register = on => {
         <Text dimColor>{rule}</Text>
         {s.project ? <Text dimColor wrap="truncate-start">{`in ${homePath(s.project)}`}</Text> : null}
         <Text dimColor wrap="truncate-end">
-          {`${s.hexa ? `hexa ${s.hexa.version}${s.hexa.commit ? ` @ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''}` : ''} · ` : ''}updated ${ago(fresh)} ago · ctrl+x tab: use the pane · 1–5: tabs · Esc: prompt`}
+          {`${s.hexa ? `hexa ${s.hexa.version}${s.hexa.commit ? ` @ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''}` : ''} · ` : ''}updated ${ago(fresh)} ago · ctrl+x tab: use the pane · 1–6: tabs · Esc: prompt`}
         </Text>
       </Box>
     )
@@ -2135,7 +2184,7 @@ export const register: Register = on => {
                     <Box flexDirection="column" marginTop={1}>
                       <Text dimColor>or press a reason:</Text>
                       {(d.kind === 'amend' ? AMEND_REASONS : REASONS).map((reason, i) => (
-                        <Button key={`reason-${i}`} label={reason} hotkey={String(i + 6)} plain onPress={() => askAccept($, d, reason)} />
+                        <Button key={`reason-${i}`} label={reason} hotkey={String(i + 7)} plain onPress={() => askAccept($, d, reason)} />
                       ))}
                     </Box>
                   )}
@@ -2185,19 +2234,122 @@ export const register: Register = on => {
       )
     }
 
-    // ── overview
+    // ── overview: what ships next, what needs you, what is running, and nothing else (ADR-2612040806 §1)
     const g = s.git
-    const overview = () => {
-      const l = s.loop
-      const done = l ? l.checklist.filter(c => c.status === 'done') : []
-      const open = l ? l.checklist.filter(c => c.status !== 'done') : []
-      const stageAt = l ? STAGES.indexOf(l.stage as (typeof STAGES)[number]) : -1
-      const b = s.board
-      const agentCount = s.subagents.length + s.tasks.length
-      const asks = s.asks ?? []
-      return (
-        <Box flexDirection="column">
-          {s.release && (() => {
+    const l = s.loop
+    const b = s.board
+    const asks = s.asks ?? []
+    const guideCard = (
+      <Box flexDirection="column">
+        {(() => {
+          const gd = topGuide
+          const n = gd.now
+          const WHO = { you: 'your step', agent: 'an agent\'s step: ask Claude', hexa: 'hexa is on it' } as const
+          const a = n.action
+          return (
+            <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={n.who === 'you' ? 'permission' : 'suggestion'} paddingX={1}>
+              <Text bold wrap="truncate-end">{gd.title}</Text>
+              {gd.steps.length > 0 && (
+                <Text wrap="wrap">
+                  {gd.steps.map((st, i) => (
+                    <Text
+                      color={st.state === 'done' ? 'success' : st.state === 'now' ? (st.who === 'you' ? 'permission' : 'suggestion') : undefined}
+                      dimColor={st.state === 'todo'}
+                      bold={st.state === 'now'}
+                    >
+                      {`${i ? ' → ' : ''}${st.state === 'done' ? '✓' : st.state === 'now' ? '▶' : '○'} ${st.label}`}
+                    </Text>
+                  ))}
+                </Text>
+              )}
+              <Box flexDirection="row" gap={1} marginTop={gd.steps.length ? 1 : 0}>
+                <Text bold color={n.who === 'you' ? 'permission' : 'suggestion'}>{`Now (${WHO[n.who]}):`}</Text>
+                <Text bold wrap="wrap">{n.text}</Text>
+              </Box>
+              <Text dimColor wrap="wrap">{n.why}</Text>
+              {gd.blockers.length > 0 && (
+                <Box flexDirection="column" marginTop={1}>
+                  {gd.blockers.map((b, i) => {
+                    const group = b.who === 'you' ? (b.optional ? 'Yours, optional' : 'Yours') : b.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s'
+                    const prev = gd.blockers[i - 1]
+                    const prevGroup = prev && (prev.who === 'you' ? (prev.optional ? 'Yours, optional' : 'Yours') : prev.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s')
+                    return (
+                      <Box flexDirection="column">
+                        {group !== prevGroup && (
+                          <Box marginTop={i ? 1 : 0}>
+                            <Text bold color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'}>{group}</Text>
+                          </Box>
+                        )}
+                        <Text wrap="wrap" dimColor={b.who === 'other'}>{`• ${b.text}`}</Text>
+                        <Text dimColor wrap="wrap">{`  ${b.why}`}</Text>
+                        {b.action && b.action !== a && (
+                          <Box flexDirection="row" gap={1} marginLeft={2}>
+                            {b.action.kind === 'run' ? (
+                              <RunAction k={`blk-${i}`} label={b.action.label} plain argv={b.action.argv} />
+                            ) : b.action.kind === 'copy' ? (
+                              <Box flexDirection="row" gap={1}>
+                                <Button key={`blk-ask-${i}`} label="ask Claude" plain onPress={() => askClaude($, splitArgs((b.action as { cmd: string }).cmd))} />
+                                <Button key={`blk-${i}`} label={b.action.label} plain dimColor onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
+                              </Box>
+                            ) : null}
+                            <Text dimColor wrap="truncate-end">{b.action.kind === 'run' ? joinArgs(b.action.argv) : b.action.kind === 'copy' ? b.action.cmd : ''}</Text>
+                          </Box>
+                        )}
+                        {(b.more ?? []).map((m, j) =>
+                          m.kind === 'run' ? (
+                            <Box flexDirection="row" gap={1} marginLeft={2}>
+                              <RunAction k={`blk-${i}-more-${j}`} label={m.label} plain argv={m.argv} />
+                              <Text dimColor wrap="truncate-end">{joinArgs(m.argv)}</Text>
+                            </Box>
+                          ) : null,
+                        )}
+                      </Box>
+                    )
+                  })}
+                </Box>
+              )}
+              {a && (
+                <Box flexDirection="row" gap={1} marginTop={1}>
+                  {a.kind === 'run' ? (
+                    <RunAction k="guide-act" label={n.who === 'you' ? a.label : `Ask Claude: ${a.label}`} variant="primary" argv={a.argv} inClaude />
+                  ) : a.kind === 'open' ? (
+                    <Button key="guide-act" label={a.label} variant="primary" onPress={() => (a.doc === 'adr' ? openAdr($, a.id) : openSpec($, a.id))} />
+                  ) : a.kind === 'tab' ? (
+                    <Button key="guide-act" label={a.label} variant="primary" onPress={() => openTab($, a.tab)} />
+                  ) : a.kind === 'ask' ? (
+                    <Box flexDirection="row" gap={1}>
+                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => askClaudeText($, a.text)} />
+                      {a.cmd ? <Text dimColor wrap="truncate-end">{a.cmd}</Text> : null}
+                    </Box>
+                  ) : (
+                    <Box flexDirection="row" gap={1}>
+                      <Button key="guide-ask" label="Ask Claude to run it" variant="primary" onPress={() => askClaude($, splitArgs(a.cmd))} />
+                      <Button key="guide-act" label={a.label} plain dimColor onPress={(p: J) => copy($, a.cmd, p.surface)} />
+                      <Text dimColor wrap="truncate-end">{a.cmd}</Text>
+                    </Box>
+                  )}
+                  {a.kind === 'run' && <Text dimColor wrap="truncate-end">{joinArgs(a.argv)}</Text>}
+                </Box>
+              )}
+            </Box>
+          )
+        })()}
+      </Box>
+    )
+    // One next step, guide()'s (§2): the person's sits under Needs you, anyone else's under Running.
+    const cardIsYours = topGuide.now.who === 'you'
+    const sv = s.supervisor
+    const noRelease = (
+      <Box flexDirection="column">
+        <Text wrap="wrap">{s.unscheduled == null ? 'hexa release status gave nothing: no release is read.' : `No ADR names a release: ${s.unscheduled} unbuilt ADR${s.unscheduled === 1 ? ' is' : 's are'} in no release.`}</Text>
+        <Button key="rel-none-scope" label="See the ADRs in Features" plain dimColor onPress={() => openTab($, 'features')} />
+      </Box>
+    )
+    const overview = () => (
+      <Box flexDirection="column">
+        {s.error && <Text color="error">{s.error}</Text>}
+        <Section title="Ships next" about="the open release: what it holds, what each open ADR still misses, and its scope and defer buttons.">
+          {s.release ? (() => {
             const r = s.release
             const total = r.done.length + r.open.length
             const who = s.person || ''
@@ -2283,7 +2435,10 @@ export const register: Register = on => {
                   ))}
               </Box>
             )
-          })()}
+          })() : noRelease}
+        </Section>
+        <Section title="Needs you" about="what only you can do: questions put to you, your next step, and what the supervisor hands you.">
+          {!asks.length && !cardIsYours && !sv?.forYou.length && <Text dimColor>Nothing needs you.</Text>}
           {asks.length > 0 && (
             <Box flexDirection="column" borderStyle="round" borderColor="permission" paddingX={1} marginBottom={1}>
               <Text bold color="permission">{`Waiting on you (${asks.length})`}</Text>
@@ -2299,13 +2454,62 @@ export const register: Register = on => {
               ))}
             </Box>
           )}
-          <Text
-            bold
-            color={running ? 'suggestion' : waiting ? 'permission' : s.loopIsPrevious ? 'warning' : 'success'}
-            wrap="truncate-end"
-          >
-            {`${running ? '●' : '○'} ${headline(s)}`}
+          {cardIsYours && guideCard}
+          {sv && sv.forYou.length > 0 && (
+            <Box flexDirection="row" gap={1} marginTop={1}>
+              <Text color="permission">{`◆ the supervisor has ${sv.forYou.length} item${sv.forYou.length === 1 ? '' : 's'} for you`}</Text>
+              <Button key="ov-sv-work" label="See them on the Work tab" plain dimColor onPress={() => openTab($, 'work')} />
+            </Box>
+          )}
+        </Section>
+        <Section title="Running" about={"hexa commands executing on this machine this moment; empty between commands. The supervisor and CI, a line each."} note={running ? `${running}` : 'nothing'}>
+          {running === 0 && <Text dimColor>No hexa command is running.</Text>}
+          {s.procs.map(p => {
+            const [verb, ...rest] = p.args.replace(/^hexa /, '').split(' ')
+            return (
+              <Text wrap="truncate-end">
+                <Text color="suggestion">● </Text>
+                <Text bold>{verb}</Text>
+                {` ${rest.join(' ')}`}
+                <Text dimColor>{`  for ${ago(p.secs)}${p.supervisor ? ' · the supervisor, in its own worktree' : ''}`}</Text>
+              </Text>
+            )
+          })}
+          {s.runs.map(r => (
+            <Text wrap="truncate-end">
+              <Text color="suggestion">● </Text>
+              <Text bold>{r.verb}</Text>
+              {` ${r.target}`}
+              <Text dimColor>{`  for ${ago(r.ageSecs)}`}</Text>
+            </Text>
+          ))}
+          {!cardIsYours && guideCard}
+          <Text wrap="truncate-end" dimColor={!sv?.running}>
+            {!sv
+              ? 'supervisor: hexa supervise status gave nothing'
+              : sv.running
+                ? `supervisor: running · pass ${sv.pass}${sv.at ? ` · last pass ${ago(Math.max(0, now - Date.parse(sv.at) / 1000))} ago` : ''} · acted on ${sv.acted}${sv.spent != null ? ` · $${sv.spent.toFixed(2)} today` : ''}`
+                : 'supervisor: off'}
           </Text>
+          <Text wrap="truncate-end" color={s.ci?.state === 'failing' ? 'error' : undefined} dimColor={!s.ci || s.ci.state !== 'failing'}>
+            {!s.ci
+              ? 'CI: gh gave nothing'
+              : s.ci.state === 'none'
+                ? `CI: nothing ran on ${s.ci.sha}`
+                : `CI: ${s.ci.state} on ${s.ci.sha}${s.ci.runs.flatMap(r => r.failed).length ? ` · failed: ${s.ci.runs.flatMap(r => r.failed).join(', ')}` : ''}`}
+          </Text>
+        </Section>
+      </Box>
+    )
+
+    // ── work: what moved off the Overview (ADR-2612040806 §5)
+    const workTab = () => {
+      const done = l ? l.checklist.filter(c => c.status === 'done') : []
+      const open = l ? l.checklist.filter(c => c.status !== 'done') : []
+      const stageAt = l ? STAGES.indexOf(l.stage as (typeof STAGES)[number]) : -1
+      const agentCount = s.subagents.length + s.tasks.length
+      return (
+        <Box flexDirection="column">
           {g && (
             <Text wrap="truncate-end">
               <Text bold>{g.branch}</Text>
@@ -2321,128 +2525,12 @@ export const register: Register = on => {
               ) : null}
             </Text>
           )}
-          {s.error && <Text color="error">{s.error}</Text>}
-
-          {(() => {
-            const gd = topGuide
-            const n = gd.now
-            const WHO = { you: 'your step', agent: 'an agent\'s step: ask Claude', hexa: 'hexa is on it' } as const
-            const a = n.action
-            return (
-              <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={n.who === 'you' ? 'permission' : 'suggestion'} paddingX={1}>
-                <Text bold wrap="truncate-end">{gd.title}</Text>
-                {gd.steps.length > 0 && (
-                  <Text wrap="wrap">
-                    {gd.steps.map((st, i) => (
-                      <Text
-                        color={st.state === 'done' ? 'success' : st.state === 'now' ? (st.who === 'you' ? 'permission' : 'suggestion') : undefined}
-                        dimColor={st.state === 'todo'}
-                        bold={st.state === 'now'}
-                      >
-                        {`${i ? ' → ' : ''}${st.state === 'done' ? '✓' : st.state === 'now' ? '▶' : '○'} ${st.label}`}
-                      </Text>
-                    ))}
-                  </Text>
-                )}
-                <Box flexDirection="row" gap={1} marginTop={gd.steps.length ? 1 : 0}>
-                  <Text bold color={n.who === 'you' ? 'permission' : 'suggestion'}>{`Now (${WHO[n.who]}):`}</Text>
-                  <Text bold wrap="wrap">{n.text}</Text>
-                </Box>
-                <Text dimColor wrap="wrap">{n.why}</Text>
-                {gd.blockers.length > 0 && (
-                  <Box flexDirection="column" marginTop={1}>
-                    {gd.blockers.map((b, i) => {
-                      const group = b.who === 'you' ? (b.optional ? 'Yours, optional' : 'Yours') : b.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s'
-                      const prev = gd.blockers[i - 1]
-                      const prevGroup = prev && (prev.who === 'you' ? (prev.optional ? 'Yours, optional' : 'Yours') : prev.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s')
-                      return (
-                        <Box flexDirection="column">
-                          {group !== prevGroup && (
-                            <Box marginTop={i ? 1 : 0}>
-                              <Text bold color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'}>{group}</Text>
-                            </Box>
-                          )}
-                          <Text wrap="wrap" dimColor={b.who === 'other'}>{`• ${b.text}`}</Text>
-                          <Text dimColor wrap="wrap">{`  ${b.why}`}</Text>
-                          {b.action && b.action !== a && (
-                            <Box flexDirection="row" gap={1} marginLeft={2}>
-                              {b.action.kind === 'run' ? (
-                                <RunAction k={`blk-${i}`} label={b.action.label} plain argv={b.action.argv} />
-                              ) : b.action.kind === 'copy' ? (
-                                <Box flexDirection="row" gap={1}>
-                                  <Button key={`blk-ask-${i}`} label="ask Claude" plain onPress={() => askClaude($, splitArgs((b.action as { cmd: string }).cmd))} />
-                                  <Button key={`blk-${i}`} label={b.action.label} plain dimColor onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
-                                </Box>
-                              ) : null}
-                              <Text dimColor wrap="truncate-end">{b.action.kind === 'run' ? joinArgs(b.action.argv) : b.action.kind === 'copy' ? b.action.cmd : ''}</Text>
-                            </Box>
-                          )}
-                          {(b.more ?? []).map((m, j) =>
-                            m.kind === 'run' ? (
-                              <Box flexDirection="row" gap={1} marginLeft={2}>
-                                <RunAction k={`blk-${i}-more-${j}`} label={m.label} plain argv={m.argv} />
-                                <Text dimColor wrap="truncate-end">{joinArgs(m.argv)}</Text>
-                              </Box>
-                            ) : null,
-                          )}
-                        </Box>
-                      )
-                    })}
-                  </Box>
-                )}
-                {a && (
-                  <Box flexDirection="row" gap={1} marginTop={1}>
-                    {a.kind === 'run' ? (
-                      <RunAction k="guide-act" label={a.label} variant="primary" argv={a.argv} inClaude />
-                    ) : a.kind === 'open' ? (
-                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => (a.doc === 'adr' ? openAdr($, a.id) : openSpec($, a.id))} />
-                    ) : a.kind === 'tab' ? (
-                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => openTab($, a.tab)} />
-                    ) : a.kind === 'ask' ? (
-                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => askClaudeText($, a.text)} />
-                    ) : (
-                      <Box flexDirection="row" gap={1}>
-                        <Button key="guide-ask" label="Ask Claude to run it" variant="primary" onPress={() => askClaude($, splitArgs(a.cmd))} />
-                        <Button key="guide-act" label={a.label} plain dimColor onPress={(p: J) => copy($, a.cmd, p.surface)} />
-                        <Text dimColor wrap="truncate-end">{a.cmd}</Text>
-                      </Box>
-                    )}
-                    {a.kind === 'run' && <Text dimColor wrap="truncate-end">{joinArgs(a.argv)}</Text>}
-                  </Box>
-                )}
-              </Box>
-            )
-          })()}
-
           {waiting > 0 && (
             <Box flexDirection="row" gap={1} marginTop={1}>
               <Text color="permission" bold>{`◆ ${waiting} waiting for you`}</Text>
               <Button key="go-inbox" label="Review" onPress={() => openTab($, 'inbox')} />
             </Box>
           )}
-
-          <Section title="Running now" about={"hexa commands executing on this machine this moment; empty between commands."} note={running ? `${running}` : 'nothing'}>
-            {running === 0 && <Text dimColor>No hexa command is running.</Text>}
-            {s.procs.map(p => {
-              const [verb, ...rest] = p.args.replace(/^hexa /, '').split(' ')
-              return (
-                <Text wrap="truncate-end">
-                  <Text color="suggestion">● </Text>
-                  <Text bold>{verb}</Text>
-                  {` ${rest.join(' ')}`}
-                  <Text dimColor>{`  for ${ago(p.secs)}${p.supervisor ? ' · the supervisor, in its own worktree' : ''}`}</Text>
-                </Text>
-              )
-            })}
-            {s.runs.map(r => (
-              <Text wrap="truncate-end">
-                <Text color="suggestion">● </Text>
-                <Text bold>{r.verb}</Text>
-                {` ${r.target}`}
-                <Text dimColor>{`  for ${ago(r.ageSecs)}`}</Text>
-              </Text>
-            ))}
-          </Section>
 
           <Section title="Loop" about={"where this session's work stands, kept between commands: the ADR, the gate that must pass, the stage and its checklist."} note={!l ? 'none recorded' : s.loopIsPrevious ? `from the last session, ${l.age} ago` : 'this session'}>
             {!l && <Text dimColor>Record one with hexa loop gate '&lt;cmd&gt;'.</Text>}
@@ -2518,18 +2606,6 @@ export const register: Register = on => {
               </Text>
             ))}
           </Section>
-
-          {s.next && !guideOffersNext && (
-            <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="suggestion" paddingX={1}>
-              <Text bold color="suggestion">Next step</Text>
-              <Text bold wrap="truncate-end">{s.next.command}</Text>
-              <Text dimColor wrap="wrap">{tidyText(s.next.text.replace(/session [0-9a-f-]{36}/, 'the last session'), s.project)}</Text>
-              <Box flexDirection="row" gap={1}>
-                <RunAction k="run-next-ov" label="Run it" hotkey="g" variant="primary" argv={splitArgs(s.next!.command)} inClaude />
-                <Button key="copy" label="copy" hotkey="c" plain dimColor onPress={(p: J) => copy($, s.next!.command, p.surface)} />
-              </Box>
-            </Box>
-          )}
 
           <Section title="Agents" about={"agents registered with hexa agent register, and the paths each has leased."} note={agentCount ? `${agentCount}` : 'none'}>
             {agentCount === 0 && <Text dimColor>No agents working, no paths leased.</Text>}
@@ -3011,6 +3087,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {tabBar}
         {v.tab === 'overview' && overview()}
+        {v.tab === 'work' && workTab()}
         {v.tab === 'run' && runTab()}
         {v.tab === 'inbox' && inboxTab()}
         {v.tab === 'features' && featuresTab()}

@@ -177,21 +177,25 @@ test('parsers read hexa and git output', () => {
   expect(wts[0]?.isMain).toBe(true)
 })
 
-test('the overview shows the loop, agents, worktrees, board and what runs', async ($, on) => {
+test('the overview shows what runs; the work tab shows the loop, agents, worktrees and board', async ($, on) => {
   engine(on)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
+    // The tab chosen on one surface is kept: start each from the Overview.
+    await ui.press({ key: 'tab-overview' })
     expect((await ui.find({ type: 'Text', text: /for 1m/ }))?.text).toBe('● harden src --gate x  for 1m')
     expect(await ui.find({ type: 'Text', text: /status --json/ })).toBeUndefined()
+    // One next step, the guide's: hexa status's own Next step box is gone (ADR-2612040806 §2).
+    expect(await ui.find({ type: 'Text', text: /^Next step$/ })).toBeUndefined()
+    await ui.press({ key: 'tab-work' })
     expect((await ui.find({ type: 'Text', text: /Build it/ }))?.text).toBe('▸ Build it  ← now')
     expect((await ui.find({ type: 'Text', text: /1 done/ }))?.text).toBe('✓ 1 done')
     expect((await ui.find({ type: 'Text', text: /hexa-builder/ }))?.text).toBe('◆ hexa-builder  abcdef12 · for 1m · own worktree')
     expect((await ui.find({ type: 'Text', text: /holds/ }))?.text).toBe('   holds src/p.rs')
     expect((await ui.find({ type: 'Text', text: /not on main/ }))?.text).toContain('11 commits not on main, 180 behind')
     expect((await ui.find({ type: 'Text', text: /1 waiting for you/ }))).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: /spec verify/ }))?.text).toBe('hexa spec verify ADR-1')
     await ui.unmount()
   }
 })
@@ -261,6 +265,7 @@ test('a waiting step shows what it waits on, in the panel and not the chat', asy
     engine(on)
     await $.command.run({ command: 'hexa-panel', args: '' } as any)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'tab-work' })
     expect((await ui.find({ type: 'Text', text: /Merge the pull request/ }))?.text).toBe('~ Merge the pull request  · waiting on PR #12 in the merge queue')
     expect(await ui.find({ type: 'Button', key: 'task-done-3' } as any)).toBeUndefined()
     await ui.unmount()
@@ -363,6 +368,7 @@ test('pressing d shows the done steps', async ($, on) => {
   engine(on)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-work' })
   expect(await ui.find({ type: 'Text', text: /Seal tests/ })).toBeUndefined()
   await ui.press({ key: 'done' })
   expect((await ui.find({ type: 'Text', text: /Seal tests/ }))?.text).toBe('✓ Seal tests')
@@ -691,7 +697,7 @@ test('the guide walks the pipeline: each step names whose it is and why', () => 
 
   const accepted = at(WORK())
   expect(accepted.now.who).toBe('agent')
-  expect(accepted.now.action).toEqual({ kind: 'copy', label: 'Copy the command', cmd: 'hexa spec tests ADR-7 --crate <crate>' })
+  expect(accepted.now.action).toMatchObject({ kind: 'ask', cmd: 'hexa spec tests ADR-7 --crate <crate>' })
 
   const sealed = at(WORK({ spec: 'sealed', sealed: ['t.rs'] }))
   expect(sealed.now.action).toEqual({ kind: 'run', label: 'Check the tests', argv: ['hexa', 'spec', 'verify', 'ADR-7'] })
@@ -809,10 +815,11 @@ test('the overview draws the grouped list of what is open, each item with its bu
     expect(await ui.find({ type: 'Text', text: /executing on this machine this moment/ })).toBeUndefined()
     await ui.press({ key: 'help' })
     expect(await ui.find({ type: 'Text', text: /executing on this machine this moment/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /kept between commands/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Housekeeping/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Yours, optional$/ })).toBeDefined()
     expect(await ui.find({ type: 'Button', key: 'blk-2' } as any)).toBeDefined()
+    await ui.press({ key: 'tab-work' })
+    expect(await ui.find({ type: 'Text', text: /kept between commands/ })).toBeDefined()
   } finally {
     STATUS.next = savedNext
     PS.text = savedPs
@@ -875,6 +882,7 @@ test('a worktree with nothing of its own gets a button that removes it alone', a
   engine(on, ran, [], spawned)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-work' })
   expect(await ui.find({ type: 'Button', key: 'rm-agent/x' } as any)).toBeUndefined()
   await ui.unmount()
   const saved = { ...AGENT_X }
@@ -885,6 +893,7 @@ test('a worktree with nothing of its own gets a button that removes it alone', a
     ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
     await ui.press({ key: 'refresh' })
     await settle()
+    await ui.press({ key: 'tab-work' })
     await ui.press({ key: 'rm-agent/x' })
     await settle()
     // A removal is confirmed first, and says what hexa will refuse.
@@ -927,6 +936,7 @@ test('the supervisor section says whether it runs, what its last pass did, and w
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
   try {
+    await ui.press({ key: 'tab-work' })
     expect(await ui.find({ type: 'Text', text: /running · pass 4/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /acted on 0 · \$3\.41 spent today/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^1 needs you$/ })).toBeDefined()
@@ -966,16 +976,25 @@ test('Run it on the overview hands the command to Claude in the chat, not to the
     asked.push(e.text)
     return { drop: 'test' } as any
   })
+  const loop = STATUS.loop.loops[0]!
+  const savedAdr = loop.adr
+  const savedPs = PS.text
+  const boardAdr = BOARD.adrs.find((a: any) => a.id === 'ADR-9')!
+  loop.adr = 'none'
+  PS.text = '  44 9 vim\n'
+  boardAdr.state = 'built'
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
   try {
-    const key = (await ui.find({ type: 'Button', key: 'guide-act' } as any)) ? 'guide-act' : 'run-next-ov'
-    await ui.press({ key })
+    await ui.press({ key: 'guide-act' })
     for (let i = 0; i < 10 && !asked.length; i++) await settle()
     expect(asked.length).toBe(1)
     expect(asked[0]).toMatch(/^Run `hexa .+` and tell me what it did\.$/)
     expect(spawned.filter(c => !/--json|--version|^git /.test(c))).toEqual([])
   } finally {
+    loop.adr = savedAdr
+    PS.text = savedPs
+    boardAdr.state = 'proposed'
     await ui.unmount()
   }
 })
@@ -1008,6 +1027,7 @@ test('each item the supervisor hands the person has a way to act on it from the 
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
   try {
+    await ui.press({ key: 'tab-work' })
     await ui.press({ key: 'sv-ask-0' })
     for (let i = 0; i < 10 && !asked.length; i++) await settle()
     expect(asked[0]).toMatch(/ADR-5 needs me: it records no gate/)
