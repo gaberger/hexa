@@ -15,7 +15,7 @@ use serde_json::Value;
 pub enum ReleaseAction {
     /// Where a release stands: done, open (each with the command that closes it) and deferred. With no version, the open release
     Status {
-        /// YY.M.N; the open release when left out
+        /// The version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0); the open release when left out
         version: Option<String>,
         #[arg(long)]
         json: bool,
@@ -25,19 +25,19 @@ pub enum ReleaseAction {
     },
     /// The stopping point: exit 1 while anything in the release is open (scripts/release.sh runs it first)
     Check {
-        /// YY.M.N; the open release when left out
+        /// The version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0); the open release when left out
         version: Option<String>,
     },
     /// Put an unscheduled ADR in a release (the person's step)
     Scope {
         adr: String,
-        /// YY.M.N, above the newest release tag
+        /// The version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), above the newest release tag
         version: String,
     },
     /// Move an ADR to a later release, with a dated note naming who and why (the person's step)
     Defer {
         adr: String,
-        /// YY.M.N, above the newest release tag
+        /// The version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), above the newest release tag
         version: String,
         #[arg(long)]
         reason: String,
@@ -133,7 +133,7 @@ impl Wanted {
     }
 }
 
-/// Read a `--release` argument in the project at `dir`: a version (YY.M.N),
+/// Read a `--release` argument in the project at `dir`: a version (MAJOR.MINOR.PATCH),
 /// `open`, or `unscheduled`. `open` with no release open is refused.
 pub(crate) fn wanted(dir: &Path, arg: &str) -> anyhow::Result<Wanted> {
     match arg.trim() {
@@ -148,7 +148,7 @@ pub(crate) fn wanted(dir: &Path, arg: &str) -> anyhow::Result<Wanted> {
         }
         s => parse_version(s)
             .map(Wanted::Version)
-            .with_context(|| format!("--release {s}: expected a version (YY.M.N), `open` or `unscheduled`")),
+            .with_context(|| format!("--release {s}: expected a version (MAJOR.MINOR.PATCH), `open` or `unscheduled`")),
     }
 }
 
@@ -159,7 +159,7 @@ pub(crate) fn shown(adr_text: &str) -> String {
 
 /// `version`, when an ADR may still be put in it: above the newest tag.
 pub(crate) fn schedulable(dir: &Path, version: &str) -> anyhow::Result<Version> {
-    let v = parse_version(version).with_context(|| format!("{version} is not a release version (YY.M.N)"))?;
+    let v = parse_version(version).with_context(|| format!("{version} is not a release version (MAJOR.MINOR.PATCH)"))?;
     if let Some(t) = latest_tag(dir) {
         if v <= t {
             bail!("release {v} is at or below the newest release tag {t}: it has shipped; name a later one");
@@ -411,7 +411,7 @@ fn named(r: &Read) -> Vec<Version> {
 fn which(r: &Read, version: Option<&str>) -> anyhow::Result<Option<Version>> {
     match version {
         Some(s) => {
-            let v = parse_version(s).with_context(|| format!("{s} is not a release version (YY.M.N)"))?;
+            let v = parse_version(s).with_context(|| format!("{s} is not a release version (MAJOR.MINOR.PATCH)"))?;
             if !named(r).contains(&v) {
                 bail!("no ADR names release {v}: `hexa release scope <ADR> {v}` puts one in it");
             }
@@ -502,7 +502,7 @@ pub fn run(action: ReleaseAction) -> anyhow::Result<()> {
             match v {
                 Some(v) => print_scope(&scope(&v, &r.scoped, &r.plans), &r, Some(v) == open),
                 None => println!(
-                    "⬡ no release is open: no ADR names a version above {}. `hexa release scope <ADR> <YY.M.N>` starts one",
+                    "⬡ no release is open: no ADR names a version above {}. `hexa release scope <ADR> <MAJOR.MINOR.PATCH>` starts one",
                     r.tag.map(|t| t.to_string()).unwrap_or_else(|| "the newest tag (none yet)".into())
                 ),
             }
@@ -528,7 +528,7 @@ pub fn run(action: ReleaseAction) -> anyhow::Result<()> {
             let r = read_all()?;
             let v = match version.as_deref() {
                 Some(s) => {
-                    let v = parse_version(s).with_context(|| format!("{s} is not a release version (YY.M.N)"))?;
+                    let v = parse_version(s).with_context(|| format!("{s} is not a release version (MAJOR.MINOR.PATCH)"))?;
                     if !named(&r).contains(&v) {
                         eprintln!("✗ release {v} holds nothing: no ADR names it, and an empty release is not a stopping point");
                         std::process::exit(1);
@@ -608,7 +608,7 @@ fn git_user() -> String {
 }
 
 fn above_tag(r: &Read, s: &str) -> anyhow::Result<Version> {
-    let v = parse_version(s).with_context(|| format!("{s} is not a release version (YY.M.N)"))?;
+    let v = parse_version(s).with_context(|| format!("{s} is not a release version (MAJOR.MINOR.PATCH)"))?;
     if let Some(t) = r.tag {
         if v <= t {
             bail!("release {v} is at or below the newest release tag {t}: it has shipped; name a later one");

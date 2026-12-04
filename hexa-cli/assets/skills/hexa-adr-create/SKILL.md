@@ -127,7 +127,7 @@ Create `docs/adrs/ADR-{NNN}-{kebab-slug}.md` with all sections:
 Valid statuses: `Proposed | Accepted | Deprecated | Superseded | Abandoned`
 
 Required frontmatter: `**Status:**`, `**Date:**`, `**Drivers:**`, `**Supersedes:**` (optional),
-`**Release:** YY.M.N` (optional: which release ships it). A new ADR starts with no release line, unscheduled;
+`**Release:** <version>` (any MAJOR.MINOR.PATCH: 26.12.3, 0.2.0) (optional: which release ships it). A new ADR starts with no release line, unscheduled;
 put it in one with `hexa release scope ADR-{NNN} <V>`, or when accepting with
 `hexa adr accept ADR-{NNN} -r "<why>" --release <V>`. `hexa adr doctor` flags a release line that names no version.
 

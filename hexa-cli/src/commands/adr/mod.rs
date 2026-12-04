@@ -15,7 +15,7 @@ use super::spec::{find_specs_dir, find_workplans_dir, collect_workplans, workpla
 pub enum AdrAction {
     /// List all ADRs with status and release
     List {
-        /// Only ADRs in this release: a version (YY.M.N), `open` or `unscheduled`
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
         #[arg(long, value_name = "V")]
         release: Option<String>,
     },
@@ -27,7 +27,7 @@ pub enum AdrAction {
         /// without replacement, or Superseded without backlink.
         #[arg(long)]
         json: bool,
-        /// Only ADRs in this release: a version (YY.M.N), `open` or `unscheduled`
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
         #[arg(long, value_name = "V")]
         release: Option<String>,
     },
@@ -52,7 +52,7 @@ pub enum AdrAction {
         /// Exit 1 when any ADR's status is behind its evidence
         #[arg(long)]
         strict: bool,
-        /// Only ADRs in this release: a version (YY.M.N), `open` or `unscheduled`
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
         #[arg(long, value_name = "V")]
         release: Option<String>,
     },
@@ -86,7 +86,7 @@ pub enum AdrAction {
         /// Exit 1 when a `## Features` section says what its ADR cannot support
         #[arg(long)]
         strict: bool,
-        /// Only ADRs in this release: a version (YY.M.N), `open` or `unscheduled`
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
         #[arg(long, value_name = "V")]
         release: Option<String>,
     },
@@ -94,13 +94,13 @@ pub enum AdrAction {
     Search {
         /// Search query
         query: String,
-        /// Only ADRs in this release: a version (YY.M.N), `open` or `unscheduled`
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
         #[arg(long, value_name = "V")]
         release: Option<String>,
     },
     /// Detect stale/abandoned ADRs
     Abandoned {
-        /// Only ADRs in this release: a version (YY.M.N), `open` or `unscheduled`
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
         #[arg(long, value_name = "V")]
         release: Option<String>,
     },
@@ -118,7 +118,7 @@ pub enum AdrAction {
         /// Commits nothing; refuses on a dirty tree and with --ci
         #[arg(long)]
         record_built: bool,
-        /// Only ADRs in this release: a version (YY.M.N), `open` or `unscheduled`
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
         #[arg(long, value_name = "V")]
         release: Option<String>,
     },
@@ -1697,7 +1697,7 @@ async fn schema() -> anyhow::Result<()> {
             "Date": "required — YYYY-MM-DD",
             "Drivers": "required — what triggered this decision",
             "Supersedes": "optional — ADR-YYMMDDHHMM if replacing an earlier decision",
-            "Release": "optional — the release (YY.M.N) that ships it; with none the ADR is unscheduled. Set with `hexa release scope <ADR> <V>` or `hexa adr accept --release <V>`"
+            "Release": "optional — the release (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0) that ships it; with none the ADR is unscheduled. Set with `hexa release scope <ADR> <V>` or `hexa adr accept --release <V>`"
         }
     });
     println!("{}", serde_json::to_string_pretty(&schema_json)?);

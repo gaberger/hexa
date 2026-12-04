@@ -223,7 +223,7 @@ hexa loop stage done                    # writes the evidence into the ADR
 
 ## 6. Releases: what ships, and when
 
-A release is the set of ADRs whose `**Release:** YY.M.N` line names it
+A release is the set of ADRs whose `**Release:** <version>` (any MAJOR.MINOR.PATCH: 26.12.3, 0.2.0) line names it
 (ADR-2612031602). The open release is the lowest named version above the
 newest tag; the supervisor works only on it. An ADR with no line is
 unscheduled, and every new ADR starts that way.

@@ -64,7 +64,7 @@ pub enum FindingKind {
     DanglingCitation,
     /// `**Design:**` names a path that is not a file in the project (ADR-2610281011 §4).
     DanglingDesign,
-    /// `**Release:**` names no version (YY.M.N): every release verb reads the
+    /// `**Release:**` names no version (MAJOR.MINOR.PATCH): every release verb reads the
     /// ADR as unscheduled (ADR-2612031602).
     UnreadableRelease,
 }
@@ -178,7 +178,7 @@ pub(crate) fn unreadable_releases(adrs: &[(PathBuf, String)]) -> Vec<Finding> {
                 path.clone(),
                 FindingKind::UnreadableRelease,
                 format!(
-                    "{adr_id}: **Release:** {} is not a version (YY.M.N), so it is in no release. Set one with `hexa release scope {adr_id} <V>`",
+                    "{adr_id}: **Release:** {} is not a version (MAJOR.MINOR.PATCH, as 0.2.0), so it is in no release. Set one with `hexa release scope {adr_id} <V>`",
                     line.trim()
                 ),
             ))
