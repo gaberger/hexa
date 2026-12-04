@@ -9,6 +9,10 @@
   "adr": "ADR-2612041155",
   "description": "Every ADR in the open release on its own lane, with the health header, gauge, needs, one-press buttons and activity on one screen",
   "feature": "The panel is one road-to-release screen",
+  "sealed": {
+    "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx": "d95d555c4b698ddb499574de83d3ee110c43cc27c56a80dc391df9027912d5e7",
+    "hexa-cli/tests/release_progress_counts.rs": "78fd356b43521bc697cdda77574c9220585f7de33520dd69f2b64d6da53d5d9f"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +22,8 @@
       "given": "CI passing on main, the supervisor running, main with nothing unpushed or uncommitted, nothing running, nothing needing the person",
       "id": "S01",
       "kind": "example",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S01 a healthy header needs no reading",
       "then": "The first line shows the version, then CI ✓, the supervisor ●, main ✓, ⚙0 and ◆0, on one line",
       "when": "the panel opens"
     },
@@ -29,6 +35,8 @@
       "given": "CI failing on main in the job \"gates\", 4 commits unpushed, 2 processes running, 1 ask open",
       "id": "S02",
       "kind": "negative",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S02 a failing part of the header says what failed",
       "then": "The first line shows CI ✗ gates, main ↑4, ⚙2 and ◆1; nothing about it says healthy",
       "when": "the panel opens"
     },
@@ -40,6 +48,8 @@
       "given": "any snapshot, at any width from 40 to 120 columns",
       "id": "S03",
       "kind": "property",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S03 the header is always first, one line at 60 columns or more and at most two below",
       "then": "The header is the first row; it takes one row at 60 columns or more and at most two below",
       "when": "the panel is drawn"
     },
@@ -51,6 +61,8 @@
       "given": "release 26.12.3 open, after v26.12.2, holding three ADRs: one done, one with tests 5 of 15, one waiting on the person",
       "id": "S04",
       "kind": "example",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S04 the open release is a gauge with one cell per ADR",
       "then": "A progress bar for 26.12.3, a row of three cells (█ done, ▓ in progress, ◆ waiting on you), \"1 of 3 ADRs ready\", and \"v26.12.2 shipped\" above it",
       "when": "the panel opens"
     },
@@ -62,6 +74,8 @@
       "given": "no ADR names a version above the newest tag; three unscheduled ADRs, two of them further along",
       "id": "S05",
       "kind": "negative",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S05 with no release open, the screen offers to start one with the furthest-along ADRs",
       "then": "It says no release is open and offers + buttons for the furthest-along unscheduled ADRs; it draws no gauge",
       "when": "the panel opens"
     },
@@ -216,6 +230,8 @@
       "given": "an open ADR with 15 scenarios, 5 of them with a test, and 0 of 1 phases built",
       "id": "S19",
       "kind": "example",
+      "red": "e7dd89d",
+      "test": "hexa-cli/tests/release_progress_counts.rs::s19_release_status_gives_each_open_adr_its_counts",
       "then": "Its open item carries progress {scenarios: 15, tested: 5, built_done: 0, built_total: 1}, and the release carries latest_tag_at",
       "when": "hexa release status --json runs"
     },
