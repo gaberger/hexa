@@ -86,9 +86,14 @@ const settle = async () => {
 
 const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 
+/** The open questions `hexa ask list --json` gives; a test sets them. */
+const ASKS: { list: any[] } = { list: [] }
+
 function answer(argv: readonly string[], ran: string[]) {
   const cmd = argv.join(' ')
   ran.push(cmd)
+  if (cmd === 'hexa ask list --json') return ok(JSON.stringify(ASKS.list))
+  if (cmd.startsWith('hexa ask answer ')) return ok('answered\n')
   if (cmd === 'hexa status --json') return ok(JSON.stringify(STATUS))
   if (cmd === 'hexa adr board') return ok(JSON.stringify(BOARD))
   if (cmd === 'hexa adr features') return ok(JSON.stringify(FEATURES))
@@ -247,6 +252,25 @@ test('a waiting step shows what it waits on, in the panel and not the chat', asy
     await ui.unmount()
   } finally {
     loop.checklist = was
+  }
+})
+
+test('an ask to accept what is already accepted says so at the top, and closes', async ($, on) => {
+  ASKS.list = [{ id: 'reaccept-7', question: 'Re-accept ADR-7', options: [{ label: 'Open it to accept', command: 'hexa spec accept ADR-7' }, { label: 'Not yet', command: '' }] }]
+  try {
+    const ran: string[] = []
+    engine(on, ran)
+    await $.command.run({ command: 'hexa-panel', args: '' } as any)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'ask-reaccept-7-0' })
+    const texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
+    const said = texts.findIndex(t => /already accepted/.test(t))
+    expect(said).toBeGreaterThan(-1)
+    expect(said).toBeLessThan(6)
+    expect(ran).toContain('hexa ask answer reaccept-7 Open it to accept')
+    await ui.unmount()
+  } finally {
+    ASKS.list = []
   }
 })
 
