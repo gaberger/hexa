@@ -138,8 +138,10 @@ fn a_scenario_that_already_holds_is_bound_as_a_guard_by_a_person() {
     assert_eq!(out.code, 0, "{}", out.out);
     let spec = spec_json(r);
     assert_eq!(s2(&spec)["test"], "tests/a_spec.rs::two_holds", "bound:\n{spec:#}");
-    assert_eq!(s2(&spec)["guard"]["by"], "a reviewer", "who said so is recorded:\n{spec:#}");
-    assert_eq!(s2(&spec)["guard"]["why"], "it held before any code", "and why:\n{spec:#}");
+    let guards: Value = serde_json::from_str(&std::fs::read_to_string(r.join(format!("docs/specs/{}.guards.json", id()))).unwrap()).unwrap();
+    assert_eq!(guards["S2"]["by"], "a reviewer", "who said so is recorded:\n{guards:#}");
+    assert_eq!(guards["S2"]["why"], "it held before any code", "and why:\n{guards:#}");
+    assert_eq!(guards["S2"]["test"], "tests/a_spec.rs::two_holds", "{guards:#}");
     assert!(s2(&spec).get("red").is_none(), "a guard claims no red commit:\n{spec:#}");
     let list = run(r, &["spec", "list", "--json"]);
     assert!(list.out.contains("\"acceptance\": \"holds\"") || list.out.contains("\"acceptance\":\"holds\""), "binding a guard keeps the acceptance:\n{}", list.out);

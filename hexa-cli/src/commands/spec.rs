@@ -109,6 +109,24 @@ pub enum SpecAction {
         #[arg(long)]
         local: bool,
     },
+    /// Bind a scenario that held before any code to a test that passes now, as
+    /// a guard: its test could never be red first, so `spec red` cannot bind
+    /// it. A named person says why; a test that fails is refused (that is red
+    /// work, for `spec red`). The acceptance is kept
+    Guard {
+        adr: String,
+        /// The scenario, e.g. S16
+        scenario: String,
+        /// `<file>::<name>`, as for `spec red`
+        #[arg(long = "test")]
+        test: String,
+        /// Why the test was not written first, e.g. "it held before any code"
+        #[arg(long)]
+        why: String,
+        /// Who vouches for it; defaults to HEXA_PERSON, then `git config hexa.person`
+        #[arg(long)]
+        by: Option<String>,
+    },
     /// Every behaviour decision has an example and a negative scenario; a
     /// decision tagged `(process)` or `(constraint)` is listed as prose, never
     /// uncovered. No model involved (ADR-2610221540 §3, ADR-2612011643 §1).
@@ -185,6 +203,7 @@ pub async fn run(action: SpecAction) -> anyhow::Result<()> {
             super::spec_ledger::drop_scenario(&adr, &scenario, reason.as_deref(), dry_run)
         }
         SpecAction::Red { adr, commit, tests, local } => super::spec_ledger::red(&adr, &commit, &tests, local).await,
+        SpecAction::Guard { adr, scenario, test, why, by } => super::spec_ledger::guard(&adr, &scenario, &test, &why, by.as_deref()).await,
         SpecAction::Tests { adr, krate, model, red_at, replace, because, only } => {
             if only.is_empty() {
                 super::spec_ledger::tests(&adr, &krate, model.as_deref(), red_at, replace, because).await

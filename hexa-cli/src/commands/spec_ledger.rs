@@ -2218,6 +2218,93 @@ pub async fn red(adr: &str, commit: &str, tests: &[String], local: bool) -> anyh
     Ok(())
 }
 
+/// `hexa spec guard`: bind a scenario that held before any code to a test
+/// that passes at HEAD, with the person who vouches for it and why
+/// (gap `guard-scenario-blocks-release`). Nothing is recorded unless the
+/// test runs and passes, a person is named and a reason given.
+pub async fn guard(adr: &str, sid: &str, test: &str, why: &str, by: Option<&str>) -> anyhow::Result<()> {
+    let root = std::env::current_dir()?;
+    let a = find(&root, adr)?;
+    let id = a.id.as_str();
+    let (read, mut spec) = load_text(&root, id)?.ok_or_else(|| anyhow::anyhow!("{id} has no spec"))?;
+    if let Err(w) = acceptance_holds(&spec) {
+        anyhow::bail!("{id}: {w}. A guard is recorded against an accepted spec");
+    }
+    let why = why.trim();
+    if why.is_empty() {
+        anyhow::bail!("{id}: --why is blank: say why {sid}'s test could not be written first");
+    }
+    let Some(by) = person(by, std::env::var("HEXA_PERSON").ok(), || git_config(&root, "hexa.person"))? else {
+        anyhow::bail!(
+            "{id}: no person is named to vouch for the guard: pass --by, set HEXA_PERSON, or `git config hexa.person \"<name>\"` \
+             (git user.name names the checkout, not a person; ADR-2612011643 §4)"
+        );
+    };
+    let s = spec.specs.iter().find(|s| s.id == sid).ok_or_else(|| anyhow::anyhow!("{id}: {sid} is not a scenario of this spec"))?;
+    if let Some(have) = &s.test {
+        anyhow::bail!("{id}: {sid} already has its test, {have}: a guard binds a scenario that has none");
+    }
+    let Some(parsed) = parse_test_ref(test).filter(|t| !t.name.as_deref().is_some_and(|n| n.ends_with("::"))) else {
+        anyhow::bail!("{id}: --test {test} is not one test: `<file>.rs::<fn>`, `<file>.ts::<test name>`, `<file>.sh[::<arg>]` or `<file>.<ext>::<name>`");
+    };
+    if !is_test_file(&parsed.file) {
+        anyhow::bail!("{id}: {} is not a test file: a scenario's test is sealed, and sealing a source file would freeze the implementation", parsed.file);
+    }
+    let git = |args: &[&str]| -> Option<String> {
+        let o = std::process::Command::new("git").args(args).current_dir(&root).output().ok()?;
+        o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let sha = git(&["rev-parse", "HEAD"]).ok_or_else(|| anyhow::anyhow!("{id}: no HEAD commit"))?;
+    let short = git(&["rev-parse", "--short", &sha]).unwrap_or_else(|| sha.clone());
+    if !file_at(&root, &sha, &parsed.file) {
+        anyhow::bail!("{id}: {} is not in {short}: commit the test first; a guard is checked at HEAD as committed", parsed.file);
+    }
+    println!("{} {id} {sid} at {short}: the test must pass there", "\u{2b21} spec guard".cyan().bold());
+    let path_env = gate_path(std::env::var_os("HOME").map(PathBuf::from).as_deref(), &std::env::var("PATH").unwrap_or_default(), &|p| p.is_dir());
+    let cfg = test_config(&root).map_err(|e| anyhow::anyhow!("{id}: {e}"))?;
+    let target = root.join("target/hexa-prove");
+    let wt = checkout_at(&root, &target, &sha).map_err(|e| anyhow::anyhow!("{id}: {short} cannot be checked out: {e}"))?;
+    let prefix = env_prefix(Some(&path_env), Some(&target));
+    let outcome = match plan_test(&wt, test, &cfg, &prefix) {
+        Ok(plan) => run_plans(&wt, Where::HereBuildingInto(&target), &[plan]).await.into_iter().next().unwrap_or_else(|| TestRun::RunnerFailed("no result came back".into())),
+        Err(why) => why,
+    };
+    remove_checkout(&root, &wt);
+    match outcome {
+        TestRun::Passed => {}
+        TestRun::Failed(_) | TestRun::Broken { compile: true, .. } => anyhow::bail!(
+            "{id}: nothing recorded: {test} fails at {short}. A failing test is red work: commit it failing and bind it with `hexa spec red {id} <commit> --test {sid}={test}`"
+        ),
+        other => anyhow::bail!("{id}: nothing recorded: {test} did not pass at {short}: {}", match other {
+            TestRun::Vacuous => "it ran 0 tests".to_string(),
+            TestRun::Ambiguous(n) => format!("the name matches {n} tests, not one"),
+            TestRun::NotFound(w) | TestRun::NotProvenHere(w) | TestRun::RunnerFailed(w) => w.lines().next().unwrap_or("").to_string(),
+            TestRun::Broken { tail, .. } => tail.lines().last().unwrap_or("").to_string(),
+            _ => String::new(),
+        }),
+    }
+    if let Some(s) = spec.specs.iter_mut().find(|s| s.id == sid) {
+        s.test = Some(test.to_string());
+    }
+    // Who vouched, and why, beside the spec: the spec's own shape is sealed into
+    // tests, and its acceptance hash ignores what is bound after acceptance.
+    let guards_path = root.join(format!("docs/specs/{id}.guards.json"));
+    let mut guards: serde_json::Map<String, serde_json::Value> =
+        std::fs::read_to_string(&guards_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    guards.insert(
+        sid.to_string(),
+        serde_json::json!({ "test": test, "by": by, "why": why, "at": short, "recorded": chrono::Utc::now().to_rfc3339() }),
+    );
+    std::fs::write(&guards_path, format!("{}\n", serde_json::to_string_pretty(&guards)?))?;
+    if !spec.sealed.contains_key(&parsed.file) {
+        println!("  {} {} is not sealed: `hexa spec seal {id}`", "!".yellow(), parsed.file);
+    }
+    save_unchanged(&root, &spec, &read)?;
+    println!("  {} {id} {sid} bound as a guard to {test}, vouched for by {by}: {why}", "\u{2713}".green());
+    println!("\n  Commit {} and docs/specs/{id}.guards.json.", spec_rel(&root, id));
+    Ok(())
+}
+
 /// The hash the newest committed version of the spec recorded for `file`.
 fn last_seal(root: &Path, id: &str, file: &str) -> Option<String> {
     let rel = spec_rel(root, id);
