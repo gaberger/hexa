@@ -25,5 +25,11 @@ description: Provide a high-level synthesis of project progress, mapping ADRs to
    - **🚧 In Progress**: Table of current pipeline phases (ADR $\rightarrow$ Spec $\rightarrow$ Gate $\rightarrow$ Build $\rightarrow$ Harden).
    - **⬡ Health**: Current architecture grade and any critical violations.
 
+## Releases
+
+Lead with the open release: `hexa release status` (each ADR in it, what it misses, and the command that moves it)
+and `hexa adr features --release open` (what it will ship, feature by feature). `hexa adr board --release open`
+gives how far each of its ADRs is built. Never report a ship date from memory.
+
 ## CLI Shortcut
 `hexa status` says where this session's work stands: the loop, what is in flight in this repo, and the next step. Use this skill for the "Developer's View" of progress across every ADR.

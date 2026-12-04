@@ -14,7 +14,8 @@ description: Search Architecture Decision Records by keyword, status, or date
    - **By status**: `grep -rl "Status.*{status}" docs/adrs/`
    - **By date**: `grep -rl "Date.*2026" docs/adrs/`
    - **Via CLI**: `hexa adr search {keyword}`
-   - **All, with status**: `hexa adr list`
+   - **All, with status and release**: `hexa adr list`
+   - **One release's**: `hexa adr search {keyword} --release <V|open|unscheduled>`, `hexa adr list --release open`
 
 3. Display matching ADRs with:
    - ADR number and title

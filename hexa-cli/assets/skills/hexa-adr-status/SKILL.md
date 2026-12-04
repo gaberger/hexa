@@ -40,4 +40,6 @@ The `hexa adr` subcommands can assist:
 - `hexa adr status` -- the lifecycle summary for every ADR (`--json` for findings); it takes no id. For one ADR, read its file
 - `hexa adr board` -- how far each ADR is built, from evidence
 - `hexa adr features` -- every feature the ADRs name in a `## Features` table, with its state and the release that first held it
+- `--release <V|open|unscheduled>` on `hexa adr list`, `status`, `board`, `features`, `search`, `abandoned` and `gates` -- only that release's ADRs; `list` and `board` show each ADR's release
+- `hexa release status` -- the open release: each ADR in it, what it misses, and the command that moves it; `hexa release check <V>` exits 0 only when all are done
 - `hexa adr abandoned` -- detect stale/abandoned ADRs
