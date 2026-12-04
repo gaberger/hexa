@@ -82,13 +82,19 @@ Mockup, 72 columns:
 - The one-press change removes the confirm step that panel.test.tsx checks for committing verbs ("a verb that commits waits for Confirm"). That test changes with P2.
 - Risk: a 48-column dock has room for about two unfolded lanes. Lanes waiting on the person unfold first, and the rest fold.
 
-## Implementation
+## Phases
 
-| Phase | What | Gate |
-|---|---|---|
-| P1 | §1, §2, §8: header, gauge, `progress` in release status | `cargo test -p hexa-cli --test release_progress_counts` and `claude plugin test hexa-cli/assets/claude-mods/hexa-panel` |
-| P2 | §3, §4, §5: lanes, needs under the gauge, one-press buttons | `claude plugin test hexa-cli/assets/claude-mods/hexa-panel` |
-| P3 | §6, §7: activity strip, four tabs | `claude plugin test hexa-cli/assets/claude-mods/hexa-panel` |
+### P1. Health header, release gauge, counts in release status
+
+§1, §2, §8. Gate: `claude plugin test hexa-cli/assets/claude-mods/hexa-panel` and `cargo test -p hexa-cli --test release_progress_counts`.
+
+### P2. Lanes, needs under the gauge, one-press buttons
+
+§3, §4, §5. Gate: `claude plugin test hexa-cli/assets/claude-mods/hexa-panel`.
+
+### P3. Activity strip, four tabs
+
+§6, §7. Gate: `claude plugin test hexa-cli/assets/claude-mods/hexa-panel`.
 
 ## References
 
