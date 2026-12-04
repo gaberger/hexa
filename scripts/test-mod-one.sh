@@ -38,7 +38,11 @@ grep -q "import { expect, test } from 'claude-code/testing'" "$target" || {
   echo "test-mod-one: $rel does not import { expect, test } from 'claude-code/testing'" >&2
   exit 2
 }
-wanted=$(printf '%s' "$name" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
+# The name as a JS string literal, then escaped for sed's replacement text:
+# non-ASCII stays literal (sed reads the \u of a JSON escape as "uppercase the
+# next character", so ▶ became 25b6 and the test was never found), and the
+# backslash, & and the | delimiter are escaped.
+wanted=$(printf '%s' "$name" | python3 -c 'import json,sys; s=json.dumps(sys.stdin.read(), ensure_ascii=False); print(s.replace("\\", "\\\\").replace("&", "\\&").replace("|", "\\|"))')
 sed -i "s|import { expect, test } from 'claude-code/testing'|import { expect, test as kitTest } from 'claude-code/testing'\nconst test = ((n: string, ...rest: any[]) => (n === $wanted ? (kitTest as any)(n, ...rest) : undefined)) as typeof kitTest|" "$target"
 
 exec claude plugin test "$scratch"
