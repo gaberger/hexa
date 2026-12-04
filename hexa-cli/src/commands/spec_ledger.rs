@@ -1436,6 +1436,12 @@ fn seal_anchor(root: &Path, file: &str) -> Option<String> {
     blob_at(root, &first, file).map(|b| sha256_hex(&b))
 }
 
+/// The hash the oldest committed version of the spec recorded for `file`.
+fn first_committed_seal(root: &Path, id: &str, file: &str) -> Option<String> {
+    let rel = spec_rel(root, id);
+    spec_revisions(root, &rel, 500).iter().rev().find_map(|rev| spec_at(root, rev, &rel).and_then(|s| s.sealed.get(file).cloned()))
+}
+
 /// The spec's amendments as the domain reads them, oldest first.
 fn amendment_chain(raw: &Value) -> Vec<hexa_core::ports::spec::Amendment> {
     let s = |e: &Value, k: &str| e.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1474,8 +1480,22 @@ fn report_seals(root: &Path, id: &str, raw: &Value, also: &[String], ci: bool) -
             continue;
         };
         let current = std::fs::read(root.join(f)).ok().map(|b| sha256_hex(&b));
-        let anchor = seal_anchor(root, f);
-        let verdict = judge_seal(f, anchor.as_deref(), &amendments, Some(recorded), current.as_deref());
+        let mut anchor = seal_anchor(root, f);
+        let mut verdict = judge_seal(f, anchor.as_deref(), &amendments, Some(recorded), current.as_deref());
+        // A file committed red more than once before it was sealed: its first
+        // commit is not what was sealed. The seal the spec first committed is
+        // the anchor then; a record rewritten after it still fails, since the
+        // oldest committed seal is the one compared (gap
+        // verify-anchors-seal-at-first-red-commit).
+        if verdict == SealVerdict::Rewritten {
+            if let Some(first) = first_committed_seal(root, id, f) {
+                let v = judge_seal(f, Some(&first), &amendments, Some(recorded), current.as_deref());
+                if v != SealVerdict::Rewritten {
+                    anchor = Some(first);
+                    verdict = v;
+                }
+            }
+        }
         let (line, fails) = match verdict {
             SealVerdict::Holds => continue,
             SealVerdict::Edited => (format!("seal broken: {f} changed since sealing. A sealed test changes through the spec"), true),
