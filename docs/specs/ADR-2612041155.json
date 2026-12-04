@@ -1,227 +1,234 @@
 {
+  "accepted": {
+    "at": "2026-12-04T17:14:13.343796410+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "cb4bd26651a94425f86c86bb10f4e8481d1db42d5136c6d52bf9b09f578b2815",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612041155",
   "description": "Every ADR in the open release on its own lane, with the health header, gauge, needs, one-press buttons and activity on one screen",
   "feature": "The panel is one road-to-release screen",
   "specs": [
     {
-      "id": "S01",
       "decision": [
         "§1"
       ],
-      "kind": "example",
       "description": "A healthy header needs no reading",
       "given": "CI passing on main, the supervisor running, main with nothing unpushed or uncommitted, nothing running, nothing needing the person",
-      "when": "the panel opens",
-      "then": "The first line shows the version, then CI ✓, the supervisor ●, main ✓, ⚙0 and ◆0, on one line"
+      "id": "S01",
+      "kind": "example",
+      "then": "The first line shows the version, then CI ✓, the supervisor ●, main ✓, ⚙0 and ◆0, on one line",
+      "when": "the panel opens"
     },
     {
-      "id": "S02",
       "decision": [
         "§1"
       ],
-      "kind": "negative",
       "description": "A failing part of the header says what failed",
       "given": "CI failing on main in the job \"gates\", 4 commits unpushed, 2 processes running, 1 ask open",
-      "when": "the panel opens",
-      "then": "The first line shows CI ✗ gates, main ↑4, ⚙2 and ◆1; nothing about it says healthy"
+      "id": "S02",
+      "kind": "negative",
+      "then": "The first line shows CI ✗ gates, main ↑4, ⚙2 and ◆1; nothing about it says healthy",
+      "when": "the panel opens"
     },
     {
-      "id": "S03",
       "decision": [
         "§1"
       ],
-      "kind": "property",
       "description": "The header is always first, and one line wide or two under 60 columns",
       "given": "any snapshot, at any width from 40 to 120 columns",
-      "when": "the panel is drawn",
-      "then": "The header is the first row; it takes one row at 60 columns or more and at most two below"
+      "id": "S03",
+      "kind": "property",
+      "then": "The header is the first row; it takes one row at 60 columns or more and at most two below",
+      "when": "the panel is drawn"
     },
     {
-      "id": "S04",
       "decision": [
         "§2"
       ],
-      "kind": "example",
       "description": "The open release is a gauge with one cell per ADR",
       "given": "release 26.12.3 open, after v26.12.2, holding three ADRs: one done, one with tests 5 of 15, one waiting on the person",
-      "when": "the panel opens",
-      "then": "A progress bar for 26.12.3, a row of three cells (█ done, ▓ in progress, ◆ waiting on you), \"1 of 3 ADRs ready\", and \"v26.12.2 shipped\" above it"
+      "id": "S04",
+      "kind": "example",
+      "then": "A progress bar for 26.12.3, a row of three cells (█ done, ▓ in progress, ◆ waiting on you), \"1 of 3 ADRs ready\", and \"v26.12.2 shipped\" above it",
+      "when": "the panel opens"
     },
     {
-      "id": "S05",
       "decision": [
         "§2"
       ],
-      "kind": "negative",
       "description": "With no release open, the screen offers to start one",
       "given": "no ADR names a version above the newest tag; three unscheduled ADRs, two of them further along",
-      "when": "the panel opens",
-      "then": "It says no release is open and offers + buttons for the furthest-along unscheduled ADRs; it draws no gauge"
+      "id": "S05",
+      "kind": "negative",
+      "then": "It says no release is open and offers + buttons for the furthest-along unscheduled ADRs; it draws no gauge",
+      "when": "the panel opens"
     },
     {
-      "id": "S06",
       "decision": [
         "§3"
       ],
-      "kind": "example",
       "description": "An ADR's lane holds its steps, checklist, running work and button",
       "given": "ADR-X in the open release with tests 5 of 15, the loop on ADR-X with 2 of 4 checklist steps done, and a do run serving ADR-X",
-      "when": "the panel opens",
-      "then": "ADR-X's lane shows its five steps as pips with \"tests 5/15\", the checklist \"2/4\" with each step, and the running do run, all inside the lane"
+      "id": "S06",
+      "kind": "example",
+      "then": "ADR-X's lane shows its five steps as pips with \"tests 5/15\", the checklist \"2/4\" with each step, and the running do run, all inside the lane",
+      "when": "the panel opens"
     },
     {
-      "id": "S07",
       "decision": [
         "§3"
       ],
-      "kind": "negative",
       "description": "A done ADR is folded into one line",
       "given": "two ADRs in the open release are done",
-      "when": "the panel opens",
-      "then": "They show as one folded line \"✓ 2 ready\" with their ids, not as two open lanes"
+      "id": "S07",
+      "kind": "negative",
+      "then": "They show as one folded line \"✓ 2 ready\" with their ids, not as two open lanes",
+      "when": "the panel opens"
     },
     {
-      "id": "S08",
       "decision": [
         "§3"
       ],
-      "kind": "property",
       "description": "Each ADR appears once, and lanes waiting on the person come first",
       "given": "any open release, any asks, loop and running work",
-      "when": "the panel is drawn",
-      "then": "No ADR id has two lanes; every lane waiting on the person is above every lane that is not"
+      "id": "S08",
+      "kind": "property",
+      "then": "No ADR id has two lanes; every lane waiting on the person is above every lane that is not",
+      "when": "the panel is drawn"
     },
     {
-      "id": "S09",
       "decision": [
         "§4"
       ],
-      "kind": "example",
       "description": "CI failing on main sits under the gauge, not in a lane",
       "given": "CI failing on main and an open release",
-      "when": "the panel opens",
-      "then": "Under the gauge: CI ✗ with an \"Ask Claude to fix it\" button; no lane repeats it"
+      "id": "S09",
+      "kind": "example",
+      "then": "Under the gauge: CI ✗ with an \"Ask Claude to fix it\" button; no lane repeats it",
+      "when": "the panel opens"
     },
     {
-      "id": "S10",
       "decision": [
         "§4"
       ],
-      "kind": "negative",
       "description": "A command with a placeholder is never offered to run",
       "given": "guide()'s next step is \"hexa spec tests ADR-X --crate <crate>\"",
-      "when": "the panel opens",
-      "then": "The ▶ Now line offers \"Ask Claude to fill it in\" and no button runs or copies the command"
+      "id": "S10",
+      "kind": "negative",
+      "then": "The ▶ Now line offers \"Ask Claude to fill it in\" and no button runs or copies the command",
+      "when": "the panel opens"
     },
     {
-      "id": "S11",
       "decision": [
         "§4"
       ],
-      "kind": "property",
       "description": "There is exactly one ▶ Now, and at most 5 needs under the gauge",
       "given": "any snapshot with any number of supervisor items",
-      "when": "the panel is drawn",
-      "then": "The screen holds one ▶ Now line; the needs under the gauge are at most 5, then \"and N more\""
+      "id": "S11",
+      "kind": "property",
+      "then": "The screen holds one ▶ Now line; the needs under the gauge are at most 5, then \"and N more\"",
+      "when": "the panel is drawn"
     },
     {
-      "id": "S12",
       "decision": [
         "§5"
       ],
-      "kind": "example",
       "description": "A press runs at once and its row shows the result",
       "given": "the open release has ADR-X with the button \"spec verify ADR-X --built\"",
-      "when": "the person presses it",
-      "then": "The command runs without a Confirm; the row reads ◌ running…, then ✓ with what happened; the tab does not change"
+      "id": "S12",
+      "kind": "example",
+      "then": "The command runs without a Confirm; the row reads ◌ running…, then ✓ with what happened; the tab does not change",
+      "when": "the person presses it"
     },
     {
-      "id": "S13",
       "decision": [
         "§5"
       ],
-      "kind": "negative",
       "description": "A refusal stays on the row that was pressed",
       "given": "a button whose command hexa refuses",
-      "when": "the person presses it",
-      "then": "The row shows ✗ and hexa's reason in red, and it stays until the state changes; the tab does not change"
+      "id": "S13",
+      "kind": "negative",
+      "then": "The row shows ✗ and hexa's reason in red, and it stays until the state changes; the tab does not change",
+      "when": "the person presses it"
     },
     {
-      "id": "S14",
       "decision": [
         "§5"
       ],
-      "kind": "property",
       "description": "Only outward-facing and discarding verbs ask to confirm",
       "given": "any button the screen shows",
-      "when": "its command is git push, a --send, supervise install, a self-update or a discarding worktree removal, or anything else",
-      "then": "Only the first kind waits for Confirm; every other press runs at once"
+      "id": "S14",
+      "kind": "property",
+      "then": "Only the first kind waits for Confirm; every other press runs at once",
+      "when": "its command is git push, a --send, supervise install, a self-update or a discarding worktree removal, or anything else"
     },
     {
-      "id": "S15",
       "decision": [
         "§6"
       ],
-      "kind": "example",
       "description": "An answered ask stays where it was answered",
       "given": "an ask about ADR-X with the options Yes and No",
-      "when": "the person presses Yes",
-      "then": "ADR-X's lane shows ✓ answered \"Yes\", and the activity strip shows the answer with its time"
+      "id": "S15",
+      "kind": "example",
+      "then": "ADR-X's lane shows ✓ answered \"Yes\", and the activity strip shows the answer with its time",
+      "when": "the person presses Yes"
     },
     {
-      "id": "S16",
       "decision": [
         "§6"
       ],
-      "kind": "negative",
       "description": "The activity strip keeps only the last three",
       "given": "five outcomes in the last hour",
-      "when": "the panel opens",
-      "then": "The strip shows the newest three, each with its time, and not the older two"
+      "id": "S16",
+      "kind": "negative",
+      "then": "The strip shows the newest three, each with its time, and not the older two",
+      "when": "the panel opens"
     },
     {
-      "id": "S17",
       "decision": [
         "§7"
       ],
-      "kind": "example",
       "description": "Four tabs, for depth",
       "given": "the panel opens",
-      "when": "the person reads the tab bar",
-      "then": "It reads Road, Work, Run, Inbox, on keys 1 to 4"
+      "id": "S17",
+      "kind": "example",
+      "then": "It reads Road, Work, Run, Inbox, on keys 1 to 4",
+      "when": "the person reads the tab bar"
     },
     {
-      "id": "S18",
       "decision": [
         "§7"
       ],
-      "kind": "negative",
       "description": "Features and To finish are no longer tabs",
       "given": "the panel opens",
-      "when": "the person presses keys 5 and 6",
-      "then": "Neither opens a tab; feature rows are on Work, and housekeeping is a count among the needs"
+      "id": "S18",
+      "kind": "negative",
+      "then": "Neither opens a tab; feature rows are on Work, and housekeeping is a count among the needs",
+      "when": "the person presses keys 5 and 6"
     },
     {
-      "id": "S19",
       "decision": [
         "§8"
       ],
-      "kind": "example",
       "description": "release status gives each open ADR its counts",
       "given": "an open ADR with 15 scenarios, 5 of them with a test, and 0 of 1 phases built",
-      "when": "hexa release status --json runs",
-      "then": "Its open item carries progress {scenarios: 15, tested: 5, built_done: 0, built_total: 1}, and the release carries latest_tag_at"
+      "id": "S19",
+      "kind": "example",
+      "then": "Its open item carries progress {scenarios: 15, tested: 5, built_done: 0, built_total: 1}, and the release carries latest_tag_at",
+      "when": "hexa release status --json runs"
     },
     {
-      "id": "S20",
       "decision": [
         "§8"
       ],
-      "kind": "negative",
       "description": "Every field release status gave before is still there",
       "given": "an open release",
-      "when": "hexa release status --json runs",
-      "then": "version, open[].adr, open[].missing and open[].command are present as before"
+      "id": "S20",
+      "kind": "negative",
+      "then": "version, open[].adr, open[].missing and open[].command are present as before",
+      "when": "hexa release status --json runs"
     }
   ],
   "universal": [
