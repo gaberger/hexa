@@ -310,6 +310,23 @@ test('the accept box names the person from hexa.person, never git user.name, and
   }
 })
 
+test('with no person named, pressing a reason says how to name one once, not twice', async ($, on) => {
+  PERSON.hexa = ''
+  try {
+    engine(on)
+    await $.command.run({ command: 'hexa-panel', args: '' } as any)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await ui.press({ key: 'tab-inbox' })
+    await ui.press({ key: 'review-adr-ADR-9' })
+    await ui.press({ key: 'reason-0' })
+    const texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
+    expect(texts.filter(t => /No person is named/.test(t)).length).toBe(1)
+    await ui.unmount()
+  } finally {
+    PERSON.hexa = 'Gary'
+  }
+})
+
 test('an ADR that exists only in another worktree is read and accepted there', async ($, on) => {
   const was = ADR_TEXT.text
   ADR_TEXT.text = '# ADR-77: adopt factum\n\n**Status:** Proposed\n'
