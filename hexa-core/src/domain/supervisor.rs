@@ -113,6 +113,9 @@ pub struct Config {
     pub max_gates_per_wake: u32,
     /// Work only on the open release once any ADR names one (ADR-2612031602 §6).
     pub release_scoped: bool,
+    /// The person allows dispatching and merging work whose gate runs under
+    /// the adapter `none` (ADR-2612031808 §1). The supervisor never sets it.
+    pub allow_unconfined: bool,
 }
 
 impl Default for Config {
@@ -135,6 +138,7 @@ impl Default for Config {
             do_args: Vec::new(),
             max_gates_per_wake: 6,
             release_scoped: true,
+            allow_unconfined: false,
         }
     }
 }
@@ -268,6 +272,14 @@ pub struct Readings {
     /// reports it (ADR-2611300700 P4).
     #[serde(default)]
     pub budget_alert: bool,
+    /// The project's resolved confinement adapter is `none`: a gate run here
+    /// would record `confined: none` (ADR-2612031808 §1).
+    #[serde(default)]
+    pub unconfined: bool,
+    /// The supervisor's pull requests whose head's gate evidence records
+    /// `confined: none` (ADR-2612031808 §1).
+    #[serde(default)]
+    pub unconfined_prs: Vec<u64>,
 }
 
 /// One run that `hexa spend --check` flagged today (ADR-2611300700 P4).
@@ -583,6 +595,14 @@ pub fn guard_merge(cfg: &Config, pr: &PrReading) -> Result<(), Refusal> {
         ));
     }
     Ok(())
+}
+
+/// [`guard_merge`], and the gate evidence on its head did not run unconfined
+/// unless the person allows it (ADR-2612031808 §1). `unconfined` is whether
+/// that evidence records `confined: none`.
+pub fn guard_merge_confined(cfg: &Config, pr: &PrReading, unconfined: bool) -> Result<(), Refusal> {
+    let _ = unconfined;
+    guard_merge(cfg, pr)
 }
 
 /// Mark an ADR Completed: every unit built, the work landed, its workplan

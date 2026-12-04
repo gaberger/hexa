@@ -4,7 +4,7 @@
 
 pub use crate::domain::supervisor::{
     branch_for, cap_failure, classify, classify_release_scoped, ReleaseView, guard_accept_adr, guard_accept_spec, guard_amend, guard_complete,
-    guard_delete_branch, guard_dispatch, guard_merge, guard_seal_spec, is_own_branch, may_push, may_write, news,
+    guard_delete_branch, guard_dispatch, guard_merge, guard_merge_confined, guard_seal_spec, is_own_branch, may_push, may_write, news,
     owner_quote, refuse_person_only, unit_file, Action, AdrReading, Attempts, Ci, Class, Config,
     Delegation, FlaggedRun, History, Item, Mode, PersonOnly, PrReading, Readings, Refusal, SealDrift,
     SpecState, Workplan, BRANCH_PREFIX, DEFAULT_BUDGET_USD_PER_DAY,
