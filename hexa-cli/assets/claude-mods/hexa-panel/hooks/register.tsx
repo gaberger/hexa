@@ -2218,7 +2218,8 @@ export const register: Register = on => {
                       ))}
                     </Box>
                   )}
-                  {d.message && <Text color="warning" wrap="wrap">{d.message}</Text>}
+                  {/* The row below already says how to name a person: never twice. */}
+                  {d.message && d.message !== NO_PERSON && <Text color="warning" wrap="wrap">{d.message}</Text>}
                   <Box flexDirection="row" gap={1} marginTop={1}>
                     {d.kind === 'spec' ? (
                       s.person
