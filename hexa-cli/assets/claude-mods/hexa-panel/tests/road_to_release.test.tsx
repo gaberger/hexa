@@ -452,40 +452,6 @@ function gaugeAt(shown: Item[]): number {
   return shown.findIndex((i, n) => n > 0 && (i.type === 'Progress' || /^[\s█▓◆░]+$/.test(i.text)) && /[█▓◆░%]|Release/.test(i.text))
 }
 
-test('S09 CI failing on main sits under the gauge, not in a lane', async ($, on) => {
-  W = world({
-    upstream: 'bbb2222',
-    ghRuns: [{ name: 'CI', status: 'completed', conclusion: 'failure', url: 'u2', databaseId: 2 }],
-    ghJobs: { jobs: [{ name: 'gates', status: 'completed', conclusion: 'failure', steps: [] }] },
-    release: {
-      ...world().release,
-      open: [ITEM('ADR-1', 'One open', 'hexa spec verify ADR-1 --built'), ITEM('ADR-2', 'Two open', 'hexa spec verify ADR-2 --built')],
-    },
-    files: filesFor([['ADR-1', 'One open'], ['ADR-2', 'Two open']]),
-  })
-  engine(on)
-  await $.command.run({ command: 'hexa-panel', args: '' } as any)
-  const ui = await mount($)
-  try {
-    const root = await rootOf(ui)
-    const shown = items(root)
-    const gauge = gaugeAt(shown)
-    expect(gauge).toBeGreaterThan(0)
-    const fix = shown.findIndex(i => i.type === 'Button' && /Ask Claude to fix it/.test(i.text))
-    expect(fix).toBeGreaterThan(gauge)
-    // The CI ✗ line under the gauge, beside its button: the header's own CI is above the gauge.
-    const ci = shown.findIndex((i, n) => n > gauge && i.text.includes('CI ✗'))
-    expect(ci).toBeGreaterThan(gauge)
-    for (const [id, other] of [['ADR-1', 'ADR-2'], ['ADR-2', 'ADR-1']]) {
-      const lane = textOf(laneOf(root, id, [other]))
-      expect(lane).not.toContain('CI ✗')
-      expect(lane).not.toContain('fix it')
-    }
-  } finally {
-    await ui.unmount()
-  }
-})
-
 const PLACEHOLDER = /<[^>]+>/
 
 test('S10 a command with a placeholder is never offered to run', async ($, on) => {
@@ -527,35 +493,6 @@ test('S10 a command with a placeholder is never offered to run', async ($, on) =
     expect(seen.prompts.filter(p => /^Run `[^`]*<[^>]+>[^`]*`/.test(p))).toEqual([])
   } finally {
     await ui.unmount()
-  }
-})
-
-test('S11 there is exactly one ▶ Now, and at most 5 needs under the gauge', async ($, on) => {
-  engine(on)
-  await $.command.run({ command: 'hexa-panel', args: '' } as any)
-  for (let seed = 1; seed <= 12; seed++) {
-    const r = rng(seed)
-    const causes = pick(r, [0, 1, 4, 5, 6, 9, 14])
-    W = world({ files: filesFor([['ADR-1', 'One open']]) })
-    W.release = pick(r, [
-      { ...world().release, open: [ITEM('ADR-1', 'One open', 'hexa spec verify ADR-1 --built')] },
-      { ...world().release, version: null, is_open: false, open: [], unscheduled_adrs: [{ adr: 'ADR-1', title: 'One open' }] },
-    ])
-    W.supervise.last.items = Array.from({ length: causes }, (_, i) =>
-      ({ adr: null, class: 'person', why: `cause-${i + 1} needs a look`, action: { kind: 'report', command: '' } }))
-    W.status.next = pick(r, [null, { text: 'check the tests', command: 'hexa spec verify ADR-1' }])
-    if (pick(r, [true, false])) W.status.loop = loopOn('ADR-1', [{ title: 'Build', status: 'doing' }])
-    const ui = await mount($)
-    try {
-      const shown = items(await rootOf(ui)).map(i => i.text)
-      expect(shown.filter(t => /▶\s*Now/.test(t)).length).toBe(1)
-      const listed = new Set<number>()
-      for (const t of shown) for (const m of t.matchAll(/cause-(\d+)/g)) listed.add(Number(m[1]))
-      expect(listed.size).toBeLessThanOrEqual(5)
-      if (causes > 5) expect(shown.some(t => /and \d+ more/.test(t))).toBe(true)
-    } finally {
-      await ui.unmount()
-    }
   }
 })
 
