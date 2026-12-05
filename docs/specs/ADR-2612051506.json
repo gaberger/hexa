@@ -1,0 +1,602 @@
+{
+  "adr": "ADR-2612051506",
+  "feature": "Release-first panel page with a hexa agent chat",
+  "description": "The panel page is the next release: its ADRs, their workplans, completion statistics, actions on them, and a chat with the hexa agent",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "With no release open the page is about the next version",
+      "given": "no ADR names a release above the newest tag 26.12.3, and the month is December 2026",
+      "id": "S01",
+      "kind": "example",
+      "then": "`release.version` is 26.12.4 and `release.open` is false; the release section comes after the header and the needs and reads 26.12.4 and \"not scoped yet\"",
+      "when": "the server builds the `PanelState` and the page draws it"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "The page never says only that no release is open",
+      "given": "no release is open",
+      "id": "S02",
+      "kind": "negative",
+      "then": "the page's text does not contain \"No release is open\"",
+      "when": "the page draws the state"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The release carries its completion statistics",
+      "given": "an open release with three ADRs, one of them done, and its workplans with 4 of 10 tasks done",
+      "id": "S03",
+      "kind": "example",
+      "then": "`release.stats` says 1 of 3 ADRs done, 33 percent, the count of ADRs at each of the five steps, and 4 of 10 workplan tasks; the page shows each number",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A statistic that cannot be computed is unavailable, not zero",
+      "given": "the workplans cannot be read",
+      "id": "S04",
+      "kind": "negative",
+      "then": "the workplan-tasks statistic is marked unavailable with the source named, and the page does not show 0 for it",
+      "when": "the server builds the `PanelState` and the page draws it"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A workplan is shown under the ADR it names",
+      "given": "an ADR in the release and a workplan whose `adr` names it, with 2 of 5 tasks done",
+      "id": "S05",
+      "kind": "example",
+      "then": "that ADR in `release.adrs` has the workplan with 2 of 5; the page draws the workplan's row inside that ADR's row, and its tasks inside the workplan's row",
+      "when": "the server builds the `PanelState` and the page draws it"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A workplan is not shown under an ADR it does not name",
+      "given": "two ADRs in the release and a workplan that names the first",
+      "id": "S06",
+      "kind": "negative",
+      "then": "the second ADR's row holds no workplan row",
+      "when": "the page draws the state"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "A waiting ADR is put in the release from the page",
+      "given": "an ADR in no release, a named person, and the page showing release 26.12.4",
+      "id": "S07",
+      "kind": "example",
+      "then": "`hexa release scope` runs as the named person, the ADR's file names release 26.12.4, and the next state lists the ADR in the release and no longer as waiting",
+      "when": "the page posts the action `scope` for that ADR"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "Scope is refused when no person is named",
+      "given": "an ADR in no release and no `hexa.person`",
+      "id": "S08",
+      "kind": "negative",
+      "then": "the action is refused with the reason, and the ADR's file is unchanged",
+      "when": "the page posts the action `scope` for that ADR"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "Scope is refused for an ADR that is not waiting or a version that is not the shown release",
+      "given": "an ADR already in a release, and a waiting ADR",
+      "id": "S09",
+      "kind": "negative",
+      "then": "both are refused and neither file changes",
+      "when": "the page posts `scope` for the first, and `scope` with another version for the second"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "The page says how fresh it is",
+      "given": "the page has received a state",
+      "id": "S10",
+      "kind": "example",
+      "then": "the live chip reads that it was updated 3 seconds ago",
+      "when": "three seconds pass with no new state"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "A lost stream is not shown as live",
+      "given": "the page's event stream has ended",
+      "id": "S11",
+      "kind": "negative",
+      "then": "the chip does not say live; it says the stream is lost",
+      "when": "the page draws"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "A message the person sends is recorded",
+      "given": "a project with no chat yet",
+      "id": "S12",
+      "kind": "example",
+      "then": "the list holds one message from the person Test Person with that text, marked not yet received",
+      "when": "`hexa chat send \"what is left?\" --by Test Person` runs, then `hexa chat list --json`"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "A message typed in the page is recorded as the named person",
+      "given": "the panel server running and a named person",
+      "id": "S13",
+      "kind": "example",
+      "then": "the message is in `.hexa/chat.jsonl` as that person's, and the next state's `chat` shows it",
+      "when": "the page posts the action `say` with a text"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "The agent's reply is shown in the thread",
+      "given": "a message from the person",
+      "id": "S14",
+      "kind": "example",
+      "then": "`hexa chat list --json` and the state's `chat` show the reply after the message, as the agent's, and the person's message is marked received",
+      "when": "`hexa chat reply \"two ADRs\"` runs"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "An empty message is refused",
+      "given": "the panel server running and a named person",
+      "id": "S15",
+      "kind": "negative",
+      "then": "the action is refused and nothing is recorded",
+      "when": "the page posts `say` with a text of only spaces"
+    },
+    {
+      "decision": [
+        "§7"
+      ],
+      "description": "A message without the token or from another origin is refused",
+      "given": "the panel server running",
+      "id": "S16",
+      "kind": "negative",
+      "then": "both get 403 and `.hexa/chat.jsonl` holds no message",
+      "when": "`say` is posted without the token, and again with the token from a foreign Origin"
+    },
+    {
+      "decision": [
+        "§7"
+      ],
+      "description": "A message is refused when no person is named",
+      "given": "no `hexa.person`",
+      "id": "S17",
+      "kind": "negative",
+      "then": "the action is refused with the reason and nothing is recorded",
+      "when": "the page posts `say` with a text"
+    },
+    {
+      "decision": [
+        "§7"
+      ],
+      "description": "A message over 4000 characters is refused",
+      "given": "a named person",
+      "id": "S18",
+      "kind": "negative",
+      "then": "the action is refused and nothing is recorded",
+      "when": "the page posts `say` with 4001 characters"
+    },
+    {
+      "decision": [
+        "§7"
+      ],
+      "description": "A message is drawn as text",
+      "given": "a chat message whose text holds HTML markup",
+      "id": "S19",
+      "kind": "example",
+      "then": "the markup appears as characters, no element is made from it, and nothing is written with innerHTML",
+      "when": "the page draws the thread"
+    },
+    {
+      "decision": [
+        "§7"
+      ],
+      "description": "An action outside the allow-list is still refused",
+      "given": "the panel server running",
+      "id": "S20",
+      "kind": "negative",
+      "then": "it is refused and names the allow-list, which now also has `say`, `scope`, `dismiss` and `defer`",
+      "when": "the page posts an action named `run` or `push`"
+    },
+    {
+      "decision": [
+        "§8"
+      ],
+      "description": "The terminal pane still opens the page",
+      "given": "the terminal pane as shipped",
+      "id": "S21",
+      "kind": "example",
+      "then": "it still has the Open in browser button that runs `hexa panel open`",
+      "when": "its source is read"
+    },
+    {
+      "decision": [
+        "§8"
+      ],
+      "description": "The terminal pane gains no chat and no scope control",
+      "given": "the terminal pane as shipped",
+      "id": "S22",
+      "kind": "negative",
+      "then": "it runs neither `hexa chat` nor `hexa release scope`",
+      "when": "its source is read"
+    },
+    {
+      "decision": [
+        "§9"
+      ],
+      "description": "A card shows a plain title and keeps its command behind details",
+      "given": "a need that carries a command line",
+      "id": "S23",
+      "kind": "example",
+      "then": "the card's title holds no command line and no path; the command is inside a details disclosure on the card",
+      "when": "the page draws it"
+    },
+    {
+      "decision": [
+        "§9"
+      ],
+      "description": "The page has no Road, Loop or Stage heading",
+      "given": "any state",
+      "id": "S24",
+      "kind": "negative",
+      "then": "no heading reads Road, Loop or Stage, and the page's title names the project and the release",
+      "when": "the page draws it"
+    },
+    {
+      "decision": [
+        "§10"
+      ],
+      "description": "Supervisor notices with one cause are one card with a count",
+      "given": "four supervisor notices that runs were flagged cache-broken",
+      "id": "S25",
+      "kind": "example",
+      "then": "the needs hold one card for them, with the count 4",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§10"
+      ],
+      "description": "A notice is dismissed everywhere",
+      "given": "a supervisor notice and a named person",
+      "id": "S26",
+      "kind": "example",
+      "then": "`hexa supervise dismiss` runs as the named person; the notice is absent from the next state and from the person items of `hexa supervise status --json`",
+      "when": "the page posts the action `dismiss` for it"
+    },
+    {
+      "decision": [
+        "§10"
+      ],
+      "description": "The agent's next step is not under Waiting on you",
+      "given": "the next step is one the agent takes",
+      "id": "S27",
+      "kind": "negative",
+      "then": "the needs do not hold it; it is in the working-now section",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§10"
+      ],
+      "description": "Dismissing a notice that does not exist is refused",
+      "given": "no notice with the key given",
+      "id": "S28",
+      "kind": "negative",
+      "then": "it is refused and the supervisor's state is unchanged",
+      "when": "the page posts `dismiss` with that key"
+    },
+    {
+      "decision": [
+        "§11"
+      ],
+      "description": "Live work is one row with its elapsed time",
+      "given": "a run of harden started 30 seconds ago",
+      "id": "S29",
+      "kind": "example",
+      "then": "the working-now section has one row for it with its elapsed time, and the page has no separate Loop or Running section",
+      "when": "the server builds the `PanelState` and the page draws it"
+    },
+    {
+      "decision": [
+        "§11"
+      ],
+      "description": "A stale claim is stalled, not running",
+      "given": "a task claimed 21 hours ago with no live process",
+      "id": "S30",
+      "kind": "negative",
+      "then": "it is listed as stalled and the count of running work does not include it",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§11"
+      ],
+      "description": "An idle supervisor says why",
+      "given": "the supervisor service running and nothing in the release",
+      "id": "S31",
+      "kind": "example",
+      "then": "the supervisor reads idle, with the reason that nothing is in the release",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§12"
+      ],
+      "description": "Activity is what happened in the project",
+      "given": "a commit on main, then an acceptance, then an answered ask, with nothing pressed on the page",
+      "id": "S32",
+      "kind": "example",
+      "then": "`activity` lists the three, newest first, each with its time",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§12"
+      ],
+      "description": "Activity is not empty because the page was not used",
+      "given": "commits on main and nothing pressed on the page",
+      "id": "S33",
+      "kind": "negative",
+      "then": "the activity section is not empty and does not say that nothing has been done from this page",
+      "when": "the page draws the state"
+    },
+    {
+      "decision": [
+        "§13"
+      ],
+      "description": "Typed text and opened rows survive an update",
+      "given": "the page drawn, text typed in the chat box and an ADR's row opened",
+      "id": "S34",
+      "kind": "example",
+      "then": "the chat box is the same element and still holds the text, and the ADR's row is still open",
+      "when": "a new state arrives"
+    },
+    {
+      "decision": [
+        "§13"
+      ],
+      "description": "An update still removes what is gone",
+      "given": "the page drawn with two ADRs",
+      "id": "S35",
+      "kind": "negative",
+      "then": "the row of the ADR that is gone is no longer drawn",
+      "when": "a new state arrives with one of them"
+    },
+    {
+      "decision": [
+        "§14"
+      ],
+      "description": "A workplan with no decision is listed apart and not counted",
+      "given": "a workplan whose `adr` names no ADR on the board, with tasks",
+      "id": "S36",
+      "kind": "example",
+      "then": "it is under workplans with no decision with the reason, and the release's task statistic does not count it",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§14"
+      ],
+      "description": "A workplan with no tasks is not zero percent",
+      "given": "a workplan with no tasks",
+      "id": "S37",
+      "kind": "negative",
+      "then": "it reads \"not planned yet\" and shows no percentage",
+      "when": "the page draws it"
+    },
+    {
+      "decision": [
+        "§14"
+      ],
+      "description": "The statistics give sealed scenarios, built phases, what waits on the person and the days left",
+      "given": "an open release with 12 of 20 scenarios sealed, 3 of 7 phases built and 2 asks open, on 20 December",
+      "id": "S38",
+      "kind": "example",
+      "then": "`release.stats` gives 12 of 20, 3 of 7, 2 waiting and 11 days left in the month",
+      "when": "the server builds the `PanelState`"
+    },
+    {
+      "decision": [
+        "§14"
+      ],
+      "description": "Housekeeping is one collapsed line",
+      "given": "three open `hexa finish` items",
+      "id": "S39",
+      "kind": "example",
+      "then": "they are one collapsed line with the count 3, not a main section",
+      "when": "the page draws the state"
+    },
+    {
+      "decision": [
+        "§15"
+      ],
+      "description": "An ADR is deferred from the page with a reason",
+      "given": "an ADR in release 26.12.4 and a named person",
+      "id": "S40",
+      "kind": "example",
+      "then": "`hexa release defer` runs as that person; the ADR's file names 26.12.5 and carries a dated note with the person and the reason",
+      "when": "the page posts `defer` for it to 26.12.5 with a reason"
+    },
+    {
+      "decision": [
+        "§15"
+      ],
+      "description": "Defer without a reason is refused",
+      "given": "an ADR in the release",
+      "id": "S41",
+      "kind": "negative",
+      "then": "it is refused and the ADR's file is unchanged",
+      "when": "the page posts `defer` with an empty reason"
+    },
+    {
+      "decision": [
+        "§15"
+      ],
+      "description": "A complete release says how to ship",
+      "given": "an open release that `hexa release check` passes",
+      "id": "S42",
+      "kind": "example",
+      "then": "the release reads ready to ship and shows the release command to copy, with no button that runs it",
+      "when": "the server builds the `PanelState` and the page draws it"
+    },
+    {
+      "decision": [
+        "§15"
+      ],
+      "description": "The page never tags or pushes",
+      "given": "the panel server running",
+      "id": "S43",
+      "kind": "negative",
+      "then": "it is refused",
+      "when": "the page posts an action that would run the release script, a tag or a push"
+    },
+    {
+      "decision": [
+        "§16"
+      ],
+      "description": "Writing to the agent starts it when it is not running",
+      "given": "no hexa agent running, and the project's default chat setting",
+      "id": "S44",
+      "kind": "example",
+      "then": "the hexa agent is started once, in the project, with hexa's lead agent definition, on the frontier tier read from the project's configuration",
+      "when": "`hexa chat send` records a message"
+    },
+    {
+      "decision": [
+        "§16"
+      ],
+      "description": "A second message continues the same conversation",
+      "given": "a hexa agent conversation in progress",
+      "id": "S45",
+      "kind": "example",
+      "then": "no second agent is started; the message goes to the same conversation",
+      "when": "`hexa chat send` records a second message"
+    },
+    {
+      "decision": [
+        "§16"
+      ],
+      "description": "No model or provider is named outside the inference crate",
+      "given": "the chat and panel sources",
+      "id": "S46",
+      "kind": "negative",
+      "then": "none names a model or a provider; the tier is read from `inference.tier_models`",
+      "when": "they are searched"
+    },
+    {
+      "decision": [
+        "§16"
+      ],
+      "description": "The agent's definition lists every verb group and skill",
+      "given": "hexa's lead agent definition as shipped",
+      "id": "S47",
+      "kind": "example",
+      "then": "its generated section names every verb group and every skill",
+      "when": "it is compared with `hexa describe` and `hexa skill list`"
+    },
+    {
+      "decision": [
+        "§16"
+      ],
+      "description": "A stale definition fails the check",
+      "given": "a lead agent definition whose generated section lacks a verb hexa has",
+      "id": "S48",
+      "kind": "negative",
+      "then": "it fails and names the missing verb",
+      "when": "the check that compares them runs"
+    },
+    {
+      "decision": [
+        "§16"
+      ],
+      "description": "The hexa agent never accepts",
+      "given": "hexa's lead agent definition as shipped",
+      "id": "S49",
+      "kind": "negative",
+      "then": "it says the agent never accepts a spec or an ADR and that an outward-facing step is an ask to the person",
+      "when": "it is read"
+    },
+    {
+      "decision": [
+        "§16"
+      ],
+      "description": "A project can send chat to its open session instead",
+      "given": "`panel.chat.agent` set to `session`",
+      "id": "S50",
+      "kind": "example",
+      "then": "no hexa agent is started; the hook hands the message to the session as the person's words and tells it to answer with `hexa chat reply`",
+      "when": "`hexa chat send` records a message and a session's hook next runs"
+    },
+    {
+      "decision": [
+        "§17"
+      ],
+      "description": "hexa names the next release when none is open",
+      "given": "no ADR names a release above the newest tag 26.12.3, in December 2026",
+      "id": "S51",
+      "kind": "example",
+      "then": "`next_version` is 26.12.4",
+      "when": "`hexa release status --json` runs"
+    },
+    {
+      "decision": [
+        "§17"
+      ],
+      "description": "A new month starts the next release at zero",
+      "given": "the newest tag is 26.12.3 and the month is January 2027",
+      "id": "S52",
+      "kind": "example",
+      "then": "it is 27.1.0",
+      "when": "the next version is computed"
+    },
+    {
+      "decision": [
+        "§17"
+      ],
+      "description": "A workplan whose tasks are all done does not hold a release open",
+      "given": "an ADR in the open release with a workplan whose every task is done and whose phases carry no status",
+      "id": "S53",
+      "kind": "negative",
+      "then": "the ADR's missing list does not name the workplan",
+      "when": "`hexa release status --json` runs"
+    },
+    {
+      "decision": [
+        "§17"
+      ],
+      "description": "A workplan with a task not done holds the release open",
+      "given": "an ADR in the open release with a workplan that has a task still to do",
+      "id": "S54",
+      "kind": "negative",
+      "then": "the ADR's missing list names the workplan and the phase that is not done",
+      "when": "`hexa release status --json` runs"
+    }
+  ],
+  "universal": []
+}
