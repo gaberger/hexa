@@ -1205,11 +1205,34 @@ async function openTab($: J, tab: Tab) {
  * each other loop's worktree. An ADR written on a branch exists only in the worktree holding it.
  */
 async function findAdr($: J, s: Snapshot, id: string): Promise<{ root: string; path: string } | null> {
-  const roots = [s.project, ...s.worktrees.map(w => w.path), ...s.otherLoops.map(o => o.worktree)]
-    .filter((r, i, a): r is string => !!r && a.indexOf(r) === i)
+  const roots = recordRoots(s)
   for (const root of roots) {
     const path = await adrFile($, root, id)
     if (path) return { root, path }
+  }
+  return null
+}
+
+/**
+ * Where to look for a decision record, in order: the main checkout first (the
+ * first entry of git worktree list), then the folder the session is in, then
+ * every other worktree. The session may have moved into another agent's
+ * worktree; an acceptance still belongs on main whenever main holds the record.
+ */
+export function recordRoots(s: Pick<Snapshot, 'project' | 'worktrees' | 'otherLoops'>): string[] {
+  const main = s.worktrees.find(w => w.isMain)?.path
+  return [main, s.project, ...s.worktrees.map(w => w.path), ...s.otherLoops.map(o => o.worktree)]
+    .filter((r, i, a): r is string => !!r && a.indexOf(r) === i)
+}
+
+/** The checkout an acceptance is recorded and committed in: the first of recordRoots() that holds the record. */
+async function recordRoot($: J, s: Snapshot, kind: 'adr' | 'spec', id: string): Promise<string | null> {
+  for (const root of recordRoots(s)) {
+    if (kind === 'adr' && (await adrFile($, root, id))) return root
+    if (kind === 'spec') {
+      const there = await $.fs.read(`${root}/docs/specs/${id}.json`).then(() => true, () => false)
+      if (there) return root
+    }
   }
   return null
 }
@@ -1442,6 +1465,11 @@ async function recordAcceptance($: J, d: Pick<Detail, 'kind' | 'id' | 'root' | '
   const s = await read($, snapshot)
   const who = s?.person || ''
   if (!who) return { ok: false, text: NO_PERSON }
+  // Recorded where the record is, main first: never the worktree the session happens to be in.
+  if (!d.root && s && d.kind !== 'amend') {
+    const root = await recordRoot($, s, d.kind, d.id)
+    if (root && root !== s.project) d = { ...d, root }
+  }
   const argv =
     d.kind === 'spec'
       ? ['hexa', 'spec', 'accept', d.id, '--by', who]
