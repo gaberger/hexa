@@ -1,0 +1,153 @@
+{
+  "adr": "ADR-2612042013",
+  "description": "A session's loop is a list of workstreams, each with its own gate and checklist.",
+  "feature": "streams",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "A session with multiple workstreams shows all streams in `hexa loop`.",
+      "given": "A session has two workstreams: one for ADR-2612042013 and one for ADR-2612042014.",
+      "id": "S01",
+      "kind": "example",
+      "then": "The output lists both streams with their respective gates and checklists.",
+      "when": "`hexa loop` is run."
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "`hexa loop` does not show streams from other sessions.",
+      "given": "Two sessions exist, each with one workstream.",
+      "id": "S02",
+      "kind": "negative",
+      "then": "Only the workstreams of the first session are listed.",
+      "when": "`hexa loop` is run in the context of the first session."
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Every workstream in a session has a unique ID.",
+      "given": "A session with `n` workstreams.",
+      "id": "S03",
+      "kind": "property",
+      "then": "The new workstream's ID is unique among all workstreams in the session.",
+      "when": "A new workstream is added."
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A loop command in another worktree writes the session's home loop.",
+      "given": "A session whose first loop write was in the main checkout, and a second worktree of the same repository",
+      "id": "S04",
+      "kind": "example",
+      "then": "The task is in the main checkout's .hexa/loop.json; the second worktree's loop file gains nothing.",
+      "when": "hexa loop task add \"x\" run in the second worktree"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "Removing a worktree never removes the session's loop.",
+      "given": "A session whose loop has streams, one of them in a worktree",
+      "id": "S05",
+      "kind": "negative",
+      "then": "Every stream is still shown; the removed worktree's stream is shown with its worktree gone.",
+      "when": "the worktree is removed, then hexa loop in the main checkout"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A builder's hexa loop adr in its worktree makes a stream of its own.",
+      "given": "A lead session with a current stream on ADR-A, and a builder worktree no stream names",
+      "id": "S06",
+      "kind": "example",
+      "then": "A new stream keyed by that worktree holds ADR-B; the lead's stream still holds ADR-A and its gate.",
+      "when": "hexa loop adr ADR-B run in the builder worktree, under the same session"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A builder never rewrites its lead's stream.",
+      "given": "A lead session whose current stream has a gate and a checklist",
+      "id": "S07",
+      "kind": "negative",
+      "then": "The lead's stream keeps its gate and checklist unchanged.",
+      "when": "hexa loop gate '<other>' run in a builder worktree"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "An edit is checked against the stream whose worktree holds the path.",
+      "given": "A session with a lead stream (gate G1) in the main checkout and a builder stream (gate G2) in a worktree",
+      "id": "S08",
+      "kind": "example",
+      "then": "It is checked against G2.",
+      "when": "the edit hook for a file in the builder worktree"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "An edit under a stream with no gate is stopped, even when another stream has one.",
+      "given": "A session where the stream owning the edited path has no gate, and another stream has one",
+      "id": "S09",
+      "kind": "negative",
+      "then": "The edit is stopped as having no gate recorded for that stream.",
+      "when": "the edit hook for that path"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "A lesson stored in a worktree is found from the main checkout.",
+      "given": "A repository with a main checkout and a worktree",
+      "id": "S10",
+      "kind": "example",
+      "then": "The lesson is found; it is in the main checkout's .hexa/memory.jsonl.",
+      "when": "hexa memory store lesson:x \"y\" in the worktree, then hexa memory search x in the main checkout"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "memory store never writes into another repository's or another worktree's store.",
+      "given": "Two repositories, and a session whose loop is in the first",
+      "id": "S11",
+      "kind": "negative",
+      "then": "The second repository's store gains the entry; the first's is unchanged, and no worktree's own memory.jsonl is written.",
+      "when": "hexa memory store run in the second repository"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "hexa status --json lists every stream of the session.",
+      "given": "A session with three streams",
+      "id": "S12",
+      "kind": "example",
+      "then": "It lists all three, each with its ADR or name, gate, stage and worktree.",
+      "when": "hexa status --json"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "An old one-loop record is read as one stream, never lost.",
+      "given": "A .hexa/loop.json written by an older hexa in the one-loop shape",
+      "id": "S13",
+      "kind": "negative",
+      "then": "The session is shown with one stream holding its ADR, gate and checklist.",
+      "when": "hexa loop and hexa status --json"
+    }
+  ],
+  "universal": [
+    "§1"
+  ]
+}

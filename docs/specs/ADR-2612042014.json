@@ -1,0 +1,150 @@
+{
+  "adr": "ADR-2612042014",
+  "description": "Opening or queueing a pull request for an ADR with no accepted spec is refused, naming the ADR and the next command",
+  "feature": "spec-gate-on-pr",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "`hexa pr open` checks every ADR the pull request carries that needs a spec and has no accepted one, and refuses",
+      "given": "An ADR id cited by the branch's commits since its base, or named by the session's streams for that branch, that is Accepted and not legacy",
+      "id": "S01",
+      "kind": "example",
+      "then": "It reads `docs/specs/<ADR>.json` and refuses before sending, naming each ADR and the command that moves it on (`hexa spec draft <ADR>`, or that a person runs `hexa spec accept <ADR>`)",
+      "when": "`hexa pr open` is called"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "`hexa pr open` refuses when an ADR has no accepted spec",
+      "given": "An ADR id cited by the branch's commits since its base, or named by the session's streams for that branch, that is Accepted and not legacy",
+      "id": "S02",
+      "kind": "negative",
+      "then": "It refuses before sending, naming each ADR and the command that moves it on (`hexa spec draft <ADR>`, or that a person runs `hexa spec accept <ADR>`)",
+      "when": "`hexa pr open` is called and `docs/specs/<ADR>.json` has no spec or a spec not accepted"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "`hexa pr open` reports but does not refuse when an accepted spec has scenarios still pending",
+      "given": "An ADR id cited by the branch's commits since its base, or named by the session's streams for that branch, that is Accepted and not legacy",
+      "id": "S03",
+      "kind": "example",
+      "then": "It reports the pending scenarios but does not refuse",
+      "when": "`hexa pr open` is called and `docs/specs/<ADR>.json` has an accepted spec with scenarios still pending"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A person can open a pull request without the spec using `--without-spec`",
+      "given": "A person wants to open a pull request for an ADR with no accepted spec",
+      "id": "S04",
+      "kind": "example",
+      "then": "It opens the pull request and puts the reason and the ADRs under a 'Spec skipped' heading in its body",
+      "when": "`hexa pr open` is called with `--without-spec \"<why>\"`"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "`hexa pr open` refuses when an agent other than the supervisor tries to open a pull request without the spec",
+      "given": "An agent other than the supervisor wants to open a pull request for an ADR with no accepted spec",
+      "id": "S05",
+      "kind": "negative",
+      "then": "It refuses",
+      "when": "`hexa pr open` is called with `--without-spec \"<why>\"`"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The supervisor is refused --without-spec where supervise.delegate does not allow it.",
+      "given": "The supervisor opening a pull request for an Accepted ADR with no accepted spec, in a project whose supervise.delegate does not allow skipping the spec",
+      "id": "S06",
+      "kind": "negative",
+      "then": "It refuses, naming the delegate setting; nothing is sent.",
+      "when": "hexa pr open --without-spec \"<why>\" run by the supervisor"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "`hexa pr queue` makes the same check as `hexa pr open`",
+      "given": "A pull request opened before this rule, or by hand on the forge",
+      "id": "S07",
+      "kind": "example",
+      "then": "It checks that every ADR the pull request carries that needs a spec has an accepted one, and refuses if not",
+      "when": "`hexa pr queue` is called"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "The check is a pure function `spec_gate` in `hexa-core/src/domain/spec.rs`",
+      "given": "An ADR header and a spec record",
+      "id": "S08",
+      "kind": "example",
+      "then": "It returns `Legacy`, `Ready`, `Pending(n)`, `NotAccepted` or `Missing`",
+      "when": "`spec_gate(adr: &AdrHeader, spec: Option<&SpecRecord>)` is called"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The supervisor may open without a spec where delegated, recording itself.",
+      "given": "The supervisor, in a project whose supervise.delegate allows skipping the spec, and an Accepted ADR with no accepted spec",
+      "id": "S09",
+      "kind": "example",
+      "then": "The pull request opens; its 'Spec skipped' section gives the reason and names hexa-supervisor as who skipped it.",
+      "when": "hexa pr open --without-spec \"<why>\" run by the supervisor"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "A legacy ADR is not refused.",
+      "given": "A branch whose commits cite only an ADR accepted before ADR-2610221540, which has no spec",
+      "id": "S10",
+      "kind": "negative",
+      "then": "It opens (or prints) the pull request with no spec refusal.",
+      "when": "hexa pr open"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "hexa pr queue refuses an ADR with no accepted spec.",
+      "given": "An open pull request whose commits cite an Accepted, non-legacy ADR with no accepted spec",
+      "id": "S11",
+      "kind": "negative",
+      "then": "It refuses before asking the forge to merge, naming the ADR and the command that moves it on.",
+      "when": "hexa pr queue <n>"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "spec_gate never reports Ready for a spec that is not accepted.",
+      "given": "An Accepted, non-legacy ADR header and a spec record that exists but has no acceptance",
+      "id": "S12",
+      "kind": "negative",
+      "then": "It returns NotAccepted, not Ready or Pending.",
+      "when": "spec_gate(adr, Some(spec))"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "spec_gate is total and decided by the ADR's legacy status and the spec's acceptance and pending count alone.",
+      "given": "Any ADR header (legacy or not) and any spec record or none",
+      "id": "S13",
+      "kind": "property",
+      "then": "Legacy ADRs give Legacy; otherwise no spec gives Missing, an unaccepted spec NotAccepted, an accepted spec with n>0 pending Pending(n), and with none pending Ready.",
+      "when": "spec_gate(adr, spec)"
+    }
+  ]
+}

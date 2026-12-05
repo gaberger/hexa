@@ -1,0 +1,175 @@
+{
+  "adr": "ADR-2612042012",
+  "description": "hexa pr queue <n> puts pull request n in the merge queue",
+  "feature": "pr queue",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Queue a pull request when checks pass",
+      "given": "A pull request #123 with checks passing and head unchanged",
+      "id": "S01",
+      "kind": "example",
+      "then": "The forge queues the pull request for merge when checks pass",
+      "when": "`hexa pr queue 123 --send`"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Refuse to queue a draft pull request",
+      "given": "A draft pull request #456",
+      "id": "S02",
+      "kind": "negative",
+      "then": "The command refuses with 'refused: pull request #456 is a draft'",
+      "when": "`hexa pr queue 456 --send`"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Refuse to queue a pull request with failed checks",
+      "given": "A pull request #789 with checks failed",
+      "id": "S03",
+      "kind": "negative",
+      "then": "The command refuses with 'refused: pull request #789 checks failed'",
+      "when": "`hexa pr queue 789 --send`"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Refuse to queue a pull request with moved head",
+      "given": "A pull request #101 whose head moved since it was read",
+      "id": "S04",
+      "kind": "negative",
+      "then": "The command refuses with 'refused: pull request #101 head moved'",
+      "when": "`hexa pr queue 101 --send`"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "Queue only if checks pass and head is unchanged",
+      "given": "Any pull request",
+      "id": "S05",
+      "kind": "property",
+      "then": "The command queues only if checks pass and head is unchanged, else refuses",
+      "when": "`hexa pr queue <n> --send`"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "ci status names the first failed job and step of a failed run.",
+      "given": "A pull request whose latest run failed in job 'test' at step 'cargo test'",
+      "id": "S06",
+      "kind": "example",
+      "then": "One line per run with its name and state, and for the failed run 'test' and 'cargo test'.",
+      "when": "hexa ci status <n>"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A forge that cannot answer is an error, never an empty list.",
+      "given": "A forge that returns an error or cannot be reached for the CI runs of a target",
+      "id": "S07",
+      "kind": "negative",
+      "then": "It exits non-zero and says the forge did not answer; it never prints that nothing is running.",
+      "when": "hexa ci status <target>"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "ci log prints the first failure, cut to the lines around the first error, with the job URL.",
+      "given": "A target whose latest run's first failed job has a long log with one error",
+      "id": "S08",
+      "kind": "example",
+      "then": "It prints the failing step's lines around the first error and the job's URL, not the whole log.",
+      "when": "hexa ci log <target>"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "ci log of a target with no failure prints no log and says so.",
+      "given": "A target whose latest run passed",
+      "id": "S09",
+      "kind": "negative",
+      "then": "It says there is no failed job and prints no log; --job <name> still prints that job's log.",
+      "when": "hexa ci log <target>"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "wait pr --until delivered exits 0 once merged and the merge commit's CI on the base passed.",
+      "given": "A stub forge whose pull request is open, then merged, then its base CI passes, over successive reads",
+      "id": "S10",
+      "kind": "example",
+      "then": "It exits 0 after the base CI passes, not at the merge.",
+      "when": "hexa wait pr <n> --until delivered"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "wait pr exits non-zero when the pull request closes unmerged or its checks fail, naming the run.",
+      "given": "A stub forge whose pull request's checks fail (or which closes unmerged)",
+      "id": "S11",
+      "kind": "negative",
+      "then": "It exits non-zero and names the failed run and its first failure; a forge that stops answering is an error, never a pass.",
+      "when": "hexa wait pr <n> --until merged"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "The Forgejo and GitHub adapters both implement queue_pr, ci_runs and ci_log.",
+      "given": "Each forge adapter against its stub server",
+      "id": "S12",
+      "kind": "example",
+      "then": "Each returns the forge's answer as the domain values (CiRun with its jobs, the log text).",
+      "when": "queue_pr, ci_runs and ci_log"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "An operation a forge has no API for returns ForgeError naming it.",
+      "given": "A Forgejo server too old to have the auto-merge endpoint",
+      "id": "S13",
+      "kind": "negative",
+      "then": "It returns a ForgeError naming the missing operation and never merges at once.",
+      "when": "queue_pr"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "Each delivery verb ends its piped output with one JSON object.",
+      "given": "pr queue, ci status, ci log and wait pr run with stdout piped",
+      "id": "S14",
+      "kind": "example",
+      "then": "Its last stdout line is one JSON object with ok, the pull request or run, the state, the first failure and hint.",
+      "when": "each verb"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "A wait that ends red names the ci log command and files nothing.",
+      "given": "hexa wait pr <n> --until merged where the checks fail",
+      "id": "S15",
+      "kind": "negative",
+      "then": "Its JSON hint names the hexa ci log command for the failure; no issue, ask or memory entry is written.",
+      "when": "the run ends"
+    }
+  ],
+  "universal": [
+    "§1"
+  ]
+}
