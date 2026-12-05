@@ -1,6 +1,7 @@
 # ADR-2612042023: An acceptance from the panel lands the way the project lands
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-04 Accepted: panel acceptances must land the way the project lands (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Drivers:** The datum lead's analysis, item added 2026-12-04 21:00 (`docs/analysis/2612042030-datum-lead-hexa-drift.md`): the hexa panel's Accept commits on the main checkout's local `main` and never pushes or opens a pull request. In datum, whose `main` is protected and changes only through the merge queue, 8 of the owner's acceptances (7 specs and ADR-2612031900) sat as local commits for hours and could never land as they were; they were moved by hand to datum PR #628. The panel meanwhile read the stale checkout: "No release is open" while 0.10.0 had six ADRs, and an ADR that existed only on a branch was offered as "Accept the decision".
 
