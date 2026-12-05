@@ -7,12 +7,23 @@
     "via": "claude-code"
   },
   "adr": "ADR-2612031730",
+  "amendments": [
+    {
+      "at": "2026-12-05T01:07:26.234263789+00:00",
+      "base_commit": "cfaa5ee9c81978c3ef577e87956afee50233538e",
+      "by": "Gary",
+      "file": "hexa-cli/tests/adr_2612031730_spec.rs",
+      "from": "cc5e49c6899da18a8abc0e5d6e65fbf5bd9a7fc92ac71c089396cf044b9e33ef",
+      "reason": "S07/S08: worktree pruning is a fixed step of every pass (pass_steps), not a classify() item, so ADR-2611290029 S17 'finished ADRs produce no items' holds; scenarios unchanged",
+      "to": "5cdc329d23ae79c671566acddab02ce39c78464296fdb0207da09c26ef531a1f"
+    }
+  ],
   "description": "The supervisor removes stale worktrees and asks the person about the rest",
   "feature": "worktree cleanup",
   "sealed": {
     "hexa-cli/assets/claude-mods/hexa-panel/tests/worktree_cleanup.test.tsx": "33b6e903d8e2d3f495c8782e71d1acf6331f8aeaf7922b91c02b7e9d7048d29f",
     "hexa-cli/tests/adr_2612031730_p2_spec.rs": "6d9eedf2e071cb6507e6a1b41328cdab87274b4ca71b13264c5c9cad7fdd9468",
-    "hexa-cli/tests/adr_2612031730_spec.rs": "cc5e49c6899da18a8abc0e5d6e65fbf5bd9a7fc92ac71c089396cf044b9e33ef"
+    "hexa-cli/tests/adr_2612031730_spec.rs": "5cdc329d23ae79c671566acddab02ce39c78464296fdb0207da09c26ef531a1f"
   },
   "specs": [
     {

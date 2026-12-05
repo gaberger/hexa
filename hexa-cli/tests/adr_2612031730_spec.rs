@@ -84,13 +84,16 @@ fn pass(cfg: &Config) -> Vec<Action> {
     classify_pass(&Readings::default(), &History::default(), cfg).into_iter().filter(|i| i.class == Class::Record || i.class == Class::Agent).map(|i| i.action).collect()
 }
 
-/// S07: With prune_worktrees on, a pass takes the cleanup step.
+/// S07: With prune_worktrees on, a pass takes the cleanup step: a fixed step
+/// of every pass, taken whatever the readings, not an item of the pass.
 #[test]
 fn s07_with_the_switch_on_a_pass_prunes_worktrees() {
     let cfg = Config { budget_usd_per_day: Some(5.0), ..Config::default() };
     assert!(cfg.delegate.prune_worktrees, "on by default");
+    let steps = hexa_core::ports::supervisor::pass_steps(&cfg);
+    assert!(steps.iter().any(|a| matches!(a, Action::PruneWorktrees)), "{steps:?}");
     let acts = pass(&cfg);
-    assert!(acts.iter().any(|a| matches!(a, Action::PruneWorktrees)), "{acts:?}");
+    assert!(!acts.iter().any(|a| matches!(a, Action::PruneWorktrees)), "a step, not an item: {acts:?}");
 }
 
 /// S08: With prune_worktrees off, no pass takes it.
@@ -101,9 +104,14 @@ fn s08_with_the_switch_off_no_pass_prunes_worktrees() {
         delegate: Delegation { prune_worktrees: false, ..Delegation::default() },
         ..Config::default()
     };
+    let steps = hexa_core::ports::supervisor::pass_steps(&cfg);
+    assert!(!steps.iter().any(|a| matches!(a, Action::PruneWorktrees)), "{steps:?}");
     let acts = pass(&cfg);
     assert!(!acts.iter().any(|a| matches!(a, Action::PruneWorktrees)), "{acts:?}");
     // The switch is what decides: the same pass with it on takes the step.
     let on = Config { delegate: Delegation { prune_worktrees: true, ..cfg.delegate.clone() }, ..cfg };
-    assert!(pass(&on).iter().any(|a| matches!(a, Action::PruneWorktrees)), "with the switch on it does");
+    assert!(
+        hexa_core::ports::supervisor::pass_steps(&on).iter().any(|a| matches!(a, Action::PruneWorktrees)),
+        "with the switch on it does"
+    );
 }

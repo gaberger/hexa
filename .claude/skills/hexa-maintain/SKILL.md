@@ -73,13 +73,17 @@ hexa api test --base-url http://127.0.0.1:8080   # every operation against a run
 hexa dev ci             # every hexa enforcement gate
 hexa dev validate       # build → test → analyze → validate
 hexa dev worktree list  # every active worktree
-hexa dev worktree cleanup           # dry run: the merged worktrees it would remove
-hexa dev worktree cleanup --force   # remove them; a worktree with uncommitted changes is kept
+hexa dev worktree cleanup           # dry run: each worktree's class (Remove, Prune, Ask, Keep) and why
+hexa dev worktree cleanup --force   # remove the Remove worktrees, prune the Prune entries
 hexa status             # the loop, what is in flight in this repo, the next step
 ```
 
-`cleanup --stale` adds unmerged feature worktrees idle for a day. Their
-branches are kept, and git still refuses any worktree with uncommitted work.
+`cleanup` removes only what loses nothing: a clean worktree whose commits are
+all on main, or a supervisor checkout whose branch is gone. A worktree with
+uncommitted files is always kept. One holding commits not on main, idle past
+`supervise.branch_grace_days`, is `Ask`: the supervisor puts it to you in the
+hexa panel (`worktree-<branch>`), and nothing removes it without you.
+`--json` gives the list. The old `--stale` is retired (ADR-2612031730).
 
 ## Loose ends in transcripts
 

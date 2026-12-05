@@ -306,7 +306,11 @@ fn classify_spend(r: &Readings) -> Vec<Item> {
             why: format!(
                 "run {} ({}) was flagged: {}",
                 f.run_id,
-                if f.source.is_empty() { "unknown source" } else { &f.source },
+                if f.source.is_empty() {
+                    "unknown source"
+                } else {
+                    &f.source
+                },
                 f.flags.join(", ")
             ),
         })
@@ -402,9 +406,9 @@ pub enum Action {
         file: String,
         reason: String,
     },
-    /// Run `hexa spec tests <adr> --crate <krate>` on its own branch (ADR-2612031508 §3).
     /// Run `hexa dev worktree cleanup --force` (ADR-2612031730 §3).
     PruneWorktrees,
+    /// Run `hexa spec tests <adr> --crate <krate>` on its own branch (ADR-2612031508 §3).
     SealSpec {
         adr: String,
         krate: String,
@@ -718,16 +722,28 @@ pub fn guard_accept_adr(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
 pub fn guard_seal_spec(cfg: &Config, a: &AdrReading) -> Result<String, Refusal> {
     let cmd = format!("hexa spec tests {} --crate <dir>", a.id);
     if !cfg.delegate.seal_spec {
-        return Err(refusal("seal_spec", "sealing specs is switched off (supervise.delegate.seal_spec)", cmd));
+        return Err(refusal(
+            "seal_spec",
+            "sealing specs is switched off (supervise.delegate.seal_spec)",
+            cmd,
+        ));
     }
     if a.spec != SpecState::Accepted {
-        return Err(refusal("seal_spec", "its spec is not accepted and unsealed", cmd));
+        return Err(refusal(
+            "seal_spec",
+            "its spec is not accepted and unsealed",
+            cmd,
+        ));
     }
     if let Some(h) = &a.held_by {
         return Err(refusal("seal_spec", format!("{h} holds it"), cmd));
     }
     let Some(gate) = a.gate.as_deref() else {
-        return Err(refusal("seal_spec", "it records no gate, so no crate to put the tests in", cmd));
+        return Err(refusal(
+            "seal_spec",
+            "it records no gate, so no crate to put the tests in",
+            cmd,
+        ));
     };
     crate_in_gate(gate).ok_or_else(|| {
         refusal(
@@ -756,9 +772,14 @@ fn crate_in_gate(gate: &str) -> Option<String> {
         }
         let named = match *w {
             "-p" | "--package" => words.get(i + 1).copied(),
-            _ => w.strip_prefix("--package=").or_else(|| w.strip_prefix("-p").filter(|n| !n.is_empty())),
+            _ => w
+                .strip_prefix("--package=")
+                .or_else(|| w.strip_prefix("-p").filter(|n| !n.is_empty())),
         };
-        if let Some(n) = named.map(|n| n.trim_matches(|c| c == '\'' || c == '"')).filter(|n| !n.is_empty() && !n.starts_with('-')) {
+        if let Some(n) = named
+            .map(|n| n.trim_matches(|c| c == '\'' || c == '"'))
+            .filter(|n| !n.is_empty() && !n.starts_with('-'))
+        {
             return Some(n.to_string());
         }
     }
@@ -1061,7 +1082,9 @@ fn classify_adr(cfg: &Config, r: &Readings, a: &AdrReading) -> Vec<Item> {
                 // The supervisor writes and seals the tests where its guard and
                 // the budget allow (ADR-2612031508 §1, §5); else the person does.
                 let key = format!("{id}:seal");
-                match guard_seal_spec(cfg, a).and_then(|krate| guard_dispatch(cfg, r).map(|()| krate)) {
+                match guard_seal_spec(cfg, a)
+                    .and_then(|krate| guard_dispatch(cfg, r).map(|()| krate))
+                {
                     Ok(krate) => out.push(item(
                         key,
                         id,
@@ -1256,6 +1279,20 @@ fn classify_pr(cfg: &Config, r: &Readings, pr: &PrReading) -> Vec<Item> {
     }
 }
 
+/// The fixed steps every pass takes after its items, whatever the readings:
+/// not items, so nothing counts attempts against them or reports them as
+/// news. Today one: removing the worktrees that lose nothing, and asking the
+/// person about idle ones holding commits not on main, behind its switch
+/// (ADR-2612031730 §3, §4). It changes no source and pushes nothing, so it
+/// needs no budget; report mode, which never writes, takes none.
+pub fn pass_steps(cfg: &Config) -> Vec<Action> {
+    let mut out = Vec::new();
+    if cfg.mode == Mode::Dispatch && cfg.delegate.prune_worktrees {
+        out.push(Action::PruneWorktrees);
+    }
+    out
+}
+
 /// Every unfinished item, one class each, in the order the adapter acts on
 /// them: record fixes and delegated steps, then runs, then reports.
 pub fn classify(r: &Readings, h: &History, cfg: &Config) -> Vec<Item> {
@@ -1300,14 +1337,20 @@ pub struct ReleaseView {
 /// outside it is one `Record` item, `scheduled for <v>` or `unscheduled`,
 /// and gets no agent step. When the open release is done, the person is told
 /// once, with the command that tags it (ADR-2612031602 §6).
-pub fn classify_release_scoped(r: &Readings, h: &History, cfg: &Config, rel: &ReleaseView) -> Vec<Item> {
+pub fn classify_release_scoped(
+    r: &Readings,
+    h: &History,
+    cfg: &Config,
+    rel: &ReleaseView,
+) -> Vec<Item> {
     let items = classify(r, h, cfg);
     let any_named = rel.release_of.values().any(Option::is_some);
     if !cfg.release_scoped || !any_named {
         return items;
     }
     // Each ADR outside the open release: one Record item in place of its own.
-    let outside = |id: &str| rel.release_of.get(id).copied().flatten() != rel.open || rel.open.is_none();
+    let outside =
+        |id: &str| rel.release_of.get(id).copied().flatten() != rel.open || rel.open.is_none();
     let mut folded: BTreeSet<String> = BTreeSet::new();
     let mut out: Vec<Item> = Vec::new();
     for it in items {
@@ -1318,7 +1361,13 @@ pub fn classify_release_scoped(r: &Readings, h: &History, cfg: &Config, rel: &Re
                         Some(v) => format!("scheduled for {v}: the supervisor works only on the open release"),
                         None => "unscheduled: no release names it, and the supervisor works only on the open release".to_string(),
                     };
-                    out.push(item(format!("{id}:release"), &id, Class::Record, Action::None, why));
+                    out.push(item(
+                        format!("{id}:release"),
+                        &id,
+                        Class::Record,
+                        Action::None,
+                        why,
+                    ));
                 }
             }
             _ => out.push(it),
@@ -1396,6 +1445,26 @@ pub fn owner_quote(drivers: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_pass_prunes_worktrees_only_with_its_switch_on_and_never_as_an_item() {
+        let on = Config::default();
+        assert_eq!(pass_steps(&on), vec![Action::PruneWorktrees]);
+        assert!(classify(&Readings::default(), &History::default(), &on).is_empty());
+        let off = Config {
+            delegate: Delegation {
+                prune_worktrees: false,
+                ..Delegation::default()
+            },
+            ..Config::default()
+        };
+        assert!(pass_steps(&off).is_empty());
+        let report = Config {
+            mode: Mode::Report,
+            ..Config::default()
+        };
+        assert!(pass_steps(&report).is_empty(), "report mode never writes");
+    }
 
     fn adr(id: &str, status: &str) -> AdrReading {
         AdrReading {
