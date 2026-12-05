@@ -1,4 +1,11 @@
 {
+  "accepted": {
+    "at": "2026-12-05T15:58:38.047793352+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "01769a7a530786058673b26296190c53476f7a9b5e8f595b793649bff1d02a6d",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612042013",
   "description": "A session's loop is a list of workstreams, each with its own gate and checklist.",
   "feature": "streams",
