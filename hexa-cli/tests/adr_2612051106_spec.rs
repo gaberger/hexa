@@ -1500,7 +1500,8 @@ fn s22_only_the_right_token_with_the_pages_own_origin_is_served() {
     let same = s.origin();
     let tokens = [
         None,
-        Some(format!("{}0", &s.token[..s.token.len() - 1])),
+        // A last character that always differs: a token ending in 0 made this equal the right token.
+        Some(format!("{}{}", &s.token[..s.token.len() - 1], if s.token.ends_with('0') { '1' } else { '0' })),
         Some(String::new()),
         Some(s.token.clone()),
     ];

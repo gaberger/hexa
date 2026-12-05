@@ -7,10 +7,21 @@
     "via": "claude-code"
   },
   "adr": "ADR-2612051106",
+  "amendments": [
+    {
+      "at": "2026-12-05T19:50:38.732956308+00:00",
+      "base_commit": "26790b789cd550248196e598e1017715d9aec6cc",
+      "by": "Gary",
+      "file": "hexa-cli/tests/adr_2612051106_spec.rs",
+      "from": "3118dc20fc33064af65d79e723358f17f5f8a2e31cdf962552b8daac93afbeb6",
+      "reason": "Read the diff; the tests still assert what the spec says",
+      "to": "30636937859bc26246f76bc250180847c219b3ff81d3b204fd1a0849d101b2fc"
+    }
+  ],
   "description": "Serve an HTML page on localhost that shows the Road state and refreshes itself",
   "feature": "HTML panel serve",
   "sealed": {
-    "hexa-cli/tests/adr_2612051106_spec.rs": "3118dc20fc33064af65d79e723358f17f5f8a2e31cdf962552b8daac93afbeb6"
+    "hexa-cli/tests/adr_2612051106_spec.rs": "30636937859bc26246f76bc250180847c219b3ff81d3b204fd1a0849d101b2fc"
   },
   "specs": [
     {
