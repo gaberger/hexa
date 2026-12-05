@@ -166,6 +166,8 @@
       "given": "A worktree classified as Remove that was removed",
       "id": "S12",
       "kind": "negative",
+      "red": "81a90ab",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/worktree_cleanup.test.tsx::S12 a removed worktree is not listed as present",
       "then": "Does not list the worktree as present",
       "when": "Panel shows worktrees"
     },
