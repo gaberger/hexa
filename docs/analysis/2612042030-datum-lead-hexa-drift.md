@@ -22,3 +22,11 @@ later, delivery work went around hexa: 72 raw curl calls to the forge, 71 `git c
 - Several workstreams per session in the loop, each with ADR, gate and checklist, all in the panel.
 - The loop and memory belong to the session's checkout, never to a worktree a builder last wrote.
 - A check that names an accepted ADR with no accepted spec when a PR for it is opened.
+
+## Added 2026-12-04 21:00: the panel's accepts never leave the disk
+The hexa panel's Accept writes a commit on the main checkout's local `main` (and once left the acceptance uncommitted)
+and never pushes or opens a pull request. In datum, 8 acceptances (7 specs and ADR-2612031900) sat as local commits for
+hours; datum's main is protected and changes land only through the merge queue, so the panel's commits can never land
+as they are. The panel then also read a stale checkout ("No release is open" while 0.10.0 had six ADRs; an ADR only on
+a branch shown as "Accept the decision"). Ask: an accept from the panel writes on a branch of its own, pushes it and
+opens a pull request (or hands that to the lead), and the panel reads origin/main, not the checkout's working tree.
