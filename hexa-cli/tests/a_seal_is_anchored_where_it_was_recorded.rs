@@ -152,3 +152,28 @@ fn a_seal_record_rewritten_after_it_was_committed_still_fails() {
     assert_ne!(out.code, 0, "a rewritten record is caught:\n{}", out.out);
     assert!(out.out.contains("seal rewritten"), "{}", out.out);
 }
+
+/// A file committed red twice, sealed, then amended through `hexa spec amend`:
+/// the amendment continues the chain from the seal, not from the file's first
+/// commit, so the seal holds. (Found on ADR-2612051106, 2026-12-05: its sealed
+/// test was committed red twice and one amendment broke `spec verify`.)
+#[test]
+fn an_amendment_to_a_file_committed_red_twice_continues_from_its_seal() {
+    let d = repo();
+    let r = d.path();
+    write(r, "tests/a_spec.rs", &format!("// reviewed: a comment only\n{V2}"));
+    let shown = run(r, &["spec", "amend", &id(), "--reason", "a comment only"]);
+    let confirm = shown
+        .out
+        .split("--confirm ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .unwrap_or_else(|| panic!("the first call shows the hash to confirm:\n{}", shown.out))
+        .to_string();
+    let rec = run(r, &["spec", "amend", &id(), "--reason", "a comment only", "--confirm", &confirm]);
+    assert_eq!(rec.code, 0, "the amendment is recorded:\n{}", rec.out);
+    git(r, &["commit", "-qam", "amend the sealed test"]);
+    let out = run(r, &["spec", "verify", &id()]);
+    assert!(!out.out.contains("does not continue the chain"), "the amendment continues from the seal:\n{}", out.out);
+    assert_eq!(out.code, 0, "the seal holds after a recorded amendment:\n{}", out.out);
+}
