@@ -419,7 +419,7 @@ test('diff turns changes into notes', () => {
   }
   const texts = diff(base, after).map(n => n.text)
   expect(texts).toContain('Spec for ADR-5 waits for your acceptance (4 scenarios)')
-  expect(texts).toContain('Finished: harden x (ran 1m+)')
+  expect(texts).toContain('Finished: harden x (1m)')
   expect(texts).toContain('B is now built')
   expect(texts).toContain('Loop moved to build')
   expect(texts).toContain('New commit on main: b')

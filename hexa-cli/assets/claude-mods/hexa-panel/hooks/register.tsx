@@ -249,6 +249,39 @@ export function removedWorktrees(prev: Snapshot | null, snap: Snapshot): Removed
 // Our own polling commands are not "what hexa is doing".
 const OWN = new Set(['hexa status --json', 'hexa adr board', 'hexa adr features', 'hexa finish --json'])
 
+/**
+ * A hexa process that is not work in flight: a poll (this pane's, or another
+ * session's: anything asking for --json, a version, help or the verb list),
+ * hexa's own internal verbs (`hexa __…`), its hooks and acceptances, which end
+ * in a moment, and the supervisor's service, which the header shows as `sup`.
+ */
+export function isPoll(shown: string): boolean {
+  if (OWN.has(shown)) return true
+  if (/^hexa (hook|spec show|spec accept|adr accept|describe)\b/.test(shown)) return true
+  if (/^hexa __/.test(shown) || /^hexa supervise serve\b/.test(shown)) return true
+  return /(^|\s)(--json|--version|--help|-h|-V)(\s|$)/.test(shown)
+}
+
+/** `stat -c %N /proc/<pid>/cwd …` lines ("'/proc/20/cwd' -> '/p/x'") as each process's folder. */
+export function parseCwds(out: string): Map<number, string> {
+  const m = new Map<number, string>()
+  for (const line of out.split('\n')) {
+    const x = /\/proc\/(\d+)\/cwd'?\s*->\s*'?(.+?)'?\s*$/.exec(line.trim())
+    if (x) m.set(Number(x[1]), x[2]!)
+  }
+  return m
+}
+
+/**
+ * The processes working in this project: in its checkout or one of its
+ * worktrees. One whose folder is unknown stays, and so does the supervisor's,
+ * which works in a worktree of its own.
+ */
+export function inProject(procs: Proc[], cwds: ReadonlyMap<number, string>, roots: readonly string[]): Proc[] {
+  const under = (dir: string) => roots.some(r => r && (dir === r || dir.startsWith(`${r.replace(/\/+$/, '')}/`)))
+  return procs.filter(p => p.supervisor || !cwds.has(p.pid) || under(cwds.get(p.pid)!))
+}
+
 /** `ps -eo pid=,ppid=,etimes=,args=` (the ppid column optional). A hexa
  *  process under `hexa supervise serve` is marked as the supervisor's. */
 export function parsePs(out: string): Proc[] {
@@ -278,7 +311,7 @@ export function parsePs(out: string): Proc[] {
     if (argv0.split('/').pop() !== 'hexa') continue
     const shown = ['hexa', ...r.args.split(/\s+/).slice(1)].join(' ')
     // hexa's own hooks run on every tool call and end in a moment: not work in flight.
-    if (OWN.has(shown) || /^hexa (hook|spec show|spec accept|adr accept)\b/.test(shown)) continue
+    if (isPoll(shown)) continue
     procs.push(underSupervisor(r.pid) ? { pid: r.pid, secs: r.secs, args: shown, supervisor: true } : { pid: r.pid, secs: r.secs, args: shown })
   }
   return procs
@@ -673,6 +706,25 @@ const waitText = (p: Pending) =>
     ? `Spec for ${p.id} waits for your acceptance${p.scenarios ? ` (${p.scenarios} scenarios)` : ''}`
     : `${p.id} is proposed and waits for your acceptance`
 
+/** A run seen for less than this, in seconds, was a poll or a blink: its end is not news. */
+const FINISHED_MIN_SECS = 10
+
+/**
+ * The notes of a read that echo what the pane itself already noted since the
+ * last read: an acceptance it recorded, a commit one of its own acts made.
+ * `recent` holds the pane's own outcome notes.
+ */
+export function dropEchoes(notes: Omit<Note, 'id' | 'at'>[], recent: readonly Note[], since: number): Omit<Note, 'id' | 'at'>[] {
+  const mine = recent.filter(n => n.outcome && n.at >= since)
+  return notes.filter(n => {
+    const acc = /^(.*) accepted$/.exec(n.text)
+    if (acc && mine.some(m => m.text.startsWith(`${acc[1]} accepted`))) return false
+    if (/^Sealed test edit of (\S+) recorded$/.test(n.text) && mine.some(m => m.text.startsWith(n.text))) return false
+    if (/^New commit on /.test(n.text) && mine.some(m => m.kind === 'done')) return false
+    return true
+  })
+}
+
 export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'>[] {
   if (!prev) return s.pending.map(p => ({ kind: 'approval' as const, text: waitText(p) }))
   const notes: Omit<Note, 'id' | 'at'>[] = []
@@ -684,11 +736,13 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
     if (!after.has(key(p)))
       notes.push({ kind: 'done', outcome: true, text: p.kind === 'amend' ? `Sealed test edit of ${p.id} recorded` : `${p.kind === 'spec' ? 'Spec for ' : ''}${p.id} accepted` })
 
+  // A run that starts is not news; one that finishes is, once it ran long enough to be work, not a poll.
   const live = new Set(s.procs.map(p => p.pid))
-  for (const p of prev.procs)
-    if (!live.has(p.pid)) notes.push({ kind: 'done', outcome: true, text: `Finished: ${p.args.replace(/^hexa /, '')} (ran ${ago(p.secs)}+)` })
-  const was = new Set(prev.procs.map(p => p.pid))
-  for (const p of s.procs) if (!was.has(p.pid)) notes.push({ kind: 'info', text: `Started: ${p.args.replace(/^hexa /, '')}` })
+  const between = Number.isFinite(s.at - prev.at) ? Math.max(0, (s.at - prev.at) / 1000) : 0
+  for (const p of prev.procs) {
+    const ran = Math.round(p.secs + between)
+    if (!live.has(p.pid) && ran >= FINISHED_MIN_SECS) notes.push({ kind: 'done', text: `Finished: ${p.args.replace(/^hexa /, '')} (${ago(ran)})` })
+  }
 
   const built = new Set(prev.board?.builtIds ?? [])
   if (prev.board) for (const id of s.board?.builtIds ?? []) if (!built.has(id)) notes.push({ kind: 'done', outcome: true, text: `${id} is now built` })
@@ -696,9 +750,11 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
   if (prev.loop && s.loop && prev.loop.session === s.loop.session) {
     if (prev.loop.stage !== s.loop.stage) notes.push({ kind: 'info', text: `Loop moved to ${s.loop.stage}` })
     if (prev.loop.gate !== s.loop.gate) notes.push({ kind: 'info', text: `Gate is now: ${s.loop.gate}` })
+    // The steps one change ticked off, as one note.
     const doneBefore = new Set(prev.loop.checklist.filter(c => c.status === 'done').map(c => c.n))
-    for (const c of s.loop.checklist)
-      if (c.status === 'done' && !doneBefore.has(c.n)) notes.push({ kind: 'done', text: `Step done: ${c.title}` })
+    const ticked = s.loop.checklist.filter(c => c.status === 'done' && !doneBefore.has(c.n)).map(c => c.title)
+    if (ticked.length === 1) notes.push({ kind: 'done', text: `Step done: ${ticked[0]}` })
+    else if (ticked.length > 1) notes.push({ kind: 'done', text: `${ticked.length} steps done: ${ticked.join(' · ')}` })
   }
 
   const trees = new Set(prev.worktrees.map(w => w.path))
@@ -998,6 +1054,15 @@ async function gather($: J): Promise<Snapshot> {
   const verR = await run($, ['hexa', '--version'])
   const hexa = verR?.exitCode === 0 ? parseVersion(verR.stdout) : null
 
+  // Only the hexa processes working in this project and its worktrees: another
+  // project's run, or another session's panel there, is not work here. Where
+  // /proc cannot say (not Linux), every one stays.
+  let procs = psR?.exitCode === 0 ? parsePs(psR.stdout) : []
+  if (procs.length) {
+    const cw = await run($, ['stat', '-c', '%N', ...procs.map(p => `/proc/${p.pid}/cwd`)])
+    if (cw?.stdout) procs = inProject(procs, parseCwds(cw.stdout), [st.project, ...worktrees.map(w => w.path)])
+  }
+
   return {
     at: await $.clock.now(),
     person,
@@ -1011,7 +1076,7 @@ async function gather($: J): Promise<Snapshot> {
     unscheduled,
     startable,
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
-    procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
+    procs,
     worktrees: detailed,
     cleanupKnown: cleanup !== null,
     removed: [],
@@ -1026,6 +1091,7 @@ async function gather($: J): Promise<Snapshot> {
 let busy = false
 
 async function refresh($: J) {
+  if (here && !here.isHexa) return
   if (busy) return
   busy = true
   try {
@@ -1035,18 +1101,22 @@ async function refresh($: J) {
     snap.removed = removedWorktrees(prev, snap)
     await update($, snapshot, () => snap)
     await syncDetail($, snap)
-    const notes = diff(prev, snap)
+    const notes = dropEchoes(diff(prev, snap), (await read($, inbox)) ?? [], prev?.at ?? 0)
     if (notes.length) {
       const at = snap.at
       await update($, inbox, list => [...notes.map((n, i) => ({ ...n, at, id: `${at}-${i}` })).reverse(), ...list].slice(0, 50))
       // Only a change seen while watching is news; what waited at start is listed, not announced.
+      // A toast is for what waits on the person or what came of work, never for history alone.
       if (prev) {
         for (const a of notes.filter(n => n.kind === 'approval'))
           void $.ui.notify(a.text, { title: 'hexa: waiting for you' }).catch(() => {})
-        const first = notes[0]
-        if (first) $.ui.toast(notes.length === 1 ? first.text : `${first.text} (+${notes.length - 1} more)`)
+        const news = notes.filter(n => n.kind === 'approval' || n.outcome)
+        const first = news[0]
+        if (first) $.ui.toast(news.length === 1 ? first.text : `${first.text} (+${news.length - 1} more)`)
       }
     }
+    // Read while the Inbox is open: what it lists has been seen.
+    if ((await read($, view))?.tab === 'inbox') await setView($, { inboxSeenAt: snap.at })
   } catch {
     // A read that fails leaves the last snapshot standing; the next tick tries again.
   } finally {
@@ -2271,6 +2341,9 @@ export const register: Register = on => {
   // machine, so it opens itself and polls only where the folder is a hexa
   // project. Elsewhere it costs one file check and nothing after.
   on('session.start', async ($, e, next) => {
+    // Nothing runs until this folder is known to be a hexa project: a read
+    // still in flight from an earlier session must not run here.
+    here = { cwd: e.cwd, isHexa: false }
     const started = await next(e)
     await $.command.register({ name: 'hexa-panel', description: 'Open the hexa pane: state, approvals, features' })
     here = { cwd: e.cwd, isHexa: await isHexaProject($, e.cwd) }
@@ -2331,7 +2404,8 @@ export const register: Register = on => {
     const fresh = Math.max(0, now - Math.floor(s.at / 1000))
     const base = s.worktrees[0]?.branch || 'main'
     const rule = '─'.repeat(Math.min(width, 60))
-    const unread = notes.filter(n => n.at > v.inboxSeenAt).length
+    // The Inbox counts only what failed since it was last open: history is not a to-do.
+    const unread = notes.filter(n => n.at > v.inboxSeenAt && n.kind === 'warn').length
     const fp = fingerprint(s)
 
     const Section = ({ title, note, children }: { title: string; note?: string; children?: J }) => (
@@ -2398,7 +2472,7 @@ export const register: Register = on => {
       { id: 'overview', label: 'Road', key: '1' },
       { id: 'work', label: 'Work', key: '2' },
       { id: 'run', label: rn.running ? 'Run ●' : 'Run', key: '3' },
-      { id: 'inbox', label: `Inbox${unread ? ` (${unread} new)` : ''}`, key: '4' },
+      { id: 'inbox', label: `Inbox${unread ? ` (${unread} failed)` : ''}`, key: '4' },
     ]
     // The health header (ADR-2612041155 §1): first on every view.
     const head = (
@@ -2434,7 +2508,8 @@ export const register: Register = on => {
     )
 
     // ── the activity strip (ADR-2612041155 §6): the last three outcomes, each with its time
-    const done = notes.filter(n => n.outcome || n.kind === 'done').slice(0, 3)
+    // Only what came of the person's own acts and the work's results: accepts, answers, runs, commits, built.
+    const done = notes.filter(n => n.outcome).slice(0, 3)
     // Its lines sit in the pane's own column, not a box of their own: history, never a lane.
     const strip = done.length
       ? [
