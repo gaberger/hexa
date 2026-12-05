@@ -1487,10 +1487,12 @@ fn report_seals(root: &Path, id: &str, raw: &Value, also: &[String], ci: bool) -
         // the anchor then; a record rewritten after it still fails, since the
         // oldest committed seal is the one compared (gap
         // verify-anchors-seal-at-first-red-commit).
-        if verdict == SealVerdict::Rewritten {
+        // An amendment to such a file starts from that seal too, so a chain
+        // judged broken from the first commit is judged again from it.
+        if matches!(verdict, SealVerdict::Rewritten | SealVerdict::BrokenChain(_)) {
             if let Some(first) = first_committed_seal(root, id, f) {
                 let v = judge_seal(f, Some(&first), &amendments, Some(recorded), current.as_deref());
-                if v != SealVerdict::Rewritten {
+                if !matches!(v, SealVerdict::Rewritten | SealVerdict::BrokenChain(_)) {
                     anchor = Some(first);
                     verdict = v;
                 }
