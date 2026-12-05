@@ -1512,6 +1512,27 @@ async function acceptNow($: J, p: Pending, row: string) {
   await refresh($)
 }
 
+const OPEN_ROW = 'open-browser'
+
+/**
+ * Open the panel's web page (ADR-2612051106 §6): `hexa panel open` starts the
+ * server when it is not running and opens the URL. A server that cannot start
+ * is said on the row, with hexa's reason, and nothing is opened.
+ */
+async function openInBrowser($: J) {
+  const cmd = 'hexa panel open'
+  const s = await read($, snapshot)
+  await setOutcome($, OPEN_ROW, { cmd, state: 'running', text: '' })
+  const r = await run($, ['hexa', 'panel', 'open'], s?.project || undefined, 30_000)
+  if (r?.exitCode === 0) {
+    const url = (r.stdout || '').trim().split('\n').filter(Boolean).pop() ?? ''
+    await setOutcome($, OPEN_ROW, { cmd, state: 'ok', text: url ? `opened ${url}` : 'opened' })
+    return
+  }
+  const said = (r?.stderr || r?.stdout || '').replace(/\u001b\[[0-9;]*m/g, '').split('\n')
+  await setOutcome($, OPEN_ROW, { cmd, state: 'refused', text: `the page did not open: ${r ? refusalReason(said) : 'hexa panel open did not run'}` })
+}
+
 async function copy($: J, text: string, surface: J) {
   await $.ui.copy({ text, surface })
   $.ui.toast(`Copied: ${text}`)
@@ -2715,11 +2736,21 @@ export const register: Register = on => {
       { id: 'inbox', label: `Inbox${unread ? ` (${unread} failed)` : ''}`, key: '4' },
     ]
     // The health header (ADR-2612041155 §1): first on every view.
+    // The same state as a web page (ADR-2612051106 §6): the button runs `hexa panel open`.
+    const opened = outs[OPEN_ROW]
     const head = (
       <Box flexDirection="column">
         {header(s, width).map((line, i) => (
           <Text key={`header-${i}`} bold wrap="truncate-end">{line}</Text>
         ))}
+        <Box flexDirection="row" gap={1}>
+          <Button key="open-browser" label="Open in browser" plain dimColor onPress={() => openInBrowser($)} />
+          {opened && nowMs - opened.at < 10 * 60_000 ? (
+            <Text key="open-browser-result" color={opened.state === 'refused' ? 'error' : undefined} dimColor={opened.state !== 'refused'} wrap="truncate-end">
+              {opened.state === 'running' ? '◌ opening…' : `${opened.state === 'ok' ? '✓' : '✗'} ${opened.text}`}
+            </Text>
+          ) : null}
+        </Box>
       </Box>
     )
     const tabBar = (
