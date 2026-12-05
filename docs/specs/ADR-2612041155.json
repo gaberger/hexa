@@ -1,9 +1,9 @@
 {
   "accepted": {
-    "at": "2026-12-04T17:14:13.343796410+00:00",
+    "at": "2026-12-05T15:25:36.182926104+00:00",
     "by": "Gary",
     "recorded_by": "Gary",
-    "sha256": "cb4bd26651a94425f86c86bb10f4e8481d1db42d5136c6d52bf9b09f578b2815",
+    "sha256": "9ea99cd2082facd0c1e1732ed3530de35d88687261d6727845e2a0310ef241a7",
     "via": "claude-code"
   },
   "adr": "ADR-2612041155",
@@ -22,7 +22,6 @@
   "feature": "The panel is one road-to-release screen",
   "sealed": {
     "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx": "8ebc3534a8615554eb7e845951091777e61ea8cd446c52fe3ccab97d4de3dd17",
-    "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx": "7aab1507cda6cc203b69ff55306aa1147a98e578a17a5e484f2b98c1ad519051",
     "hexa-cli/tests/release_progress_counts.rs": "78fd356b43521bc697cdda77574c9220585f7de33520dd69f2b64d6da53d5d9f"
   },
   "specs": [
@@ -138,8 +137,6 @@
       "given": "CI failing on main and an open release",
       "id": "S09",
       "kind": "example",
-      "red": "e991c6d",
-      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S09 CI failing on main sits under the gauge, not in a lane",
       "then": "Above the gauge, under the header: CI ✗ with an \"Ask Claude to fix it\" button; no lane repeats it",
       "when": "the panel opens"
     },
@@ -164,8 +161,6 @@
       "given": "any snapshot with any number of supervisor items",
       "id": "S11",
       "kind": "property",
-      "red": "e991c6d",
-      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S11 there is exactly one ▶ Now, and at most 5 needs under the gauge",
       "then": "The screen holds one ▶ Now line; the needs above the gauge are at most 5, then \"and N more\"",
       "when": "the panel is drawn"
     },
