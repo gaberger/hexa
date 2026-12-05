@@ -1,0 +1,57 @@
+# ADR-2612051506: The panel page is the next release, with its ADRs, their workplans, its completion statistics, and a chat with the agent
+
+**Status:** Proposed
+**Date:** 2026-12-05
+**Drivers:** On 2026-12-05, looking at the HTML panel (ADR-2612051106), the operator said: "it does not look live", "i also want a chat window to talk to the agent", "Release is first class, ADR belong to a Release and Workplans to an ADR", and "We always focus on the next release and give statistics for completion". The page was a copy of the terminal Road: with no release open it said "No release is open" in one line and gave the screen to a flat list.
+
+## Context
+
+`hexa release status --json` already knows the release model (ADR-2612031602): the open release with its done, open and deferred ADRs, the latest tag, and the ADRs and workplans in no release (`unscheduled_adrs`, `unscheduled_workplans`). `hexa release scope <ADR> <VERSION>` puts an ADR in a release; it is the person's step. A workplan names its ADR in its `adr` field. `hexa adr board --json` gives each ADR's five steps and built phases.
+
+The page does not use that shape. It shows the release as one card among eight sections, hides everything when no release is open, and never shows a workplan under its ADR. The only way the person reaches the agent from the page is by answering an ask the agent put.
+
+## Decision
+
+1. **The page is about one release: the next one.** The release section is the page's main column and comes directly under the header and the needs cards. It is the open release; when none is open it is the next version (the version `hexa release status` would open next, above the latest tag), shown as "not scoped yet". The page never says only "No release is open". `PanelState.release` in `hexa-core/src/domain/panel.rs` carries `version`, `open`, `latest_tag` and `days_since_latest`.
+2. **The release shows completion statistics.** `PanelState.release.stats`: ADRs done of total and the percent; how many ADRs are at each of the five steps (accepted, spec, spec accepted, tests, built); workplan tasks done of total across the release's workplans; open asks; ADRs deferred. Each number comes from the sources already read; one that cannot be computed is marked unavailable, never shown as 0.
+3. **One tree: release, then its ADRs, then each ADR's workplans, then tasks.** `PanelState.release.adrs` is the ADRs in the release, each with its state, five steps, built phases and `workplans`: the workplans whose `adr` names it, each with its status and tasks done of total. The page draws it as one tree; an ADR row opens to its workplans, a workplan row to its tasks. The gauge of ADR-2612041155 §2 stays, one segment per ADR.
+4. **What is in no release is shown as waiting for one, and can be scoped from the page.** Under the tree: "Waiting for a release", the unscheduled ADRs, each with its workplans, and the workplans that name no ADR in any release. Each unscheduled ADR has a button that puts it in the shown release: a new allow-list action `scope` on `POST /act`, which runs `hexa release scope <ADR> <VERSION>` as the named person (`hexa.person`; refused when none is named, as accept is).
+5. **The page says how fresh it is.** The header's live chip shows the seconds since the last state arrived, counting each second, and says so when the stream is lost.
+6. **The page has a chat with the agent.** A new verb, `hexa chat`, with `send` (the person's message), `reply` (the agent's) and `list --json`; the messages are lines in `.hexa/chat.jsonl` (`hexa-core/src/domain/chat.rs`, port `ChatStore` in `hexa-core/src/ports/chat.rs`). The page's chat panel posts the allow-list action `say` with the text; the server records it with `hexa chat send` as the named person. The Stop hook and the prompt hook hand each undelivered message to the running session as the person's words from the panel, the way an ask answer is handed over, and tell the agent to answer with `hexa chat reply`. The page shows the thread, and for each of the person's messages whether a session has received it. When no session is listening the page says so; the message waits.
+7. **A chat message is the person's instruction, under the page's safety rules.** It is accepted only with the token and the page's own Origin (ADR-2612051106 §5), is refused when no person is named, is drawn with `textContent`, and is limited to 4000 characters. `say` and `scope` are the only actions this ADR adds to the allow-list.
+8. **The terminal pane is not changed by this ADR.**
+
+## Features
+
+| Feature | What it does | Phase |
+|---|---|---|
+| Release-first page | The page is the next release: its ADRs, each ADR's workplans, and what waits for a release | P1 |
+| Release statistics | Completion numbers for the release: ADRs, steps, workplan tasks, asks | P1 |
+| Scope from the page | Put a waiting ADR in the release with one press | P2 |
+| Chat with the agent | Write to the running agent from the page and read its replies | P3 |
+
+## Consequences
+
+- The person reads the project as a release and how far it is, and sees every workplan under the decision it serves.
+- A workplan with no ADR, and an ADR in no release, become visible as such; today there are 15 such ADRs and 13 such workplans.
+- The chat reaches an agent only while a session runs, and only when that session next stops or takes a prompt: it is not instant, and the page says which messages have been received.
+- A message typed in the page directs the agent. The token, the Origin check and the named person are what stand between a web page and that.
+
+## Implementation
+
+### P1. The release tree and its statistics
+`hexa-core/src/domain/panel.rs` (`Release`, `ReleaseStats`, `ReleaseAdr`, `PlanRef`), the workplan read through `PanelSource` in `hexa-core/src/ports/panel.rs`, the page under `hexa-cli/assets/panel-web/`.
+
+### P2. Scope from the page
+The `scope` action in `hexa-cli/src/commands/panel.rs`, with the person check.
+
+### P3. Chat
+`hexa-core/src/domain/chat.rs`, `hexa-core/src/ports/chat.rs`, `hexa-cli/src/commands/chat.rs`, the `say` action, the hook hand-over, the page's chat panel.
+
+Gate: `cargo test -p hexa-cli --test adr_2612051506_spec`, and the page looked at in a real browser with a live update timed.
+
+## References
+
+- ADR-2612051106 (the HTML panel)
+- ADR-2612041155 (the Road screen; the gauge)
+- ADR-2612031602 (release scope: `hexa release status`, `scope`, `defer`)
