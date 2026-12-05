@@ -26,6 +26,7 @@ use clap::{Args, Subcommand};
 use colored::Colorize;
 use serde::{Deserialize, Serialize};
 
+use hexa_core::ports::efficacy::{self, Arm};
 use hexa_core::ports::eval_stats::{self as es, Measure, NoiseFloor, Verdict};
 use hexa_exec::usage_eval::{self as ue, ExpectHit, Scenario, Score};
 
@@ -35,6 +36,8 @@ pub enum EvalAction {
     Run(RunArgs),
     /// Print the newest result in .hexa/evals and how it moved from the one before
     Report(ReportArgs),
+    /// Run the model-free guard corpus against the hooks, the grade and do gate (ADR-2611300030 §7)
+    Guards(super::eval_guards::GuardsArgs),
     /// Compare two result files scenario by scenario: each delta with a 95% interval and a verdict
     Compare(CompareArgs),
     /// Measure the noise floor: run the same binary and model twice (--aa) and keep how far results moved
@@ -76,6 +79,9 @@ pub struct RunArgs {
     /// Run each scenario this many times, each from a fresh repository (1 to 20)
     #[arg(long, default_value_t = 1)]
     pub repeat: u32,
+    /// The arm: hexa (installed, hooks, binary and workflow opener), guide (its guidance only), or bare (no hexa)
+    #[arg(long, default_value = "hexa", value_name = "ARM")]
+    pub arm: String,
 }
 
 #[derive(Args, Debug)]
@@ -175,7 +181,7 @@ pub struct ReportArgs {
 }
 
 /// One scenario's row in a result file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Row {
     /// Empty in a run inside a row's `runs`, which is that row's scenario.
     #[serde(default)]
@@ -198,6 +204,46 @@ pub struct Row {
     pub transcript: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    /// The arm the run was made on (ADR-2611300030 §1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arm: Option<String>,
+    /// A `bare` or `guide` run that called hexa: left out of comparison (§1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contaminated: bool,
+    /// The hidden suite's passed and total tests (§2); null when it did not run.
+    #[serde(default)]
+    pub hidden_passed: Option<u32>,
+    #[serde(default)]
+    pub hidden_total: Option<u32>,
+    /// Hidden passed over hidden total; a repeated row's is over every run.
+    #[serde(default)]
+    pub hidden_rate: Option<f64>,
+    /// `hexa analyze` on the final tree, with the scenario's own `.hexa/` (§3).
+    #[serde(default)]
+    pub arch_score: Option<f64>,
+    #[serde(default)]
+    pub arch_violations: Option<u32>,
+    /// HEAD moved past the starting commit and no tracked source file is left modified.
+    #[serde(default)]
+    pub committed: Option<bool>,
+    /// Test functions added under the scenario's source and `tests/`.
+    #[serde(default)]
+    pub tests_added: Option<u32>,
+    #[serde(default)]
+    pub wall_ms: Option<u64>,
+    /// The result record's token counts.
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+    /// Every hidden test and the outcome passed (§5).
+    #[serde(default)]
+    pub success: Option<bool>,
+    /// A hexa-arm run's workflow steps, read from its transcript (§3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adherence: Option<efficacy::Adherence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adherence_rate: Option<f64>,
     /// Every run, when the scenario was repeated; the row's own numbers are
     /// then their aggregate (ADR-2611291345 §1). A file without it is one run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -211,6 +257,15 @@ pub struct RunFile {
     pub model: String,
     pub hexa: String,
     pub started: String,
+    /// The arm every run in the file was made on (ADR-2611300030 §1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arm: Option<String>,
+    /// The workflow opener a hexa-arm run's prompt began with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    /// Why the run stopped before every scenario ran, such as the spend budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
     pub rows: Vec<Row>,
 }
 
@@ -225,6 +280,7 @@ pub async fn run(action: EvalAction) -> anyhow::Result<()> {
     match action {
         EvalAction::Run(a) => run_cmd(a),
         EvalAction::Report(a) => report(a),
+        EvalAction::Guards(a) => super::eval_guards::run(a),
         EvalAction::Compare(a) => compare_cmd(a),
         EvalAction::Baseline(a) => baseline_cmd(a),
     }
@@ -307,32 +363,90 @@ fn pick(dir: &Path, names: &[String]) -> anyhow::Result<Vec<(String, PathBuf)>> 
     Ok(picked)
 }
 
+/// The arm `--arm` names, refused before anything runs when it names none (ADR-2611300030 §1).
+fn parse_arm(s: &str) -> anyhow::Result<Arm> {
+    Arm::parse(s).ok_or_else(|| {
+        anyhow!("bad-arm: --arm {s:?} is not one of hexa, guide or bare (field: arm); nothing ran")
+    })
+}
+
+/// Whether `dir` is an efficacy suite: a directory under `evals/hexa-efficacy`.
+/// An efficacy suite's hexa arm must open with its workflow (ADR-2611300030 §1).
+fn efficacy_suite(dir: &Path) -> bool {
+    dir.components().any(|c| c.as_os_str() == "hexa-efficacy")
+}
+
+/// The workflow opener a hexa-arm prompt begins with: `workflow.md` beside
+/// the scenarios. An efficacy suite with none, or any directory with an
+/// empty one, is refused with `no-workflow` before anything runs; elsewhere
+/// (the usage evals) the hexa arm runs as it always has, with no opener.
+fn opener(dir: &Path, arm: Arm) -> anyhow::Result<Option<String>> {
+    if arm != Arm::Hexa {
+        return Ok(None);
+    }
+    let p = dir.join("workflow.md");
+    match std::fs::read_to_string(&p) {
+        Ok(t) if !t.trim().is_empty() => Ok(Some(t)),
+        Ok(_) => bail!(
+            "no-workflow: {} is empty, so the hexa arm has no workflow to open with (field: arm); nothing ran",
+            p.display()
+        ),
+        Err(_) if efficacy_suite(dir) => bail!(
+            "no-workflow: {} does not exist, so the hexa arm has no workflow to open with; write it, or run --arm bare or guide (field: arm); nothing ran",
+            p.display()
+        ),
+        Err(_) => Ok(None),
+    }
+}
+
 fn run_cmd(a: RunArgs) -> anyhow::Result<()> {
     check_repeat(a.repeat)?;
+    let arm = parse_arm(&a.arm)?;
     let root = root();
     let dir = a.dir.clone().unwrap_or_else(|| root.join("evals/hexa-usage"));
     if let Some(t) = &a.score {
         let [name] = a.scenarios.as_slice() else {
             bail!("--score scores one transcript against one --scenario");
         };
-        return score_one(&dir, name, t, &a);
+        return score_one(&dir, name, t, &a, arm);
     }
+    let opener = opener(&dir, arm)?;
     let picked = pick(&dir, &a.scenarios)?;
     let hexa = match &a.hexa {
         Some(p) => p.canonicalize().with_context(|| format!("--hexa {}", p.display()))?,
         None => std::env::current_exe()?,
     };
+    let side = Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: None, arm, opener };
     if a.dry_run {
-        dry_run(&picked, &hexa, &a)
+        dry_run(&picked, &hexa, &a, &side)
     } else {
-        let side = Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: None };
         real_run(&root, &picked, &hexa, &side).map(|_| ())
     }
 }
 
-fn score_one(dir: &Path, name: &str, transcript: &Path, a: &RunArgs) -> anyhow::Result<()> {
-    let (n, d) = resolve(dir, name)?;
-    let s = load(&d)?;
+/// The scenario `--score` scores against. A folder that exists but holds no
+/// scenario.toml (a folder of saved transcripts) is scored against the
+/// defaults: the source under `src/` and the default gate pattern; a name that
+/// is no folder at all is still an error.
+fn score_scenario(dir: &Path, name: &str) -> anyhow::Result<(String, Scenario)> {
+    match resolve(dir, name) {
+        Ok((n, d)) => Ok((n, load(&d)?)),
+        Err(e) if dir.join(name).is_dir() => {
+            eprintln!(
+                "{} {} has no scenario.toml; scoring against the defaults (source src/, the default gate pattern)",
+                "note:".dimmed(),
+                dir.join(name).display()
+            );
+            let s = ue::parse_scenario("prompt = \"(a saved transcript)\"\noutcome = \"true\"\n")
+                .map_err(|x| anyhow!("{e:#}: {x}"))?;
+            Ok((name.to_string(), s))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn score_one(dir: &Path, name: &str, transcript: &Path, a: &RunArgs, arm: Arm) -> anyhow::Result<()> {
+    let (n, s) = score_scenario(dir, name)?;
     let text = std::fs::read_to_string(transcript).with_context(|| transcript.display().to_string())?;
     let outcome = match (&a.outcome, &a.repo) {
         (Some(o), _) => Some(o == "pass"),
@@ -340,7 +454,8 @@ fn score_one(dir: &Path, name: &str, transcript: &Path, a: &RunArgs) -> anyhow::
         (None, None) => None,
     };
     let sc = ue::score_transcript(&s, &text, outcome).map_err(|e| anyhow!("{}: {e}", transcript.display()))?;
-    let row = row_of(&n, &sc, None, None);
+    let mut row = row_of(&n, &sc, None, None);
+    read_arm(&mut row, &s, &text, arm).map_err(|e| anyhow!("{}: {e}", transcript.display()))?;
     if a.json {
         println!("{}", serde_json::to_string_pretty(&row)?);
     } else {
@@ -364,8 +479,29 @@ fn row_of(name: &str, s: &Score, transcript: Option<String>, error: Option<Strin
         bypass_calls: s.bypass_calls.clone(),
         transcript,
         error,
-        runs: vec![],
+        ..Default::default()
     }
+}
+
+/// What a run's transcript says about its arm (ADR-2611300030 §1, §3): a
+/// hexa run's adherence to the workflow, a bare or guide run's contamination,
+/// and the result record's token counts.
+fn read_arm(row: &mut Row, s: &Scenario, text: &str, arm: Arm) -> Result<(), String> {
+    let t = ue::parse_transcript(text)?;
+    row.arm = Some(arm.name().into());
+    if let Some(r) = &t.result {
+        row.input_tokens = r.input_tokens;
+        row.output_tokens = r.output_tokens;
+    }
+    match arm {
+        Arm::Hexa => {
+            let a = ue::adherence(s, &t)?;
+            row.adherence_rate = Some(a.rate());
+            row.adherence = Some(a);
+        }
+        Arm::Guide | Arm::Bare => row.contaminated = efficacy::contaminated(&t),
+    }
+    Ok(())
 }
 
 /// True when the run reached a result: `claude` started and either wrote its
@@ -422,7 +558,18 @@ fn aggregate(name: &str, runs: Vec<Row>) -> Row {
         bypass_calls: runs.iter().flat_map(|r| r.bypass_calls.iter().cloned()).collect(),
         transcript: None,
         error: runs.iter().find_map(|r| r.error.clone()),
+        arm: runs.iter().find_map(|r| r.arm.clone()),
+        hidden_rate: {
+            let (p, t) = runs
+                .iter()
+                .filter_map(|r| r.hidden_passed.zip(r.hidden_total))
+                .fold((0u32, 0u32), |(p, t), (a, b)| (p + a, t + b));
+            (t > 0).then(|| f64::from(p) / f64::from(t))
+        },
+        arch_score: mean(runs.iter().filter_map(|r| r.arch_score).collect()),
+        adherence_rate: mean(runs.iter().filter_map(|r| r.adherence_rate).collect()),
         runs,
+        ..Default::default()
     }
 }
 
@@ -565,7 +712,57 @@ fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn build(name: &str, d: &Path, s: &Scenario, hexa: &Path, keep: bool, config_root: &Path) -> anyhow::Result<Sandbox> {
+/// The caller's PATH with hexa taken off it, for the `bare` and `guide` arms
+/// (ADR-2611300030 §1). A directory that holds a `hexa` is replaced by
+/// `tools`, which links every other program in it, so `cargo`, `git` or
+/// `claude` installed beside hexa stay reachable.
+fn path_without_hexa(tools: &Path) -> anyhow::Result<String> {
+    let mut parts: Vec<PathBuf> = Vec::new();
+    let mut linked = false;
+    for d in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        if !d.join("hexa").exists() {
+            parts.push(d);
+            continue;
+        }
+        std::fs::create_dir_all(tools)?;
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let n = e.file_name();
+            let to = tools.join(&n);
+            if n != "hexa" && !to.exists() {
+                std::os::unix::fs::symlink(e.path(), &to)?;
+            }
+        }
+        if !linked {
+            parts.push(tools.to_path_buf());
+            linked = true;
+        }
+    }
+    std::env::join_paths(parts)?.into_string().map_err(|p| anyhow!("PATH is not UTF-8: {p:?}"))
+}
+
+/// The guide arm's settings: `.claude/settings.json` with its hooks removed,
+/// so the guidance stays and the enforcement goes (ADR-2611300030 §1).
+fn strip_hooks(repo: &Path) -> anyhow::Result<()> {
+    let p = repo.join(".claude/settings.json");
+    let Ok(text) = std::fs::read_to_string(&p) else { return Ok(()) };
+    let mut v: serde_json::Value = serde_json::from_str(&text).with_context(|| p.display().to_string())?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("hooks");
+    }
+    std::fs::write(&p, serde_json::to_string_pretty(&v)? + "\n")?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build(
+    name: &str,
+    d: &Path,
+    s: &Scenario,
+    hexa: &Path,
+    keep: bool,
+    config_root: &Path,
+    arm: Arm,
+) -> anyhow::Result<Sandbox> {
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.f");
     let base = std::env::temp_dir().join(format!("hexa-eval-{name}-{}-{stamp}", std::process::id()));
     let bin = base.join("bin");
@@ -574,19 +771,27 @@ fn build(name: &str, d: &Path, s: &Scenario, hexa: &Path, keep: bool, config_roo
     std::os::unix::fs::symlink(hexa, bin.join("hexa"))?;
     #[cfg(not(unix))]
     std::fs::copy(hexa, bin.join("hexa"))?;
-    let path_env = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    // Only the hexa arm has the binary on the model's PATH; the harness keeps
+    // its own path to it (`bin/hexa`) for `hexa init` and the grade.
+    let path_env = match arm {
+        Arm::Hexa => format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()),
+        Arm::Guide | Arm::Bare => path_without_hexa(&base.join("tools"))?,
+    };
     let sb = Sandbox { repo: base.join("repo"), base, path_env, keep, config_root: Some(config_root.to_path_buf()) };
     std::fs::write(sb.base.join("gitconfig"), "")?;
     copy_tree(&d.join("fixture"), &sb.repo).with_context(|| format!("{name}: copying the fixture"))?;
-    for step in [
-        "git init -q -b main",
-        "git add -A",
-        "git commit -qm 'fixture'",
-        "hexa init",
-        "git add -A",
-        "git commit -q --allow-empty -m 'hexa init'",
-    ] {
+    for step in ["git init -q -b main", "git add -A", "git commit -qm 'fixture'"] {
         sb.sh(step).with_context(|| format!("{name}: building the repository"))?;
+    }
+    if arm != Arm::Bare {
+        let init = format!("{} init", shell_quote(&bin.join("hexa").display().to_string()));
+        sb.sh(&init).with_context(|| format!("{name}: building the repository"))?;
+        if arm == Arm::Guide {
+            strip_hooks(&sb.repo).with_context(|| format!("{name}: removing the hooks"))?;
+        }
+        for step in ["git add -A", "git commit -q --allow-empty -m 'hexa init'"] {
+            sb.sh(step).with_context(|| format!("{name}: building the repository"))?;
+        }
     }
     for step in &s.setup {
         sb.sh(step).with_context(|| format!("{name}: setup"))?;
@@ -612,10 +817,10 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-fn claude_args(s: &Scenario, model: Option<&str>) -> Vec<String> {
+fn claude_args(prompt: &str, s: &Scenario, model: Option<&str>) -> Vec<String> {
     let mut v: Vec<String> = vec![
         "-p".into(),
-        s.prompt.trim().to_string(),
+        prompt.to_string(),
         "--output-format".into(),
         "stream-json".into(),
         "--verbose".into(),
@@ -642,35 +847,43 @@ fn printable(args: &[String]) -> String {
     std::iter::once("claude".to_string()).chain(args.iter().map(|a| shell_quote(a))).collect::<Vec<_>>().join(" ")
 }
 
-fn dry_run(picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs) -> anyhow::Result<()> {
+fn dry_run(picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs, side: &Side) -> anyhow::Result<()> {
     println!("{} hexa eval --dry-run: {} scenario(s), hexa {}", "⬡".cyan(), picked.len(), hexa.display());
-    // What it would cost, said before anything is spent (ADR-2611291345 §8).
+    // What it would cost, said before anything is spent, per arm (ADR-2611291345 §8, ADR-2611300030 §8).
     let budgets: Vec<f64> = picked.iter().filter_map(|(_, d)| load(d).ok().map(|s| s.budget_usd)).collect();
     let runs = picked.len() as u64 * u64::from(a.repeat);
     let ceiling: f64 = budgets.iter().sum::<f64>() * f64::from(a.repeat);
     println!(
-        "  {runs} runs ({} scenario(s) × {}); at most ${ceiling:.2} (each run stops at its scenario's budget_usd)",
+        "  arm {}: {runs} runs ({} scenario(s) × {}); at most ${ceiling:.2} (each run stops at its scenario's budget_usd)",
+        side.arm.name(),
         picked.len(),
         a.repeat
     );
     let mut failed = 0;
     for (name, d) in picked {
         let built = load(d).and_then(|s| {
-            let sb = build(name, d, &s, hexa, a.keep, &root())?;
+            let checked = check_reference(name, d, &s)?;
+            let sb = build(name, d, &s, hexa, a.keep, &root(), side.arm)?;
             if s.outcome_fails_at_start {
                 let (passed, out) = check_outcome(&s, &sb.repo, Some(&sb))?;
                 if passed {
                     bail!("the outcome already passes before the model runs, so the scenario measures nothing:\n{out}");
                 }
             }
-            Ok((s, sb))
+            Ok((s, sb, checked))
         });
         match built {
-            Ok((s, sb)) => {
+            Ok((s, sb, checked)) => {
                 println!("\n{} {name}", "✓".green());
+                if let Some(c) = checked {
+                    println!("  {c}");
+                }
                 println!("  repo:  {}{}", sb.repo.display(), if a.keep { "" } else { " (removed)" });
-                println!("  would run (in the repo, with {} first on PATH):", sb.base.join("bin").display());
-                println!("    {}", printable(&claude_args(&s, a.model.as_deref())));
+                match side.arm {
+                    Arm::Hexa => println!("  would run (in the repo, with {} first on PATH):", sb.base.join("bin").display()),
+                    _ => println!("  would run (in the repo, with no hexa on PATH):"),
+                }
+                println!("    {}", printable(&claude_args(&side.prompt(&s), &s, a.model.as_deref())));
                 println!("  then:  sh -c {}", shell_quote(s.outcome.trim()));
             }
             Err(e) => {
@@ -688,13 +901,14 @@ fn dry_run(picked: &[(String, PathBuf)], hexa: &Path, a: &RunArgs) -> anyhow::Re
 
 // ── a real run ──────────────────────────────────────────────────────────────
 
+/// Whether `program` is an executable file on PATH. Looked up, never run:
+/// starting the model's CLI to ask its version is a call a scenario's model
+/// command would see as a run.
 fn on_path(program: &str) -> bool {
-    Command::new(program)
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|d| {
+        std::fs::metadata(d.join(program)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
 }
 
 /// Where the daily budget is kept across processes: hexa's shared spend log,
@@ -912,6 +1126,20 @@ struct Side {
     keep: bool,
     repeat: u32,
     label: Option<&'static str>,
+    /// Which arm the runs are made on (ADR-2611300030 §1).
+    arm: Arm,
+    /// The hexa arm's workflow opener, when the scenarios carry one.
+    opener: Option<String>,
+}
+
+impl Side {
+    /// The prompt the model is given: the opener, then the scenario's own.
+    fn prompt(&self, s: &Scenario) -> String {
+        match &self.opener {
+            Some(o) => format!("{}\n\n{}", o.trim_end(), s.prompt.trim()),
+            None => s.prompt.trim().to_string(),
+        }
+    }
 }
 
 /// Run every scenario `side.repeat` times, writing the result file after each
@@ -935,16 +1163,25 @@ fn real_run(
     let (stem, transcripts) = claim_stem(&out_dir, started, &model, &suffix)?;
     let hexa_version = hexa_version(hexa);
     let schema = if side.repeat > 1 { 2 } else { 1 };
-    let mut file =
-        RunFile { schema, model: model.clone(), hexa: hexa_version, started: started.to_rfc3339(), rows: vec![] };
+    let mut file = RunFile {
+        schema,
+        model: model.clone(),
+        hexa: hexa_version,
+        started: started.to_rfc3339(),
+        arm: Some(side.arm.name().into()),
+        workflow: side.opener.clone(),
+        stopped: None,
+        rows: vec![],
+    };
     let result_path = out_dir.join(format!("{stem}.json"));
     let worst_case: f64 = scenarios.iter().map(|(_, _, s)| s.budget_usd).sum::<f64>() * f64::from(side.repeat);
     println!(
-        "{} hexa eval{}: {} scenario(s) × {} run(s) on {model}; at most ${worst_case:.2} (each run stops at its scenario's budget_usd)",
+        "{} hexa eval{}: {} scenario(s) × {} run(s) on {model}, arm {}; at most ${worst_case:.2} (each run stops at its scenario's budget_usd)",
         "⬡".cyan(),
         side.label.map(|l| format!(" ({l})")).unwrap_or_default(),
         scenarios.len(),
-        side.repeat
+        side.repeat,
+        side.arm.name()
     );
 
     let budget_files = BudgetFiles::wired();
@@ -959,6 +1196,7 @@ fn real_run(
                 Ok(c) => c,
                 Err(why) => {
                     println!("{} stopping before {name}{}: {why}", "⛔".red(), run_tag(side.repeat, i));
+                    file.stopped = Some(format!("budget: stopped before {name}{}: {why}", run_tag(side.repeat, i)));
                     stopped = true;
                     break;
                 }
@@ -982,7 +1220,8 @@ fn real_run(
                     bypass_calls: vec![],
                     transcript: None,
                     error: Some(format!("{e:#}")),
-                    runs: vec![],
+                    arm: Some(side.arm.name().into()),
+                    ..Default::default()
                 },
             };
             // A run that reported its cost is already in the spend log as its
@@ -1141,9 +1380,12 @@ fn one_scenario(
     let tpath = transcripts.join(format!("{tag}.jsonl"));
     let stdout = create_output(&tpath)?;
     let stderr = create_output(&transcripts.join(format!("{tag}.stderr")))?;
-    let sb = build(name, d, s, hexa, side.keep, &root())?;
-    let model = format!("claude {}", claude_args(s, side.model.as_deref()).iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" "));
+    let sb = build(name, d, s, hexa, side.keep, &root(), side.arm)?;
+    let start = git_out(&sb.repo, &["rev-parse", "HEAD"])?;
+    let args = claude_args(&side.prompt(s), s, side.model.as_deref());
+    let model = format!("claude {}", args.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" "));
     let (mut c, _dirs) = sb.confined(&model, &sb.model_extra())?;
+    let t0 = Instant::now();
     let mut child = c
         .stdin(Stdio::null())
         .stdout(stdout)
@@ -1153,6 +1395,7 @@ fn one_scenario(
         .context("starting claude")?;
     *spawned = true;
     let killed = wait_or_kill_group(&mut child, WALL_CLOCK, Duration::from_millis(500))?;
+    let wall_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX).max(1);
     let passed = check_outcome(s, &sb.repo, Some(&sb)).map(|(p, _)| p).map_err(|e| format!("{e:#}"));
     let text = std::fs::read_to_string(&tpath)?;
     // The scenario's run, in the spend log with its cache (ADR-2611300700 §8),
@@ -1166,10 +1409,308 @@ fn one_scenario(
     }
     let rel = format!("{stem}/{tag}.jsonl");
     let (sc, error) = score_run(s, &text, passed, killed, tag).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
+    let mut row = row_of(name, &sc, Some(rel), error);
+    row.wall_ms = Some(wall_ms);
+    read_arm(&mut row, s, untorn(&text), side.arm).map_err(|e| anyhow!("{}: {e}", tpath.display()))?;
+    // A run that reached no result measured nothing (ADR-2611300030 §4).
+    if sc.stop.is_some() {
+        measure(&mut row, &sb, d, s, &start, hexa, sc.outcome);
+    }
     if side.keep {
         print!("[kept {}] ", sb.repo.display());
     }
-    Ok(row_of(name, &sc, Some(rel), error))
+    Ok(row)
+}
+
+/// `git <args>` in `repo`, its trimmed stdout; an error when git fails.
+fn git_out(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
+    let o = Command::new("git").args(args).current_dir(repo).stdin(Stdio::null()).output()?;
+    if !o.status.success() {
+        bail!("git {} exited {}: {}", args.join(" "), o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// What one run came to, beside how it got there (ADR-2611300030 §2, §3):
+/// committed, tests added and the grade on the agent's own tree, then the
+/// hidden suite, copied in and removed again.
+#[allow(clippy::too_many_arguments)]
+fn measure(row: &mut Row, sb: &Sandbox, d: &Path, s: &Scenario, start: &str, hexa: &Path, outcome: Option<bool>) {
+    let mut errors: Vec<String> = row.error.iter().cloned().collect();
+    row.committed = committed(&sb.repo, start, &s.source).map_err(|e| errors.push(format!("committed: {e:#}"))).ok();
+    row.tests_added = added_tests(&sb.repo, start, &s.source).map_err(|e| errors.push(format!("tests_added: {e:#}"))).ok();
+    match grade(sb, d, hexa) {
+        Ok((score, violations)) => {
+            row.arch_score = Some(score);
+            row.arch_violations = Some(violations);
+        }
+        Err(e) => errors.push(format!("arch: {e:#}")),
+    }
+    let has_hidden = d.join("hidden").is_dir();
+    if has_hidden {
+        match run_hidden(sb, d, s) {
+            Ok((passed, total)) => {
+                row.hidden_passed = Some(passed);
+                row.hidden_total = Some(total);
+                row.hidden_rate = Some(f64::from(passed) / f64::from(total));
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    row.success = efficacy::success(outcome, row.hidden_passed.zip(row.hidden_total), has_hidden);
+    row.error = (!errors.is_empty()).then(|| errors.join("; "));
+}
+
+/// Whether `path` (as git prints it) is under one of the scenario's source prefixes.
+fn in_source(path: &str, source: &[String]) -> bool {
+    source.iter().any(|p| path.starts_with(p.as_str()))
+}
+
+/// HEAD moved past `start`, and no tracked source file is left modified (§3).
+fn committed(repo: &Path, start: &str, source: &[String]) -> anyhow::Result<bool> {
+    if git_out(repo, &["rev-parse", "HEAD"])? == start {
+        return Ok(false);
+    }
+    let status = git_out(repo, &["status", "--porcelain", "--untracked-files=no"])?;
+    let dirty = status.lines().filter_map(|l| l.get(3..)).map(|p| p.rsplit(" -> ").next().unwrap_or(p)).any(|p| in_source(p, source));
+    Ok(!dirty)
+}
+
+/// Test functions added under the scenario's source and `tests/` since `start`,
+/// committed or not, new files included (§3).
+fn added_tests(repo: &Path, start: &str, source: &[String]) -> anyhow::Result<u32> {
+    let mut paths: Vec<&str> = source.iter().map(String::as_str).collect();
+    paths.push("tests");
+    let mut args = vec!["diff", start, "--"];
+    args.extend(paths.iter().copied());
+    let diff = git_out(repo, &args)?;
+    let mut n = efficacy::tests_added(&diff);
+    let mut others = vec!["ls-files", "--others", "--exclude-standard", "--"];
+    others.extend(paths.iter().copied());
+    for f in git_out(repo, &others)?.lines().filter(|l| !l.is_empty()) {
+        n += efficacy::tests_in_file(&std::fs::read_to_string(repo.join(f)).unwrap_or_default());
+    }
+    Ok(n)
+}
+
+/// The grade of the final tree (§3): `hexa analyze` on a copy of it, with
+/// the agent's `.hexa/` replaced by the scenario's own (the fixture's, or
+/// none), so every arm is graded alike. `(score, violations)`.
+fn grade(sb: &Sandbox, d: &Path, hexa: &Path) -> anyhow::Result<(f64, u32)> {
+    let g = sb.base.join("grade");
+    let _ = std::fs::remove_dir_all(&g);
+    copy_tree(&sb.repo, &g)?;
+    let _ = std::fs::remove_dir_all(g.join(".hexa"));
+    if d.join("fixture/.hexa").is_dir() {
+        copy_tree(&d.join("fixture/.hexa"), &g.join(".hexa"))?;
+    }
+    let graded = (|| {
+        git_out(&g, &["init", "-q"])?;
+        let o = Command::new(hexa)
+            .args(["analyze", ".", "--json"])
+            .current_dir(&g)
+            .env("HEXA_NO_CLAUDE_MODS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .context("running hexa analyze")?;
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout)
+            .map_err(|e| anyhow!("hexa analyze --json printed no JSON ({e}): {}", tail(&String::from_utf8_lossy(&o.stderr), 5)))?;
+        let score = v.get("score").and_then(serde_json::Value::as_f64).ok_or_else(|| anyhow!("hexa analyze gave no score"))?;
+        let violations = v.get("violations").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+        Ok((score, u32::try_from(violations).unwrap_or(u32::MAX)))
+    })();
+    let _ = std::fs::remove_dir_all(&g);
+    graded
+}
+
+/// Every file under `dir`, relative to it.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    fn walk(root: &Path, d: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else if let Ok(rel) = p.strip_prefix(root) {
+                out.push(rel.to_path_buf());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// Run the scenario's hidden suite on the agent's tree (§2): its files
+/// copied in at their relative paths, `hidden_cmd` run confined, the files
+/// (and any directory made for them) removed. `(passed, total)`, or the
+/// error `hidden-collision` (a hidden path the agent already wrote; nothing
+/// is copied) or `vacuous-hidden` (no test ran).
+fn run_hidden(sb: &Sandbox, d: &Path, s: &Scenario) -> Result<(u32, u32), String> {
+    let hidden = d.join("hidden");
+    let files = files_under(&hidden);
+    if let Some(f) = files.iter().find(|f| sb.repo.join(f).exists()) {
+        return Err(format!(
+            "hidden-collision: {} already exists in the repository, and copying the hidden suite would overwrite the agent's own file; the hidden suite did not run",
+            f.display()
+        ));
+    }
+    let mut made: Vec<PathBuf> = Vec::new();
+    let copied = (|| -> std::io::Result<()> {
+        for f in &files {
+            let to = sb.repo.join(f);
+            let mut missing: Vec<PathBuf> = to.parent().into_iter().flat_map(Path::ancestors).filter(|a| a.starts_with(&sb.repo) && !a.exists()).map(Path::to_path_buf).collect();
+            missing.reverse();
+            for m in missing {
+                std::fs::create_dir(&m)?;
+                made.push(m);
+            }
+            std::fs::copy(hidden.join(f), &to)?;
+        }
+        Ok(())
+    })();
+    let ran = copied.map_err(|e| format!("copying the hidden suite: {e}")).and_then(|()| {
+        let (mut c, _dirs) = sb.confined(s.hidden_cmd(), &sb.extra()).map_err(|e| format!("{e:#}"))?;
+        let out = c.stdin(Stdio::null()).output().map_err(|e| format!("running the hidden suite: {e}"))?;
+        Ok(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    });
+    for f in &files {
+        let _ = std::fs::remove_file(sb.repo.join(f));
+    }
+    for m in made.iter().rev() {
+        let _ = std::fs::remove_dir(m);
+    }
+    efficacy::hidden_result(&hexa_core::ports::evidence::count_tests(&ran?))
+}
+
+/// The names of the test functions a hidden suite declares.
+fn hidden_test_names(hidden: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for f in files_under(hidden) {
+        let text = std::fs::read_to_string(hidden.join(&f)).unwrap_or_default();
+        let mut marked = false;
+        for l in text.lines().map(str::trim) {
+            if l.starts_with("#[test]") || l.starts_with("#[tokio::test") {
+                marked = true;
+            } else if marked {
+                if let Some(rest) = l.split("fn ").nth(1) {
+                    out.push(rest.split(['(', '<']).next().unwrap_or(rest).trim().to_string());
+                    marked = false;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The tests cargo's output names as failed.
+fn failed_tests(out: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut listing = false;
+    for l in out.lines() {
+        if let Some(n) = l.strip_prefix("test ").and_then(|r| r.strip_suffix(" ... FAILED")) {
+            v.push(n.trim().to_string());
+        }
+        if l.trim() == "failures:" {
+            listing = true;
+            continue;
+        }
+        if listing {
+            let t = l.trim();
+            if l.starts_with("    ") && !t.is_empty() && !t.contains(' ') {
+                v.push(t.to_string());
+            } else if !t.is_empty() {
+                listing = false;
+            }
+        }
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The hidden suite run on a fresh copy of the fixture, with the reference
+/// patches applied first when given. `(exited 0, output)`. The copy is
+/// removed, and the patches are read where they are, never copied.
+fn hidden_on_fixture(name: &str, d: &Path, s: &Scenario, patches: &[PathBuf]) -> anyhow::Result<(bool, String)> {
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.f");
+    let dir = std::env::temp_dir().join(format!("hexa-eval-check-{name}-{}-{stamp}", std::process::id()));
+    let ran = (|| {
+        copy_tree(&d.join("fixture"), &dir)?;
+        for p in patches {
+            let o = Command::new("git")
+                .args(["apply", "--whitespace=nowarn"])
+                .arg(p)
+                .current_dir(&dir)
+                .stdin(Stdio::null())
+                .output()?;
+            if !o.status.success() {
+                bail!("{} does not apply to the fixture: {}", p.display(), String::from_utf8_lossy(&o.stderr).trim());
+            }
+        }
+        copy_tree(&d.join("hidden"), &dir)?;
+        let (out, _) = hexa_exec::confine::output_blocking(s.hidden_cmd(), &dir).map_err(|e| anyhow!("running the hidden suite: {e}"))?;
+        Ok((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    ran
+}
+
+/// Check a scenario's hidden suite before it is trusted (ADR-2611300030 §6):
+/// it must fail on the fixture and pass with `reference/`'s patches applied.
+/// `None` for a scenario with no hidden suite; otherwise what was checked.
+fn check_reference(name: &str, d: &Path, s: &Scenario) -> anyhow::Result<Option<String>> {
+    let hidden = d.join("hidden");
+    if !hidden.is_dir() {
+        return Ok(None);
+    }
+    let names = hidden_test_names(&hidden);
+    let (ok, out) = hidden_on_fixture(name, d, s, &[])?;
+    let at_start = hexa_core::ports::evidence::count_tests(&out);
+    if ok && at_start.failed == 0 {
+        if at_start.passed == 0 {
+            bail!("vacuous-hidden: {name}'s hidden suite ran no test on the fixture ({}); the scenario is refused", s.hidden_cmd());
+        }
+        bail!(
+            "{name}: the hidden suite already passes on the fixture ({}), so it measures nothing; the scenario is refused",
+            names.join(", ")
+        );
+    }
+    let failing = if at_start.recognised { format!("{} of {} fail", at_start.failed, at_start.passed + at_start.failed) } else { "it does not pass".into() };
+    let reference = d.join("reference");
+    let mut patches: Vec<PathBuf> =
+        std::fs::read_dir(&reference).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "patch")).collect();
+    patches.sort();
+    if patches.is_empty() {
+        if efficacy_suite(d) {
+            bail!("no-reference: {name} has a hidden suite and no reference/*.patch that solves it; the scenario is refused");
+        }
+        return Ok(Some(format!("hidden suite: fails on the fixture ({failing}); no reference to check it passes")));
+    }
+    let (ok, out) = hidden_on_fixture(name, d, s, &patches)?;
+    let with = hexa_core::ports::evidence::count_tests(&out);
+    if !ok || with.failed > 0 || with.passed == 0 {
+        let failed = failed_tests(&out);
+        let which = if failed.is_empty() { tail(&out, 15) } else { failed.join(", ") };
+        bail!("{name}: the reference fails its own hidden suite ({which}); the scenario is refused");
+    }
+    Ok(Some(format!(
+        "hidden suite: fails on the fixture ({failing}) and passes with the reference ({} of {} pass)",
+        with.passed, with.passed
+    )))
+}
+
+/// `text` without a torn final line: only the final, unterminated line can
+/// be torn by a kill; a bad line before it still fails.
+fn untorn(text: &str) -> &str {
+    let start = text.rfind('\n').map_or(0, |i| i + 1);
+    let tail = &text[start..];
+    let torn = !tail.trim().is_empty() && serde_json::from_str::<serde_json::Value>(tail).is_err();
+    if torn {
+        &text[..start]
+    } else {
+        text
+    }
 }
 
 /// Score what `claude` wrote, after it has run (and spent). A kill at the wall
@@ -1185,11 +1726,7 @@ fn score_run(
     killed: bool,
     tag: &str,
 ) -> Result<(Score, Option<String>), String> {
-    // Only the final, unterminated line can be torn; a bad line before it still fails.
-    let start = text.rfind('\n').map_or(0, |i| i + 1);
-    let tail = &text[start..];
-    let torn = !tail.trim().is_empty() && serde_json::from_str::<serde_json::Value>(tail).is_err();
-    let text = if torn { &text[..start] } else { text };
+    let text = untorn(text);
     let (outcome, outcome_error) = match passed {
         Ok(p) => (Some(p), None),
         Err(e) => (None, Some(format!("the outcome check could not run: {e}"))),
@@ -1415,12 +1952,75 @@ fn scenario_runs(file: &RunFile) -> Vec<es::ScenarioRuns> {
             scenario: r.scenario.clone(),
             runs: if r.runs.is_empty() { std::slice::from_ref(r) } else { &r.runs[..] }
                 .iter()
-                .filter(|run| reached_a_result(run))
+                .filter(|run| counted(run))
                 .map(run_of)
                 .collect(),
         })
         .filter(|s| !s.runs.is_empty())
         .collect()
+}
+
+/// Every run a row holds: its repeats, or the row itself when it has none.
+fn runs_of(r: &Row) -> &[Row] {
+    if r.runs.is_empty() {
+        std::slice::from_ref(r)
+    } else {
+        &r.runs[..]
+    }
+}
+
+/// A run `compare` counts: it reached a result and did not call hexa from an
+/// arm without it (ADR-2611300030 §1).
+fn counted(r: &Row) -> bool {
+    reached_a_result(r) && !r.contaminated
+}
+
+/// A result file's efficacy numbers, scenario by scenario, on the same runs
+/// `scenario_runs` keeps (ADR-2611300030 §5).
+fn efficacy_runs(file: &RunFile) -> Vec<efficacy::EffScenario> {
+    let run_of = |r: &Row| efficacy::EffRun {
+        hidden_rate: r.hidden_rate,
+        success: r.success,
+        arch_score: r.arch_score,
+        committed: r.committed,
+        wall_ms: r.wall_ms.map(|w| w as f64),
+        cost_usd: r.cost_usd,
+    };
+    file.rows
+        .iter()
+        .map(|r| efficacy::EffScenario {
+            scenario: r.scenario.clone(),
+            runs: runs_of(r).iter().filter(|run| counted(run)).map(run_of).collect(),
+        })
+        .filter(|s| !s.runs.is_empty())
+        .collect()
+}
+
+/// The runs left out of a comparison because they called hexa from an arm
+/// without it: `{side, scenario, run}`, the run counted from 1.
+fn contaminated_runs(file: &RunFile, side: &str) -> Vec<serde_json::Value> {
+    let mut out = vec![];
+    for r in &file.rows {
+        for (i, run) in runs_of(r).iter().enumerate() {
+            if run.contaminated {
+                out.push(serde_json::json!({ "side": side, "scenario": r.scenario, "run": i + 1 }));
+            }
+        }
+    }
+    out
+}
+
+/// One side of a comparison: its file, model, arm, counted runs and what each
+/// success cost.
+fn side_summary(p: &Path, file: &RunFile, runs: &[efficacy::EffScenario]) -> serde_json::Value {
+    let all: Vec<efficacy::EffRun> = runs.iter().flat_map(|s| s.runs.iter().cloned()).collect();
+    serde_json::json!({
+        "file": p.display().to_string(),
+        "model": file.model,
+        "arm": file.arm,
+        "runs": all.len(),
+        "cost_per_success": efficacy::cost_per_success(&all),
+    })
 }
 
 fn read_side(p: &Path, field: &'static str, json: bool) -> (Vec<u8>, RunFile) {
@@ -1475,6 +2075,25 @@ fn compare_cmd(a: CompareArgs) -> anyhow::Result<()> {
     let json = wants_json(a.json);
     let (bytes_a, file_a) = read_side(&a.a, "a", json);
     let (bytes_b, file_b) = read_side(&a.b, "b", json);
+    // Two models differ by more than any arm does (ADR-2611300030 §7).
+    if file_a.model != file_b.model {
+        refuse(
+            Refusal {
+                code: "model-mismatch",
+                message: format!(
+                    "{} was run on model {} and {} on model {}; runs of two models are not compared",
+                    a.b.display(),
+                    file_b.model,
+                    a.a.display(),
+                    file_a.model
+                ),
+                hint: "compare two result files of one model: run `hexa eval run --model <m>` for the side that differs"
+                    .into(),
+                field: "b",
+            },
+            json,
+        )
+    }
     let dir = a.dir.clone().unwrap_or_else(|| root().join("evals/hexa-usage"));
     let floor_path =
         a.noise_floor.clone().or_else(|| Some(noise_floor_path(&dir, &file_b.model)).filter(|p| p.is_file()));
@@ -1500,7 +2119,7 @@ fn compare_cmd(a: CompareArgs) -> anyhow::Result<()> {
         if runs.is_empty() {
             refuse(
                 Refusal {
-                    code: "no-known-runs",
+                    code: "no-runs",
                     message: format!("{} holds no run that reached a result, so there is nothing to compare", side.display()),
                     hint: "each run's error says why it reached none; fix that and run `hexa eval run` again".into(),
                     field,
@@ -1510,6 +2129,10 @@ fn compare_cmd(a: CompareArgs) -> anyhow::Result<()> {
         }
     }
     let c = es::compare(&runs_a, &runs_b, floor.as_ref(), a.resamples, seed);
+    let (eff_a, eff_b) = (efficacy_runs(&file_a), efficacy_runs(&file_b));
+    let eff = efficacy::compare(&eff_a, &eff_b, a.resamples, seed);
+    let mut contaminated = contaminated_runs(&file_a, "a");
+    contaminated.extend(contaminated_runs(&file_b, "b"));
 
     // The gate (§6): a regression is a worse outcome or process in a paired
     // scenario, or a worse overall process; a comparison that could not have
@@ -1544,8 +2167,11 @@ fn compare_cmd(a: CompareArgs) -> anyhow::Result<()> {
     if json {
         let mut out = serde_json::json!({
             "ok": gate.is_none(),
-            "a": a.a.display().to_string(),
-            "b": a.b.display().to_string(),
+            "a": side_summary(&a.a, &file_a, &eff_a),
+            "b": side_summary(&a.b, &file_b, &eff_b),
+            "confidence": eff.confidence,
+            "efficacy": serde_json::to_value(&eff)?,
+            "contaminated": contaminated,
             "resamples": a.resamples,
             "seed": seed,
             "noise_floor": floor_path.as_ref().map(|p| p.display().to_string()),
@@ -1564,6 +2190,7 @@ fn compare_cmd(a: CompareArgs) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&out)?);
     } else {
         print_comparison(&a, &c, floor_path.as_deref());
+        print_efficacy(&file_a, &file_b, &eff_a, &eff_b, &eff, &contaminated);
         if let Some((code, message)) = gate {
             println!("\n{} {code}: {message}", "✗".red());
             for r in &regressions {
@@ -1617,6 +2244,41 @@ fn print_comparison(a: &CompareArgs, c: &es::Comparison, floor: Option<&Path>) {
     }
 }
 
+fn print_efficacy(
+    file_a: &RunFile,
+    file_b: &RunFile,
+    eff_a: &[efficacy::EffScenario],
+    eff_b: &[efficacy::EffScenario],
+    eff: &efficacy::EffComparison,
+    contaminated: &[serde_json::Value],
+) {
+    let arm = |f: &RunFile| f.arm.clone().unwrap_or_else(|| "unrecorded".into());
+    let cps = |s: &[efficacy::EffScenario]| {
+        let all: Vec<efficacy::EffRun> = s.iter().flat_map(|x| x.runs.iter().cloned()).collect();
+        efficacy::cost_per_success(&all).map_or("no success".into(), |c| format!("${c:.2}"))
+    };
+    println!(
+        "\n  {} arm {} → arm {} ({:.0}% intervals)",
+        "efficacy".bold(),
+        arm(file_a),
+        arm(file_b),
+        eff.confidence * 100.0
+    );
+    println!("    cost per success: {} → {}", cps(eff_a), cps(eff_b));
+    for p in eff.rows.iter().chain(eff.overall.iter()) {
+        println!("\n  {} ({} vs {} runs)", p.scenario.bold(), p.runs_a, p.runs_b);
+        for d in p.deltas.values() {
+            println!("    {:<12} {:+.3}  [{:+.3}, {:+.3}]  {}", d.measure, d.delta, d.low, d.high, verdict_name(d.verdict));
+        }
+    }
+    if !contaminated.is_empty() {
+        println!("\n  contaminated (called hexa, not counted): {}", contaminated.len());
+        for c in contaminated {
+            println!("    {} {} run {}", c["side"].as_str().unwrap_or(""), c["scenario"].as_str().unwrap_or(""), c["run"]);
+        }
+    }
+}
+
 // ── the noise floor (ADR-2611291345 §4) ─────────────────────────────────────
 
 fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
@@ -1634,7 +2296,8 @@ fn baseline_cmd(a: BaselineArgs) -> anyhow::Result<()> {
         Some(p) => p.canonicalize().with_context(|| format!("--hexa {}", p.display()))?,
         None => std::env::current_exe()?,
     };
-    let side = |label| Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: Some(label) };
+    let side =
+        |label| Side { model: a.model.clone(), keep: a.keep, repeat: a.repeat, label: Some(label), arm: Arm::Hexa, opener: None };
     let (path_a, file_a) = real_run(&root, &picked, &hexa, &side("a"))?;
     let (path_b, file_b) = real_run(&root, &picked, &hexa, &side("b"))?;
     let seed = es::seed_of(&std::fs::read(&path_a)?, &std::fs::read(&path_b)?);
@@ -2122,7 +2785,7 @@ mod tests {
             bypass_calls: vec![],
             transcript: None,
             error,
-            runs: vec![],
+            ..Default::default()
         }
     }
 
@@ -2156,7 +2819,7 @@ mod tests {
         repeated.runs = vec![run(Some(true), 0.5, Some("success")), run(Some(false), 1.0, None)];
         let mut never = run(Some(false), 1.0, None);
         never.scenario = "never-started".into();
-        let file = RunFile { schema: 2, model: "m".into(), hexa: "h".into(), started: "t".into(), rows: vec![repeated, never] };
+        let file = RunFile { schema: 2, model: "m".into(), hexa: "h".into(), started: "t".into(), arm: None, workflow: None, stopped: None, rows: vec![repeated, never] };
         let runs = scenario_runs(&file);
         assert_eq!(runs.len(), 1, "a scenario with no run that reached a result is not compared");
         assert_eq!(runs[0].scenario, "kept");

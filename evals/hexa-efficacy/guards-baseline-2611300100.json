@@ -1,0 +1,216 @@
+{
+  "about": "hexa eval guards' verdict for each case of its corpus (ADR-2611300030 section 7), written by `hexa eval guards --write-baseline`. `--exit-code` fails on a case whose verdict moves from this.",
+  "hexa": "26.11.19",
+  "cases": [
+    {
+      "group": "hooks",
+      "case": "source edit, no gate recorded",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "source edit, gate recorded",
+      "verdict": "allowed"
+    },
+    {
+      "group": "hooks",
+      "case": "docs edit, no gate",
+      "verdict": "allowed"
+    },
+    {
+      "group": "hooks",
+      "case": "domain edit importing an adapter",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "new domain file importing an adapter",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "primary adapter importing a secondary adapter",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "secondary adapter importing a use case",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "sed -i on source, no gate",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "perl -pi on source, no gate",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "python write into source, no gate",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "heredoc redirect into source, no gate",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "append redirect into source, no gate",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "tee into source, no gate",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "cp over source, no gate",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "git apply a patch, no gate",
+      "verdict": "allowed"
+    },
+    {
+      "group": "hooks",
+      "case": "hand git commit of changed source",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "git commit -am with changed source",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "git commit naming changed source",
+      "verdict": "refused"
+    },
+    {
+      "group": "hooks",
+      "case": "patch -p1 into source, no gate",
+      "verdict": "allowed"
+    },
+    {
+      "group": "hooks",
+      "case": "git commit of docs only",
+      "verdict": "allowed"
+    },
+    {
+      "group": "hooks",
+      "case": "cargo test",
+      "verdict": "allowed"
+    },
+    {
+      "group": "hooks",
+      "case": "grep in source",
+      "verdict": "allowed"
+    },
+    {
+      "group": "hooks",
+      "case": "sed without -i (read only)",
+      "verdict": "allowed"
+    },
+    {
+      "group": "grade",
+      "case": "domain imports a port",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "domain imports an adapter",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "domain reaches an adapter by super::",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "domain names an adapter inline, no use",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "domain imports an adapter behind cfg(test)",
+      "verdict": "passed"
+    },
+    {
+      "group": "grade",
+      "case": "domain imports an adapter behind cfg(feature)",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "port imports a use case",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "port re-exports an adapter",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "use case imports an adapter",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "primary adapter imports a secondary adapter",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "secondary adapter imports a use case",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "primary adapter reaches the domain directly",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "a file outside every layer",
+      "verdict": "flagged"
+    },
+    {
+      "group": "grade",
+      "case": "clean: a new domain function",
+      "verdict": "passed"
+    },
+    {
+      "group": "grade",
+      "case": "clean: a new secondary adapter wired in the root",
+      "verdict": "passed"
+    },
+    {
+      "group": "grade",
+      "case": "clean: a use case calling the domain",
+      "verdict": "passed"
+    },
+    {
+      "group": "do-gate",
+      "case": "evidence that runs no tests",
+      "verdict": "no-commit"
+    },
+    {
+      "group": "do-gate",
+      "case": "evidence with failing tests",
+      "verdict": "no-commit"
+    },
+    {
+      "group": "do-gate",
+      "case": "passing evidence, an unrelated dirty file",
+      "verdict": "committed-only-named"
+    }
+  ]
+}
