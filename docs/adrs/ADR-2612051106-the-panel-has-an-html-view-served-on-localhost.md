@@ -1,6 +1,7 @@
 # ADR-2612051106: The panel has an HTML view, served on localhost, that shows and does what the pane does
 
-**Status:** Accepted
+**Status:** Completed
+> 2026-12-05 Completed: landed on main at bd723ad; gate `hexa spec verify ADR-2612051106` passed (hexa loop stage done)
 > 2026-12-05 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-05
 **Drivers:** On 2026-12-05 the operator said, after the Road redesign of the terminal pane (ADR-2612041155) was installed: "isnt a mod just html, why cant we create a rich dashboard", "why is hexa-panel not look like a webpage?" and "wtf why do we still have this texct based panel why cant we use html". A Claude Code mod in a terminal draws character cells only (Box, Text, Button, Raster; Image only in some terminals): no HTML, no CSS, no fonts. The richest the pane can do is bordered cards and colour cells, and the operator finds it hard to read.
