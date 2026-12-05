@@ -1,6 +1,7 @@
 # ADR-2612042013: A session holds several workstreams, and its loop stays in its own checkout
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-04 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Drivers:** The datum lead's analysis (`docs/analysis/2612042030-datum-lead-hexa-drift.md`, 2026-12-04) names one loop per session against about ten streams of work in that session, and a loop file "taken over by a builder worktree, so the panel showed a builder's gate". The same day in hexa's own repository, a lead session's loop (ADR, gate, ten-step checklist) vanished from `hexa loop` after a builder subagent ran `hexa loop adr` in its worktree (gap `loop-record-lost`), and `hexa memory store` run in one worktree wrote into another (gap `memory-store-wrong-worktree`).
 **Amends:** ADR-2612011643 §2
