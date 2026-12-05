@@ -87,6 +87,14 @@ impl Sandbox {
         fs::write(dir.join(".gitignore"), ".hexa/\ntarget/\n").unwrap();
         fs::write(dir.join(".hexa/project.json"), "{\"name\":\"sandbox\"}\n").unwrap();
         fs::write(dir.join("README.md"), "sandbox\n").unwrap();
+        // A spec is accepted only where its tests could run: a crate.
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(dir.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
         fs::write(
             dir.join(format!("docs/adrs/{id}-a-decision.md")),
             format!(
