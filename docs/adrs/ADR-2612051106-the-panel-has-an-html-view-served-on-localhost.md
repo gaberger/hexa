@@ -5,6 +5,8 @@
 **Date:** 2026-12-05
 **Drivers:** On 2026-12-05 the operator said, after the Road redesign of the terminal pane (ADR-2612041155) was installed: "isnt a mod just html, why cant we create a rich dashboard", "why is hexa-panel not look like a webpage?" and "wtf why do we still have this texct based panel why cant we use html". A Claude Code mod in a terminal draws character cells only (Box, Text, Button, Raster; Image only in some terminals): no HTML, no CSS, no fonts. The richest the pane can do is bordered cards and colour cells, and the operator finds it hard to read.
 
+**Built:** P1, P2 and P3 on 2026-12-05, `79a0e84` and `807d24e`, on `worktree-agent-a1dc24d0dabf0f83a`: `PanelState` and its rules (`hexa-core/src/domain/panel.rs`), `PanelSource` and `PanelClock` (`hexa-core/src/ports/panel.rs`), `hexa panel serve` and `hexa panel open` (`hexa-cli/src/commands/panel.rs`), the page (`hexa-cli/assets/panel-web/index.html`), the pane's "Open in browser" button, and the wording in `CLAUDE.md`, `AGENTS.md`, `README.md` and `ARCHITECTURE.md`. `hexa spec verify ADR-2612051106`: 22 passed, each red at `26790b7`. The pane's suite: 141 passed. Not yet looked at in a browser by its builder; the page is drawn under node in S03, S04, S15 and S17.
+
 ## Context
 
 The pane (`hexa-cli/assets/claude-mods/hexa-panel`) reads hexa's JSON (`hexa status --json`, `hexa adr board --json`, `hexa release status --json`, `hexa ask list --json`, `hexa supervise status --json`, `hexa finish --json`, git) every 10 seconds and draws the Road: header, needs, release gauge, lanes, loop, running work. Its buttons run hexa verbs (accept a spec or ADR, answer an ask, mark a step done, close a stage) or hand a step to Claude.
