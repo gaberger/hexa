@@ -594,7 +594,18 @@ pub fn guard_merge(cfg: &Config, pr: &PrReading) -> Result<(), Refusal> {
 /// with `--force`: an ADR is not complete until its workplan is complete and
 /// all tests pass (the owner, 2026-11-29).
 pub fn guard_complete(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
-    let cmd = format!("hexa loop stage done   # under {}", a.id);
+    // The command is a bare argv a panel can run; which ADR it closes is
+    // carried in the reason, never in a shell comment.
+    complete_refused(cfg, a).map_err(|mut r| {
+        if !r.reason.contains(&a.id) {
+            r.reason = format!("{}: {}", a.id, r.reason);
+        }
+        r
+    })
+}
+
+fn complete_refused(cfg: &Config, a: &AdrReading) -> Result<(), Refusal> {
+    let cmd = "hexa loop stage done".to_string();
     if !cfg.delegate.complete_adr {
         return Err(refusal(
             "complete_adr",

@@ -265,8 +265,10 @@ fn loop_step(lp: &Value, design: Option<&str>, gates: &Value) -> Value {
     let Some(gate) = gate else {
         return step(
             "record-gate",
-            "no gate recorded: write the command that must pass before the code".into(),
-            Some("hexa loop gate 'cargo test --test my_feature'".into()),
+            "no gate recorded: write the command that must pass before the code, in place of <test command>".into(),
+            // A placeholder, never an invented target: a panel turns this into
+            // a button, and a test that does not exist is not a gate.
+            Some("hexa loop gate '<test command>'".into()),
         );
     };
     if gates[gate]["passed"] == false {

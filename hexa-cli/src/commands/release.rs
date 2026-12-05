@@ -226,10 +226,10 @@ fn crate_dir(root: &Path, file: &str) -> Option<String> {
 fn missing(root: &Path, a: &AdrFile, board: Option<&std::collections::HashMap<String, (String, u64, u64)>>) -> (Vec<String>, String) {
     let id = &a.id;
     if a.status == "proposed" {
-        return (vec!["not accepted".into()], format!("hexa adr accept {id}"));
+        return (vec!["not accepted".into()], format!("hexa adr accept {id} -r \"<why>\""));
     }
     if a.status != "accepted" {
-        return (vec![format!("status is {}", if a.status.is_empty() { "unreadable" } else { &a.status })], format!("hexa adr show {id}"));
+        return (vec![format!("status is {}", if a.status.is_empty() { "unreadable" } else { &a.status })], format!("hexa adr search {id}"));
     }
     let mut miss = Vec::new();
     let mut next = None;
