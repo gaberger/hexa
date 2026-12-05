@@ -1,4 +1,11 @@
 {
+  "accepted": {
+    "at": "2026-12-05T15:36:27.648847410+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "afa821ea65f0d8f6b16920cea1fc251946a27a2dd7538a87676cebb73e2a16cc",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612042012",
   "description": "hexa pr queue <n> puts pull request n in the merge queue",
   "feature": "pr queue",
