@@ -847,12 +847,19 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
 let hostEnv: Record<string, string> = {}
 
 /** The session's folder and whether it is a hexa project; null until the session starts. */
-let here: { cwd: string; isHexa: boolean } | null = null
+let here: { cwd: string; isHexa: boolean; checking?: boolean } | null = null
+/** Bumped when `here` is settled, so an open pane draws again (a reload draws it while the look is in flight). */
+const place = atom({ plugin: 'hexa-panel', key: 'place' } as const, 0, { shape: 'place-1' })
 
 /** A hexa project is a folder holding `.hexa/`. */
 async function isHexaProject($: J, cwd: string): Promise<boolean> {
   try {
-    return !!(await $.fs.exists(`${cwd.replace(/\/+$/, '')}/.hexa`))
+    if (await $.fs.exists(`${cwd.replace(/\/+$/, '')}/.hexa`)) return true
+  } catch {
+    // Asked another way below.
+  }
+  try {
+    return (await $.fs.stat(`${cwd.replace(/\/+$/, '')}/.hexa`))?.kind === 'directory'
   } catch {
     return false
   }
@@ -2566,10 +2573,11 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // Nothing runs until this folder is known to be a hexa project: a read
     // still in flight from an earlier session must not run here.
-    here = { cwd: e.cwd, isHexa: false }
+    here = { cwd: e.cwd, isHexa: false, checking: true }
     const started = await next(e)
     await $.command.register({ name: 'hexa-panel', description: 'Open the hexa pane: state, approvals, features' })
     here = { cwd: e.cwd, isHexa: await isHexaProject($, e.cwd) }
+    await update($, place, n => n + 1)
     if (!here.isHexa) return started
     await learnSession($)
     void $.ui.open({ id: PANE, title: TITLE })
@@ -2590,9 +2598,17 @@ export const register: Register = on => {
   }).catch(() => ({}))
 
   on('command.run', { command: 'hexa-panel' }, async $ => {
-    if (!here) {
-      const cwd = await $.session.cwd().catch(() => '')
+    // A look that said no is looked at again: it may have failed, or .hexa/ may be new.
+    if (!here?.isHexa) {
+      const saidNo = !!here
+      const cwd = here?.cwd || (await $.session.cwd().catch(() => ''))
       here = { cwd, isHexa: !!cwd && (await isHexaProject($, cwd)) }
+      await update($, place, n => n + 1)
+      // The session started here and said no, so nothing polls yet: start it now.
+      if (here.isHexa && saidNo) {
+        await learnSession($)
+        $.clock.every(EVERY_MS, () => void (here?.isHexa ? refresh($) : undefined))
+      }
     }
     await $.ui.open({ id: PANE, title: TITLE, focus: true } as J)
     if (!here.isHexa) return { text: `${here.cwd || 'This folder'} is not a hexa project; the pane says how to start one.` }
@@ -2609,7 +2625,8 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Progress, Select, Code, Markdown, Input, Raster } = $.ui.resolve(e) as J
-    if (here && !here.isHexa)
+    await read($, place)
+    if (here && !here.isHexa && !here.checking)
       return <Text wrap="wrap">{`${here.cwd || 'This folder'} is not a hexa project: there is no .hexa/ here. Run hexa init in it to start one, then /hexa-panel again.`}</Text>
     const s = await read($, snapshot)
     const v = await read($, view)
