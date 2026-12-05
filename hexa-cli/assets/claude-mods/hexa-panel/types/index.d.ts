@@ -62,6 +62,8 @@ export type Board = {
   byState: Record<string, number>
   building: { id: string; done: number; total: number }[]
   builtIds: string[]
+  /** Each ADR's title, by id. */
+  titles?: Record<string, string>
   /** ADRs whose state and evidence disagree, each with what that means. */
   drifted?: { id: string; why: string }[]
 }
@@ -312,6 +314,8 @@ export type View = {
   confirm: Confirm | null
   /** The Supervisor section lists every item that needs the person, not the first six. */
   svAll?: boolean
+  /** Asks whose whole question is shown, by ask id; a card shows one line of it otherwise. */
+  details?: Record<string, boolean>
   /** Lanes the person folded (true) or unfolded (false) on Road; absent, the default holds. */
   folds?: Record<string, boolean>
 }

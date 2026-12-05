@@ -137,6 +137,8 @@
       "given": "CI failing on main and an open release",
       "id": "S09",
       "kind": "example",
+      "red": "c48e5bf",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155_needs_above.test.tsx::S09 CI failing on main sits above the gauge, not in a lane",
       "then": "Above the gauge, under the header: CI ✗ with an \"Ask Claude to fix it\" button; no lane repeats it",
       "when": "the panel opens"
     },
@@ -161,6 +163,8 @@
       "given": "any snapshot with any number of supervisor items",
       "id": "S11",
       "kind": "property",
+      "red": "c48e5bf",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155_needs_above.test.tsx::S11 there is exactly one ▶ Now, and at most 5 needs above the gauge",
       "then": "The screen holds one ▶ Now line; the needs above the gauge are at most 5, then \"and N more\"",
       "when": "the panel is drawn"
     },
