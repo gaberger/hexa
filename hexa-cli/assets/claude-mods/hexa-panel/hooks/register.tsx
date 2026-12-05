@@ -40,6 +40,9 @@ import type {
   Task,
   View,
   Worktree,
+  CleanupEntry,
+  RemovedWorktree,
+  WorktreeClass,
 } from '../types'
 
 const PANE = 'hexa'
@@ -47,7 +50,7 @@ const TITLE = 'hexa'
 const EVERY_MS = 10_000
 
 // Change a tag when that value's fields change: a reload keeps the old value.
-const snapshot = atom({ plugin: 'hexa-panel', key: 'snapshot' } as const, null, { shape: 'snapshot-4' })
+const snapshot = atom({ plugin: 'hexa-panel', key: 'snapshot' } as const, null, { shape: 'snapshot-5' })
 const VIEW0: View = {
   tab: 'overview',
   showDone: false,
@@ -194,6 +197,53 @@ export function parseWorktrees(porcelain: string): Worktree[] {
     })
     .filter(w => w.path)
     .map((w, i) => ({ ...w, isMain: i === 0 }))
+}
+
+const CLASSES: readonly WorktreeClass[] = ['Remove', 'Prune', 'Ask', 'Keep']
+
+/** `hexa dev worktree cleanup --json` (ADR-2612031730 §2): each worktree's class and why. Null when it gave no list. */
+export function parseCleanup(j: J): CleanupEntry[] | null {
+  if (!Array.isArray(j)) return null
+  return j
+    .filter((e: J) => e && typeof e === 'object' && e.path && CLASSES.includes(e.class))
+    .map((e: J) => ({ path: str(e.path), branch: e.branch ? str(e.branch) : null, class: e.class as WorktreeClass, why: str(e.why) }))
+}
+
+/** What names a worktree on screen: its branch, else its folder. */
+export function worktreeName(w: { path: string; branch: string | null }): string {
+  return w.branch && w.branch !== '(detached)' ? w.branch : w.path.slice(w.path.lastIndexOf('/') + 1) || w.path
+}
+
+/** How long a worktree cleanup removed is shown as removed, in seconds. */
+const REMOVED_SECS = 10 * 60
+/** Removals the supervisor reported, by pass and path: each is taken once, then ages out. */
+const seenRemovals = new Set<string>()
+
+/**
+ * The worktrees cleanup removed lately (ADR-2612031730 §5): those the supervisor's last
+ * pass says it removed, and those cleanup had classed Remove or Prune that are now gone
+ * from both its list and git's. Kept for ten minutes, and never while one is present again.
+ */
+export function removedWorktrees(prev: Snapshot | null, snap: Snapshot): RemovedWorktree[] {
+  const now = snap.at
+  const present = new Set(snap.worktrees.map(w => w.path))
+  const out: RemovedWorktree[] = (prev?.removed ?? []).filter(r => now - r.at < REMOVED_SECS && !present.has(r.path))
+  const add = (e: CleanupEntry) => {
+    if (present.has(e.path) || out.some(r => r.path === e.path)) return
+    out.push({ ...e, at: now })
+  }
+  const pass = snap.supervisor?.pass ?? 0
+  for (const e of snap.supervisor?.removed ?? []) {
+    const k = `${pass}|${e.path}`
+    if (seenRemovals.has(k)) continue
+    seenRemovals.add(k)
+    add(e)
+  }
+  if (snap.cleanupKnown)
+    for (const w of prev?.worktrees ?? [])
+      if ((w.class === 'Remove' || w.class === 'Prune') && !w.isMain)
+        add({ path: w.path, branch: w.branch && w.branch !== '(detached)' ? w.branch : null, class: w.class, why: w.why ?? '' })
+  return out
 }
 
 // Our own polling commands are not "what hexa is doing".
@@ -505,6 +555,7 @@ export function parseSupervisor(j: J): Supervisor | null {
       .filter(i => i.class === 'person')
       .map(i => ({ adr: str(i.adr), why: str(i.why), next: str(i.action?.command ?? '') })),
     waiting: items.filter(i => i.class === 'waiting').length,
+    removed: (Array.isArray(last?.actions) ? last.actions : []).flatMap((a: J) => parseCleanup(a?.removed) ?? []),
   }
 }
 
@@ -653,7 +704,12 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
   const trees = new Set(prev.worktrees.map(w => w.path))
   for (const w of s.worktrees) if (!trees.has(w.path)) notes.push({ kind: 'info', text: `New worktree: ${w.branch}` })
   const nowTrees = new Set(s.worktrees.map(w => w.path))
-  for (const w of prev.worktrees) if (!nowTrees.has(w.path)) notes.push({ kind: 'info', text: `Worktree removed: ${w.branch}` })
+  for (const w of prev.worktrees)
+    if (!nowTrees.has(w.path)) {
+      // A pass that removed it is reported once, with why (ADR-2612031730 §5).
+      const r = s.removed?.find(x => x.path === w.path)
+      notes.push({ kind: 'info', text: r ? `Worktree removed: ${worktreeName(r)}: ${r.why}` : `Worktree removed: ${worktreeName(w)}` })
+    }
 
   if (s.git && prev.git && s.git.head !== prev.git.head)
     notes.push({ kind: 'done', outcome: true, text: `New commit on ${s.git.branch}: ${s.git.head}` })
@@ -850,13 +906,14 @@ async function readCi($: J): Promise<Ci | null> {
 }
 
 async function gather($: J): Promise<Snapshot> {
-  const [statusR, boardR, wtR, psR, featR, finR] = await Promise.all([
+  const [statusR, boardR, wtR, psR, featR, finR, cleanR] = await Promise.all([
     run($, ['hexa', 'status', '--json']),
     run($, ['hexa', 'adr', 'board']),
     run($, ['git', '--no-optional-locks', 'worktree', 'list', '--porcelain']),
     run($, ['ps', '-eo', 'pid=,ppid=,etimes=,args=']),
     run($, ['hexa', 'adr', 'features']),
     run($, ['hexa', 'finish', '--json']),
+    run($, ['hexa', 'dev', 'worktree', 'cleanup', '--json']),
   ])
   {
     // The person who accepts: HEXA_PERSON, else git config hexa.person. Never
@@ -868,7 +925,11 @@ async function gather($: J): Promise<Snapshot> {
 
   const status = json(statusR)
   const st = parseStatus(status, str(status?.loop?.session))
-  const worktrees = wtR?.exitCode === 0 ? parseWorktrees(wtR.stdout) : []
+  const cleanup = cleanR?.exitCode === 0 ? parseCleanup(json(cleanR)) : null
+  const worktrees = (wtR?.exitCode === 0 ? parseWorktrees(wtR.stdout) : []).map(w => {
+    const c = cleanup?.find(e => e.path === w.path)
+    return c ? { ...w, class: c.class, why: c.why } : w
+  })
   const base = worktrees[0]?.branch || 'main'
   const { board, proposed } = parseBoard(json(boardR))
   const specs = await pendingSpecs($, st.project)
@@ -952,6 +1013,8 @@ async function gather($: J): Promise<Snapshot> {
     error: status ? null : `hexa status failed${statusR?.stderr ? `: ${statusR.stderr.trim().split('\n')[0]}` : ''}`,
     procs: psR?.exitCode === 0 ? parsePs(psR.stdout) : [],
     worktrees: detailed,
+    cleanupKnown: cleanup !== null,
+    removed: [],
     board,
     pending: [...amends, ...specs, ...proposed],
     features: parseFeatures(json(featR)),
@@ -969,6 +1032,7 @@ async function refresh($: J) {
     const reading = gather($)
     const prev = await read($, snapshot)
     const snap = await reading
+    snap.removed = removedWorktrees(prev, snap)
     await update($, snapshot, () => snap)
     await syncDetail($, snap)
     const notes = diff(prev, snap)
@@ -3164,11 +3228,13 @@ export const register: Register = on => {
           <Section title="Worktrees" note={`${s.worktrees.length}`}>
             {s.worktrees.map(w => {
               const n = worktreeNote(w, base)
+              // With cleanup's class known, only a Remove worktree gets the button (ADR-2612031730 §5).
+              const removable = w.class ? w.class === 'Remove' : w.ahead === 0 && !w.dirty
               return (
                 <Box flexDirection="column">
                   <Text wrap="truncate-end">
                     <Text color={w.isMain ? 'success' : 'subtle'}>{w.isMain ? '● ' : '○ '}</Text>
-                    <Text bold={w.isMain}>{w.branch || '(no branch)'}</Text>
+                    <Text bold={w.isMain}>{w.branch === '(detached)' ? `${worktreeName(w)} (detached)` : w.branch || '(no branch)'}</Text>
                     {w.isMain && w.dirty ? <Text color="warning">{`  ${w.dirty} uncommitted`}</Text> : null}
                   </Text>
                   {!w.isMain && (
@@ -3176,7 +3242,13 @@ export const register: Register = on => {
                       {`   ${n.text}`}
                     </Text>
                   )}
-                  {!w.isMain && w.branch && w.ahead === 0 && !w.dirty && (
+                  {!w.isMain && w.class && (
+                    // The class cleanup gives it, and why: what the supervisor's next pass will do with it.
+                    <Text wrap="wrap" color={w.class === 'Ask' ? 'warning' : undefined} dimColor={w.class === 'Keep'}>
+                      {`   ${w.class}: ${w.why || 'no reason given'}`}
+                    </Text>
+                  )}
+                  {!w.isMain && w.branch && w.branch !== '(detached)' && removable && (
                     // One worktree, by its branch: hexa refuses it if anything of its own would be lost.
                     <Box flexDirection="row" gap={1} marginLeft={3}>
                       <RunAction k={`rm-${w.branch}`} label="remove this worktree" variant="secondary" argv={['hexa', 'dev', 'worktree', 'remove', w.branch]} />
@@ -3186,6 +3258,13 @@ export const register: Register = on => {
                 </Box>
               )
             })}
+            {(s.removed ?? []).map(r => (
+              // Removed by cleanup: shown as removed, never as present (ADR-2612031730 §5).
+              <Text wrap="wrap" dimColor>{`✓ ${worktreeName(r)} removed${r.class === 'Prune' ? ' (pruned)' : ''}: ${r.why || r.class}`}</Text>
+            ))}
+            {!s.cleanupKnown && s.worktrees.length > 1 && (
+              <Text dimColor wrap="wrap">No class for these worktrees: hexa dev worktree cleanup --json gave nothing.</Text>
+            )}
             <Button
               key="paths"
               label={v.showPaths ? 'hide paths' : 'show paths'}

@@ -38,7 +38,19 @@ export type Worktree = {
   behind: number | null
   dirty: number | null
   isMain: boolean
+  /** The class `hexa dev worktree cleanup --json` gives it (ADR-2612031730 §5); absent when cleanup gave nothing. */
+  class?: WorktreeClass | null
+  /** Why cleanup classes it so. */
+  why?: string
 }
+
+export type WorktreeClass = 'Remove' | 'Prune' | 'Ask' | 'Keep'
+
+/** One entry of `hexa dev worktree cleanup --json`. */
+export type CleanupEntry = { path: string; branch: string | null; class: WorktreeClass; why: string }
+
+/** A worktree cleanup removed (or pruned), shown as removed for a while, never as present. */
+export type RemovedWorktree = CleanupEntry & { at: number }
 
 export type Board = {
   percent: number
@@ -91,6 +103,10 @@ export type Snapshot = {
   loopIsPrevious: boolean
   otherLoops: Loop[]
   worktrees: Worktree[]
+  /** Whether `hexa dev worktree cleanup --json` answered: without it no worktree has a class. */
+  cleanupKnown?: boolean
+  /** Worktrees cleanup removed lately (ADR-2612031730 §5). */
+  removed?: RemovedWorktree[]
   board: Board | null
   next: { text: string; command: string } | null
   pending: Pending[]
@@ -187,6 +203,8 @@ export type Supervisor = {
   budgetAlert: boolean
   forYou: { adr: string; why: string; next: string }[]
   waiting: number
+  /** What the last pass's worktree cleanup removed, with its class and why. */
+  removed?: CleanupEntry[]
 }
 
 export type CiRun = { name: string; status: string; conclusion: string; url: string; failed: string[]; running: string[] }
