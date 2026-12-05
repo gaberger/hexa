@@ -1,4 +1,11 @@
 {
+  "accepted": {
+    "at": "2026-12-05T15:36:27.181609503+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "9886aa51a863ee6e6e09c2094eb0db71d578de7a668b524b7c220fd395d4c151",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612042014",
   "description": "Opening or queueing a pull request for an ADR with no accepted spec is refused, naming the ADR and the next command",
   "feature": "spec-gate-on-pr",
