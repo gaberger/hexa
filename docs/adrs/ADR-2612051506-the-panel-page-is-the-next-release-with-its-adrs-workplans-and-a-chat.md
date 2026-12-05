@@ -1,6 +1,7 @@
 # ADR-2612051506: The panel page is the next release, with its ADRs, their workplans, its completion statistics, and a chat with the agent
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-05 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-05
 **Drivers:** On 2026-12-05, looking at the HTML panel (ADR-2612051106), the operator said: "it does not look live", "i also want a chat window to talk to the agent", "Release is first class, ADR belong to a Release and Workplans to an ADR", and "We always focus on the next release and give statistics for completion". The page was a copy of the terminal Road: with no release open it said "No release is open" in one line and gave the screen to a flat list.
 
