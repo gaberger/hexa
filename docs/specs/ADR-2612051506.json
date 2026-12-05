@@ -1,7 +1,14 @@
 {
+  "accepted": {
+    "at": "2026-12-05T20:15:21.154607359+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "4bc70de00c12d2af076bc672f0076192bb0507958eb60ad424934ed092990858",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612051506",
-  "feature": "Release-first panel page with a hexa agent chat",
   "description": "The panel page is the next release: its ADRs, their workplans, completion statistics, actions on them, and a chat with the hexa agent",
+  "feature": "Release-first panel page with a hexa agent chat",
   "specs": [
     {
       "decision": [
@@ -597,6 +604,5 @@
       "then": "the ADR's missing list names the workplan and the phase that is not done",
       "when": "`hexa release status --json` runs"
     }
-  ],
-  "universal": []
+  ]
 }
