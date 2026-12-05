@@ -3312,11 +3312,13 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           {s.error && <Text color="error">{s.error}</Text>}
+          {/* What needs the person comes first, under the header and above the gauge (ADR-2612041155 §4, as amended). */}
+          {needsBlock}
           {r ? (
             (() => {
               const gg = gauge(r, width)
               return (
-                <Box flexDirection="column">
+                <Box flexDirection="column" marginTop={1}>
                   {r.latestTag ? <Text color="success" wrap="truncate-end">{`✓ v${r.latestTag} shipped`}</Text> : null}
                   <Text bold color={r.open.length ? 'suggestion' : 'success'} wrap="truncate-end">{`◉ Release ${r.version} · ${gg.percent}% · ${gg.ready} of ${gg.total} ADRs ready`}</Text>
                   {Raster && (() => {
@@ -3340,9 +3342,8 @@ export const register: Register = on => {
               )
             })()
           ) : (
-            noRelease
+            <Box flexDirection="column" marginTop={1}>{noRelease}</Box>
           )}
-          {needsBlock}
           {lanes.map(laneView)}
           {l && !loopHasLane && (l.checklist.length > 0 || !s.loopIsPrevious) && (
             <Box flexDirection="column" marginTop={1}>
