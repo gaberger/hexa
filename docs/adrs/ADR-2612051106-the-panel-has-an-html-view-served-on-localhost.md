@@ -3,6 +3,7 @@
 **Status:** Accepted
 > 2026-12-05 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-05
+**Built:** P1 and P2 on 2026-12-05 at `79a0e84`, merged to main at `5fb2c54`: `hexa panel serve` and `hexa panel open`, the page, live refresh, `POST /act` over the allow-list, and the `CLAUDE.md` wording (§7). S01-S22 red at `26790b7`, sealed at `9de2d1c`; on main, `cargo test -p hexa-cli --test adr_2612051106_spec`: 22 passed, 0 failed. P3 (the pane's "Open in browser" button) is not built yet.
 **Drivers:** On 2026-12-05 the operator said, after the Road redesign of the terminal pane (ADR-2612041155) was installed: "isnt a mod just html, why cant we create a rich dashboard", "why is hexa-panel not look like a webpage?" and "wtf why do we still have this texct based panel why cant we use html". A Claude Code mod in a terminal draws character cells only (Box, Text, Button, Raster; Image only in some terminals): no HTML, no CSS, no fonts. The richest the pane can do is bordered cards and colour cells, and the operator finds it hard to read.
 
 ## Context
