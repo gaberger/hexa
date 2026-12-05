@@ -50,6 +50,9 @@ pub enum PanelAction {
     },
 }
 
+/// The only address the server listens on (decision 5).
+const LOOPBACK: &str = "127.0.0.1";
+
 // ── what a server is made of ─────────────────────────────────────────────────
 
 /// What a server is made of: where it reads, what time it is, how often it looks.
@@ -131,12 +134,12 @@ struct Server {
 
 /// Bind 127.0.0.1 and serve the page.
 pub async fn start(deps: PanelDeps) -> anyhow::Result<PanelHandle> {
-    let listener = TcpListener::bind(("127.0.0.1", deps.port))
+    let listener = TcpListener::bind((LOOPBACK, deps.port))
         .await
-        .with_context(|| format!("cannot bind 127.0.0.1:{}", deps.port))?;
+        .with_context(|| format!("cannot bind {LOOPBACK}:{}", deps.port))?;
     let port = listener.local_addr()?.port();
     let token = new_token();
-    let url = format!("http://127.0.0.1:{port}/?t={token}");
+    let url = format!("http://{LOOPBACK}:{port}/?t={token}");
     let (stop, _) = watch::channel(false);
     let (states, _) = broadcast::channel(8);
     let now = deps.clock.now_ms();

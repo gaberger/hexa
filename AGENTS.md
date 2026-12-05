@@ -37,9 +37,10 @@ This section is written by hexa and kept current by `hexa refresh`. Every agent 
 
 ## hexa — how to work in this project
 
-hexa is one binary. There is no database, no dashboard,
+hexa is one binary. There is no database, no dashboard any verb depends on,
 and no daemon that any verb depends on. Nothing needs to be started. Every verb below runs in this
-process and exits, except the opt-in supervisor, `hexa supervise serve`.
+process and exits, except the opt-in supervisor, `hexa supervise serve`, and the opt-in
+web page of the panel, `hexa panel serve`.
 
 `hexa --help` lists the verbs. `hexa status` says where the work stands: the
 loop (ADR, gate, stage, checklist), what is in flight in this repo, and the
