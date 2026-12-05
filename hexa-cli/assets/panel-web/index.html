@@ -31,7 +31,7 @@ button{background:var(--btn);color:var(--fg);border:1px solid var(--line);border
 button:hover{border-color:var(--acc)}button:disabled{opacity:.55;cursor:default}
 button.primary{background:var(--you);border-color:var(--you);color:var(--onyou)}
 button.small{padding:2px 8px;font-size:12px;border-radius:6px}
-.result{margin-top:10px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px;padding:8px 10px;border:1px solid var(--line)}
+.result .out{max-height:15em;overflow:auto}.result .close{margin-top:8px}.put{font-size:12px;color:var(--dim);margin-top:4px}.result{margin-top:10px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px;padding:8px 10px;border:1px solid var(--line)}
 .result.running{color:var(--dim)}.result.ok{border-color:var(--okline);color:var(--okfg);background:var(--okbg)}.result.refused{border-color:var(--badline);color:var(--badfg)}
 .notice{border:1px dashed var(--badline);color:var(--badfg);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:13px;overflow-wrap:anywhere}
 .empty{color:var(--dim);font-size:13px}
@@ -139,7 +139,26 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
     var o = outcomes[row];
     if (!o) return null;
     var mark = o.state === 'running' ? '◌ ' : o.state === 'ok' ? '✓ ' : '✗ ';
-    return el('div', 'result ' + o.state, mark + o.text);
+    var box = el('div', 'result ' + o.state);
+    add(box, el('div', 'out', mark + o.text));
+    if (o.state !== 'running') {
+      // An answer stays until it is closed; nothing else would take it away.
+      var x = el('button', 'small close', 'Close');
+      x.setAttribute('type', 'button');
+      x.addEventListener('click', function () { delete outcomes[row]; draw(); });
+      add(box, x);
+    }
+    return box;
+  }
+
+  // Notices the person has dismissed in this browser: a supervisor notice has
+  // no verb that clears it, so the page lets the person put it away.
+  var dismissed = {};
+  try { dismissed = JSON.parse(window.localStorage.getItem('hexa-panel-dismissed') || '{}') || {}; } catch (e) { dismissed = {}; }
+  function dismiss(id, on) {
+    if (on) dismissed[id] = 1; else delete dismissed[id];
+    try { window.localStorage.setItem('hexa-panel-dismissed', JSON.stringify(dismissed)); } catch (e) { /* kept for this page only */ }
+    draw();
   }
   function button(row, title, b, small) {
     var e = el('button', (b.primary ? 'primary' : '') + (small ? ' small' : ''), b.label);
@@ -201,6 +220,15 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
       for (var i = 0; i < bs.length; i++) add(row, button(n.id, n.title, bs[i], false));
       add(c, row);
     }
+    if (n.kind === 'supervisor') {
+      var d = el('button', 'small', 'Dismiss');
+      d.setAttribute('type', 'button');
+      d.title = 'Put this notice away in this browser';
+      d.addEventListener('click', function () { delete outcomes[n.id]; dismiss(n.id, true); });
+      var dr = c.lastChild && c.lastChild.className === 'btns' ? c.lastChild : null;
+      if (!dr) { dr = el('div', 'btns'); add(c, dr); }
+      add(dr, d);
+    }
     add(c, result(n.id));
     return c;
   }
@@ -209,10 +237,11 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
     var s = section('needs', state.needs);
     var list = (state.needs && state.needs.value) || null;
     var seen = {};
-    var drawn = 0;
+    var drawn = 0, put = 0;
     if (list) {
       for (var i = 0; i < list.length; i++) {
         seen[list[i].id] = 1;
+        if (list[i].kind === 'supervisor' && dismissed[list[i].id]) { put++; continue; }
         add(s, needCard(list[i]));
         drawn++;
       }
@@ -230,6 +259,14 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
       drawn++;
     }
     if (list && !drawn) add(s, el('div', 'empty', 'Nothing waits on you.'));
+    if (put) {
+      var line = el('div', 'put', put + (put === 1 ? ' supervisor notice' : ' supervisor notices') + ' dismissed here. ');
+      var back = el('button', 'small', 'Show');
+      back.setAttribute('type', 'button');
+      back.addEventListener('click', function () { for (var k in dismissed) delete dismissed[k]; dismiss('', false); });
+      add(line, back);
+      add(s, line);
+    }
     return s;
   }
 
