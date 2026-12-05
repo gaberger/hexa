@@ -9,6 +9,10 @@
   "adr": "ADR-2612040806",
   "description": "The hexa panel's Overview shows only what ships next, what needs the person and what is running; one next step, no runnable placeholder, needs grouped by cause.",
   "feature": "Panel Overview",
+  "retired": {
+    "at": "2026-12-05",
+    "status": "superseded"
+  },
   "sealed": {
     "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612040806.test.tsx": "9f262f1d98e987e4f52468388ad55762a20faab3c003c7aed11e55156123aac6"
   },
