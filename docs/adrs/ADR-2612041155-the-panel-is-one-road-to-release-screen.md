@@ -1,6 +1,8 @@
 # ADR-2612041155: The panel is one "road to release" screen: every ADR's steps, checklist, running work and the button you press, on its own lane
 
 **Status:** Accepted
+
+**Built:** on 2026-12-04 at `bf2e45c`: `hexa spec verify ADR-2612041155 --built` gave 20 passed, 0 failed, 0 pending.
 > 2026-12-04 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Release:** 26.12.3
