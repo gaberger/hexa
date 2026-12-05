@@ -200,17 +200,18 @@ test('the overview shows what runs; the work tab shows the loop, agents, worktre
   }
 })
 
-test('the inbox lists an ADR to accept, and accepting records the reason and the person', async ($, on) => {
+test('Road lists an ADR to accept among the needs, and accepting with a typed reason records the reason and the person', async ($, on) => {
   const ran: string[] = []
   const asked: string[] = []
   engine(on, ran, asked)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
-  await ui.press({ key: 'tab-inbox' })
-  expect((await ui.find({ type: 'Text', text: /decision to accept/ }))?.text).toContain('ADR-9')
-  expect((await ui.find({ type: 'Text', text: /is proposed and waits/ }))).toBeDefined()
+  // What waits on the person is on Road, under the gauge (ADR-2612041155 §4, §7).
+  await ui.press({ key: 'tab-overview' })
+  expect((await ui.find({ type: 'Text', text: /ADR-9 is proposed/ }))?.text).toContain('a new idea')
 
+  // A reason field opens only when asked for (ADR-2612041155 §5).
   await ui.press({ key: 'review-adr-ADR-9' })
   expect((await ui.find({ type: 'Text', text: /Accept this decision/ }))).toBeDefined()
 
@@ -221,17 +222,12 @@ test('the inbox lists an ADR to accept, and accepting records the reason and the
   // An ADR's box has no Accept button: the field's text arrives on Enter.
   expect(await ui.find({ type: 'Button', key: 'accept' } as any)).toBeUndefined()
 
-  // Enter in the field moves to confirming, inside the pane.
+  // Enter with a reason records it at once, with no second Confirm, as the named person.
   await ui.input({ key: 'rationale', text: 'it is the right call' })
-  expect((await ui.find({ type: 'Text', text: /Record ADR-9 as accepted by Gary/ }))?.text)
-    .toBe('Record ADR-9 as accepted by Gary, because: "it is the right call"?')
-  expect(ran.some(c => c.startsWith('hexa adr accept'))).toBe(false)
-
-  // Cancel goes back; Enter again, then Confirm, records it.
-  await ui.press({ key: 'back-to-reason' })
-  await ui.input({ key: 'rationale', text: 'it is the right call' })
-  await ui.press({ key: 'confirm' })
+  for (let i = 0; i < 20 && !ran.some(c => c.startsWith('hexa adr accept')); i++) await settle()
   expect(ran).toContain('hexa adr accept ADR-9 --rationale it is the right call --by Gary')
+  expect(await ui.find({ type: 'Button', key: 'confirm' } as any)).toBeUndefined()
+  // The person accepts, never Claude.
   expect(asked.length).toBe(0)
   await ui.unmount()
 })
@@ -243,7 +239,7 @@ test('the accept box sits above a long document, never below the fold', async ($
     engine(on)
     await $.command.run({ command: 'hexa-panel', args: '' } as any)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-    await ui.press({ key: 'tab-inbox' })
+    await ui.press({ key: 'tab-overview' })
     await ui.press({ key: 'review-adr-ADR-9' })
     const texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
     const box = texts.findIndex(t => /Accept this decision/.test(t))
@@ -293,15 +289,24 @@ test('an ask to accept what is already accepted says so at the top, and closes',
   }
 })
 
-test('the accept box names the person from hexa.person, never git user.name, and asks for one when unset', async ($, on) => {
+test('accepting names the person from hexa.person, never git user.name, and asks for one when unset', async ($, on) => {
   PERSON.hexa = ''
   try {
-    engine(on)
+    const ran: string[] = []
+    engine(on, ran)
     await $.command.run({ command: 'hexa-panel', args: '' } as any)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-    await ui.press({ key: 'tab-inbox' })
+    await ui.press({ key: 'tab-overview' })
+    // The one-press Accept on Road (ADR-2612041155 §5): with no person named, it records nothing and says how to name one.
+    await ui.press({ key: 'acc-adr-ADR-9' })
+    for (let i = 0; i < 5; i++) await settle()
+    let texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
+    expect(ran.some(c => c.startsWith('hexa adr accept'))).toBe(false)
+    expect(texts.some(t => /datum lead/.test(t))).toBe(false)
+    expect(texts.some(t => /hexa\.person/.test(t))).toBe(true)
+    // The accept box, opened to give a reason, says the same.
     await ui.press({ key: 'review-adr-ADR-9' })
-    const texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
+    texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
     expect(texts.some(t => /datum lead/.test(t))).toBe(false)
     expect(texts.some(t => /hexa\.person/.test(t))).toBe(true)
     await ui.unmount()
@@ -316,7 +321,7 @@ test('with no person named, pressing a reason says how to name one once, not twi
     engine(on)
     await $.command.run({ command: 'hexa-panel', args: '' } as any)
     const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-    await ui.press({ key: 'tab-inbox' })
+    await ui.press({ key: 'tab-overview' })
     await ui.press({ key: 'review-adr-ADR-9' })
     await ui.press({ key: 'reason-0' })
     const texts = ((await ui.findAll({ type: 'Text' })) as any[]).map(t => String(t.text ?? ''))
@@ -342,8 +347,9 @@ test('an ADR that exists only in another worktree is read and accepted there', a
     expect(await ui.find({ type: 'Text', text: /Accept this decision/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\/p\/\.agents\/x|agent\/x/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /already accepted/ })).toBeUndefined()
+    // Enter records it at once (ADR-2612041155 §5), in the worktree that holds the ADR.
     await ui.input({ key: 'rationale', text: 'it is right' })
-    await ui.press({ key: 'confirm' })
+    for (let i = 0; i < 20 && !CWDS.some(c => c.argv.startsWith('hexa adr accept ADR-77')); i++) await settle()
     const accept = CWDS.find(c => c.argv.startsWith('hexa adr accept ADR-77'))
     expect(accept?.cwd).toBe('/p/.agents/x')
     await ui.unmount()
@@ -354,11 +360,12 @@ test('an ADR that exists only in another worktree is read and accepted there', a
   }
 })
 
-test('the features tab filters and lists features', async ($, on) => {
+test('the Work tab filters and lists features', async ($, on) => {
   engine(on)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'tab-features' })
+  // Features are on Work, not a tab of their own (ADR-2612041155 §7).
+  await ui.press({ key: 'tab-work' })
   expect((await ui.find({ type: 'Text', text: /of 3 completed/ }))).toBeDefined()
   const feats = async () => (await ui.findAll({ type: 'Button' })).filter((b: any) => /^feat-\d+$/.test(String(b.key)))
   expect((await feats()).length).toBe(2)
@@ -372,12 +379,17 @@ test('the features tab filters and lists features', async ($, on) => {
   await ui.unmount()
 })
 
-test('the to-finish tab lists hexa finish with the command to copy', async ($, on) => {
+test('hexa finish is a housekeeping count on Road, and each item with its command to copy on Work', async ($, on) => {
   engine(on)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'tab-finish' })
+  // To finish is no longer a tab: a count among the needs (ADR-2612041155 §7).
+  await ui.press({ key: 'tab-overview' })
+  expect((await ui.find({ type: 'Text', text: /housekeeping/ }))?.text).toMatch(/\b1\b/)
+  expect(await ui.find({ type: 'Button', key: 'tab-finish' } as any)).toBeUndefined()
+  await ui.press({ key: 'tab-work' })
   expect((await ui.find({ type: 'Text', text: /^git push$/ }))?.text).toBe('git push')
+  expect(await ui.find({ type: 'Button', key: 'fin-0' } as any)).toBeDefined()
   await ui.unmount()
 })
 
@@ -432,12 +444,12 @@ test('an ADR with several features gives each option its own value, and opens it
   expect(opts.map(o => adrOf(o.value))).toEqual(['ADR-7', 'ADR-7', 'ADR-7'])
 })
 
-test('the features tab draws when one ADR names several features', async ($, on) => {
+test('the Work tab draws the features when one ADR names several', async ($, on) => {
   engine(on)
   FEATURES.features.push({ adr: 'ADR-2', feature: 'a second one', state: 'accepted', built: { done: 3, total: 4 }, released: null })
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'tab-features' })
+  await ui.press({ key: 'tab-work' })
   const feats = (await ui.findAll({ type: 'Button' })).filter((b: any) => /^feat-\d+$/.test(String(b.key)))
   expect(feats.length).toBe(3)
   FEATURES.features.pop()
@@ -459,14 +471,14 @@ test('paths are shown beside the project, not from the root', () => {
   expect(splitPath('5 commits not on github/main', p)).toEqual({ what: '5 commits not on github/main', path: null })
 })
 
-test('a long feature list is paged, every feature on some page', async ($, on) => {
+test('a long feature list on Work is paged, every feature on some page', async ($, on) => {
   engine(on)
   const saved = FEATURES.features.slice()
   for (let i = 0; i < 130; i++)
     FEATURES.features.push({ adr: `ADR-${100 + i}`, feature: `f${i}`, state: 'completed', built: { done: 1, total: 1 }, released: null })
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 200 } }, surface: 'terminal' })
-  await ui.press({ key: 'tab-features' })
+  await ui.press({ key: 'tab-work' })
   await ui.press({ key: 'filter-completed' })
   const feats = async () => (await ui.findAll({ type: 'Button' })).filter((b: any) => /^feat-\d+$/.test(String(b.key))).length
   let shown = await feats()
@@ -502,19 +514,26 @@ test('command lines split as a shell would, and join back', () => {
   expect(parseHelpVerbs('Commands:\n  status   Where\n  hook   x\n\nOptions:\n').map(v => v.verb)).toEqual(['status'])
 })
 
-test('risk: reads run at once, changes ask first, some verbs are not for the pane', () => {
+test('risk: each command is graded; only outward-facing and discarding ones ask first, some verbs are not for the pane', () => {
   expect(risk(['status']).confirm).toBe(false)
   expect(risk(['adr', 'board']).level).toBe('read')
   expect(risk(['loop', 'resume'])).toEqual({ level: 'local', why: "writes hexa's own records (.hexa/)", confirm: false })
-  expect(risk(['do', 'run', 'x']).level).toBe('git')
-  expect(risk(['harden', 'src']).confirm).toBe(true)
+  // A press runs at once, whatever it changes here (ADR-2612041155 §5).
+  expect(risk(['do', 'run', 'x'])).toMatchObject({ level: 'git', confirm: false })
+  expect(risk(['harden', 'src'])).toMatchObject({ level: 'git', confirm: false })
+  expect(risk(['dev', 'worktree', 'remove', 'agent/x'])).toMatchObject({ level: 'git', confirm: false })
+  expect(risk(['mystery'])).toMatchObject({ level: 'local', confirm: false })
   expect(risk(['pr', 'open'])).toEqual({ level: 'read', why: 'prints only: nothing is sent without --send', confirm: false })
-  expect(risk(['pr', 'open', '--send']).level).toBe('outward')
+  // Only these wait for Confirm: a --send, a push, a self-update, installing the supervisor, a discarding removal.
+  expect(risk(['pr', 'open', '--send'])).toMatchObject({ level: 'outward', confirm: true })
+  expect(risk(['git', 'push', 'github', 'main'])).toMatchObject({ level: 'outward', confirm: true })
+  expect(risk(['self-update'])).toMatchObject({ level: 'outward', confirm: true })
+  expect(risk(['supervise', 'install'])).toMatchObject({ confirm: true })
+  expect(risk(['dev', 'worktree', 'remove', 'agent/x', '--discard'])).toMatchObject({ level: 'outward', confirm: true })
   expect(risk(['hey', 'do', 'it']).level).toBe('blocked')
   expect(risk(['hook', 'pre']).level).toBe('blocked')
   expect(risk(['do', 'run', '--help']).level).toBe('read')
   expect(risk(['spec', 'tests', 'ADR-1', '--dry-run']).level).toBe('read')
-  expect(risk(['mystery']).confirm).toBe(true)
 })
 
 test('the run tab runs a typed read verb at once and streams its output', async ($, on) => {
@@ -532,28 +551,19 @@ test('the run tab runs a typed read verb at once and streams its output', async 
   await ui.unmount()
 })
 
-test('a verb that commits waits for Confirm, and a blocked verb never runs', async ($, on) => {
+test('a blocked verb never runs', async ($, on) => {
   const spawned: string[] = []
   engine(on, [], [], spawned)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-run' })
 
-  await ui.input({ key: 'cmd-free', text: 'do run "fix it" --file a.rs -e "cargo test"' })
-  expect((await ui.find({ type: 'Text', text: /changes the repository/ }))).toBeDefined()
-  expect(spawned.length).toBe(0)
-  await ui.press({ key: 'confirm-cancel' })
-  expect(spawned.length).toBe(0)
-
   await ui.input({ key: 'cmd-free', text: 'hey do the thing' })
   expect((await ui.find({ type: 'Text', text: /Not from here/ }))).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'confirm-run' } as any)).toBeUndefined()
   await ui.press({ key: 'confirm-cancel' })
-
-  await ui.input({ key: 'cmd-free', text: 'do run "fix it" --file a.rs -e "cargo test"' })
-  await ui.press({ key: 'confirm-run' })
-  for (let i = 0; i < 20 && spawned.length === 0; i++) await settle()
-  expect(spawned).toEqual(['hexa do run fix it --file a.rs -e cargo test'])
+  for (let i = 0; i < 5; i++) await settle()
+  expect(spawned).toEqual([])
   await ui.unmount()
 })
 
@@ -644,18 +654,26 @@ test('after hexa refuses the next step, the pane shows why instead of a Run butt
   await ui.unmount()
 })
 
-test('an ADR can be accepted with a pressed reason, no typing', async ($, on) => {
+test('an ADR can be accepted with one press and the default reason, no typing', async ($, on) => {
   const ran: string[] = []
   engine(on, ran)
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'tab-inbox' })
-  await ui.press({ key: 'review-adr-ADR-9' })
-  await ui.press({ key: 'reason-0' })
-  expect((await ui.find({ type: 'Text', text: /Record ADR-9/ }))?.text).toBe(`Record ADR-9 as accepted by Gary, because: "${REASONS[0]}"?`)
-  await ui.press({ key: 'confirm' })
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // One press on Road records it with REASONS[0] (ADR-2612041155 §5).
+  await ui.press({ key: 'tab-overview' })
+  await ui.press({ key: 'acc-adr-ADR-9' })
   for (let i = 0; i < 20 && !ran.some(c => c.startsWith('hexa adr accept')); i++) await settle()
   expect(ran).toContain(`hexa adr accept ADR-9 --rationale ${REASONS[0]} --by Gary`)
+  expect(await ui.find({ type: 'Button', key: 'confirm' } as any)).toBeUndefined()
+  await ui.unmount()
+  // A pressed reason in the accept box records it too, with no second Confirm.
+  ran.length = 0
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-overview' })
+  await ui.press({ key: 'review-adr-ADR-9' })
+  await ui.press({ key: 'reason-1' })
+  for (let i = 0; i < 20 && !ran.some(c => c.startsWith('hexa adr accept')); i++) await settle()
+  expect(ran).toContain(`hexa adr accept ADR-9 --rationale ${REASONS[1]} --by Gary`)
   await ui.unmount()
 })
 
@@ -814,7 +832,7 @@ test('a spec\'s sealed files are read from the map hexa writes, and from an olde
   expect(sealedOf(undefined)).toEqual([])
 })
 
-test('the overview draws the grouped list of what is open, each item with its button', async ($, on) => {
+test('what is open is a housekeeping count on Road, and each item with its button on Work', async ($, on) => {
   const savedNext = STATUS.next
   const savedOpen = FINISH.open.slice()
   const savedPs = PS.text
@@ -836,16 +854,16 @@ test('the overview draws the grouped list of what is open, each item with its bu
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   try {
+    await ui.press({ key: 'tab-overview' })
     expect(await ui.find({ type: 'Text', text: /Nothing here needs you/ })).toBeDefined()
-    // Each section says what it shows on request (?): Running now is the moment, Loop is the recorded work.
-    expect(await ui.find({ type: 'Text', text: /executing on this machine this moment/ })).toBeUndefined()
-    await ui.press({ key: 'help' })
-    expect(await ui.find({ type: 'Text', text: /executing on this machine this moment/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Housekeeping/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Yours, optional$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Button', key: 'blk-2' } as any)).toBeDefined()
+    // The open items are one count among the needs (ADR-2612041155 §7); the help texts are gone.
+    expect((await ui.find({ type: 'Text', text: /housekeeping/ }))?.text).toMatch(/\b3\b/)
+    expect(await ui.find({ type: 'Button', key: 'help' } as any)).toBeUndefined()
+    // On Work, each item, and a button for each that is a hexa command.
     await ui.press({ key: 'tab-work' })
-    expect(await ui.find({ type: 'Text', text: /kept between commands/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^git push$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'fin-run-1' } as any)).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'fin-run-2' } as any)).toBeDefined()
   } finally {
     STATUS.next = savedNext
     PS.text = savedPs
@@ -921,13 +939,10 @@ test('a worktree with nothing of its own gets a button that removes it alone', a
     await settle()
     await ui.press({ key: 'tab-work' })
     await ui.press({ key: 'rm-agent/x' })
-    await settle()
-    // A removal is confirmed first, and says what hexa will refuse.
-    expect(await ui.find({ type: 'Text', text: /hexa refuses, removing nothing/ })).toBeDefined()
-    expect(await ui.find({ type: 'Button', key: 'confirm-dry' } as any)).toBeUndefined()
-    await ui.press({ key: 'confirm-run' })
-    await settle()
+    // A removal that discards nothing runs at once (ADR-2612041155 §5): hexa itself refuses if anything would be lost.
+    for (let i = 0; i < 20 && !spawned.includes('hexa dev worktree remove agent/x'); i++) await settle()
     expect(spawned).toContain('hexa dev worktree remove agent/x')
+    expect(await ui.find({ type: 'Button', key: 'confirm-run' } as any)).toBeUndefined()
   } finally {
     AGENT_X.revList = saved.revList
     AGENT_X.status = saved.status

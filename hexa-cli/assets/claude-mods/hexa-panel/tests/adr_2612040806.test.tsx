@@ -317,18 +317,9 @@ function anyWorld(seed: number): World {
 
 // ── §1 Overview holds three blocks, in this order, and nothing else
 
-test('S01 overview is three blocks, in order', async ($, on) => {
-  W = world({
-    asks: [{ id: 'q1', question: 'Push the 5 commits?', options: [{ label: 'Push', command: 'git push' }, { label: 'Not yet', command: '' }] }],
-  })
-  engine(on)
-  const ui = await open($)
-  try {
-    expect((await sections(ui)).map(s => s.title)).toEqual(THREE)
-  } finally {
-    await ui.unmount()
-  }
-})
+// S01, S03, S07 and S08 (the Overview's three blocks and where its next step sits) were
+// removed when this spec was retired: ADR-2612041155 supersedes the Overview with the
+// Road screen (lanes and needs under the gauge), decided by Gary on 2026-12-04.
 
 test('S02 overview carries none of the moved sections', async ($, on) => {
   W = world({
@@ -343,34 +334,6 @@ test('S02 overview carries none of the moved sections', async ($, on) => {
     const titles = (await sections(ui)).map(s => s.title)
     for (const moved of ['LOOP', 'AGENTS', 'SUPERVISOR', 'CI', 'WORKING TREE', 'WORKTREES', 'DECISIONS (ADRS)', 'NEXT STEP']) expect(titles).not.toContain(moved)
     expect(texts(await rootOf(ui)).filter(t => /^next step$/i.test(t.trim()))).toEqual([])
-  } finally {
-    await ui.unmount()
-  }
-})
-
-test('S03 no release scoped says so', async ($, on) => {
-  W = world({
-    release: {
-      version: null, is_open: false, release: null, done: [], open: [], deferred: [], latest_tag: '26.12.1', later: [],
-      unscheduled_adrs: Array.from({ length: 11 }, (_, i) => ({ adr: `ADR-${20 + i}`, title: `Unscheduled ${i}` })),
-      unscheduled_workplans: [],
-    },
-  })
-  engine(on)
-  const ui = await open($)
-  try {
-    const ships = await section(ui, 'Ships next')
-    expect(ships).not.toBeNull()
-    const lines = texts(ships).filter(t => /no ADR names a release/i.test(t))
-    expect(lines.length).toBe(1)
-    expect(lines[0]).toMatch(/\b11\b/)
-    const bs = buttons(ships)
-    expect(bs.length).toBeGreaterThan(0)
-    // The button leads to where ADRs are scoped: away from the Overview.
-    await ui.press({ key: bs[0].props.key })
-    await settle()
-    const tab = (await ui.find({ type: 'Button', key: 'tab-overview' } as any)) as any
-    expect(tab?.props?.variant).not.toBe('primary')
   } finally {
     await ui.unmount()
   }
@@ -428,46 +391,6 @@ test('S06 there is no second next step', async ($, on) => {
     expect(nextStepLines(root).length).toBe(1)
     expect(boxWith(root, nextStepLines(root)[0]!, expected)).not.toBeNull()
     expect(texts(root).some(t => t.includes('hexa loop stage done'))).toBe(false)
-  } finally {
-    await ui.unmount()
-  }
-})
-
-test("S07 the person's step sits under Needs you", async ($, on) => {
-  W = world({ ps: '', files: { '/p/hexa/docs/adrs/ADR-1-the-thing.md': ADR('ADR-1', 'The thing', 'Proposed') } })
-  engine(on)
-  const ui = await open($)
-  try {
-    const needs = await section(ui, 'Needs you')
-    const running = await section(ui, 'Running')
-    expect(needs).not.toBeNull()
-    expect(nextStepLines(needs).length).toBe(1)
-    expect(nextStepLines(needs)[0]).toMatch(/^Now \(your step/)
-    expect(running ? nextStepLines(running).length : 0).toBe(0)
-  } finally {
-    await ui.unmount()
-  }
-})
-
-test("S08 the agent's step sits under Running", async ($, on) => {
-  // Accepted ADR, sealed spec, nothing pending, not built: building to the tests is the agent's step.
-  W = world({ ps: '' })
-  engine(on)
-  const ui = await open($)
-  try {
-    const needs = await section(ui, 'Needs you')
-    const running = await section(ui, 'Running')
-    expect(running).not.toBeNull()
-    const lines = nextStepLines(running)
-    expect(lines.length).toBe(1)
-    expect(needs ? nextStepLines(needs).length : 0).toBe(0)
-    const card = boxWith(running, lines[0]!)
-    let withButton: any = null
-    walk(running, x => {
-      if (x.type === 'Box' && textOf(x).includes(lines[0]!) && buttons(x).length) withButton = x
-    })
-    expect(card).not.toBeNull()
-    expect(buttons(withButton).some(b => /ask claude/i.test(String(b.props?.label ?? '')))).toBe(true)
   } finally {
     await ui.unmount()
   }

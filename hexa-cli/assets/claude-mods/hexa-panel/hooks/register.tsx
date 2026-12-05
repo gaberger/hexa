@@ -2,8 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type {
+  Answered,
   Ask,
   AskOption,
+  RowOutcome,
   Release,
   ReleaseItem,
   ReleaseUi,
@@ -50,7 +52,6 @@ const VIEW0: View = {
   tab: 'overview',
   showDone: false,
   showPaths: false,
-  showHelp: false,
   featureFilter: 'open',
   featurePage: 0,
   detail: null,
@@ -58,8 +59,12 @@ const VIEW0: View = {
   cmdVerb: '',
   confirm: null,
 }
-const view = atom({ plugin: 'hexa-panel', key: 'view' } as const, VIEW0, { shape: 'view-5' })
-const inbox = atom({ plugin: 'hexa-panel', key: 'inbox' } as const, [] as Note[], { shape: 'inbox-1' })
+const view = atom({ plugin: 'hexa-panel', key: 'view' } as const, VIEW0, { shape: 'view-6' })
+const inbox = atom({ plugin: 'hexa-panel', key: 'inbox' } as const, [] as Note[], { shape: 'inbox-2' })
+/** Each row's last press and what came of it (ADR-2612041155 §5). */
+const outcomes = atom({ plugin: 'hexa-panel', key: 'outcomes' } as const, {} as Record<string, RowOutcome>, { shape: 'outcomes-1' })
+/** Asks answered from the pane, newest first (ADR-2612041155 §6). */
+const answers = atom({ plugin: 'hexa-panel', key: 'answers' } as const, [] as Answered[], { shape: 'answers-1' })
 
 type J = any
 
@@ -326,7 +331,8 @@ export function parseAsks(j: J): Ask[] {
     const options: AskOption[] = a.options
       .filter((o: J) => o && typeof o.label === 'string')
       .map((o: J) => ({ label: o.label, command: typeof o.command === 'string' ? o.command : '' }))
-    return options.length ? [{ id: a.id, question: a.question, options }] : []
+    if (!options.length) return []
+    return [typeof a.adr === 'string' && a.adr ? { id: a.id, question: a.question, options, adr: a.adr } : { id: a.id, question: a.question, options }]
   })
 }
 
@@ -625,16 +631,16 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
   for (const p of s.pending) if (!before.has(key(p))) notes.push({ kind: 'approval', text: waitText(p) })
   for (const p of prev.pending)
     if (!after.has(key(p)))
-      notes.push({ kind: 'done', text: p.kind === 'amend' ? `Sealed test edit of ${p.id} recorded` : `${p.kind === 'spec' ? 'Spec for ' : ''}${p.id} accepted` })
+      notes.push({ kind: 'done', outcome: true, text: p.kind === 'amend' ? `Sealed test edit of ${p.id} recorded` : `${p.kind === 'spec' ? 'Spec for ' : ''}${p.id} accepted` })
 
   const live = new Set(s.procs.map(p => p.pid))
   for (const p of prev.procs)
-    if (!live.has(p.pid)) notes.push({ kind: 'done', text: `Finished: ${p.args.replace(/^hexa /, '')} (ran ${ago(p.secs)}+)` })
+    if (!live.has(p.pid)) notes.push({ kind: 'done', outcome: true, text: `Finished: ${p.args.replace(/^hexa /, '')} (ran ${ago(p.secs)}+)` })
   const was = new Set(prev.procs.map(p => p.pid))
   for (const p of s.procs) if (!was.has(p.pid)) notes.push({ kind: 'info', text: `Started: ${p.args.replace(/^hexa /, '')}` })
 
   const built = new Set(prev.board?.builtIds ?? [])
-  if (prev.board) for (const id of s.board?.builtIds ?? []) if (!built.has(id)) notes.push({ kind: 'done', text: `${id} is now built` })
+  if (prev.board) for (const id of s.board?.builtIds ?? []) if (!built.has(id)) notes.push({ kind: 'done', outcome: true, text: `${id} is now built` })
 
   if (prev.loop && s.loop && prev.loop.session === s.loop.session) {
     if (prev.loop.stage !== s.loop.stage) notes.push({ kind: 'info', text: `Loop moved to ${s.loop.stage}` })
@@ -650,7 +656,7 @@ export function diff(prev: Snapshot | null, s: Snapshot): Omit<Note, 'id' | 'at'
   for (const w of prev.worktrees) if (!nowTrees.has(w.path)) notes.push({ kind: 'info', text: `Worktree removed: ${w.branch}` })
 
   if (s.git && prev.git && s.git.head !== prev.git.head)
-    notes.push({ kind: 'info', text: `New commit on ${s.git.branch}: ${s.git.head}` })
+    notes.push({ kind: 'done', outcome: true, text: `New commit on ${s.git.branch}: ${s.git.head}` })
   return notes
 }
 
@@ -1093,7 +1099,7 @@ async function commitRecord($: J, path: string, message: string, root?: string):
 }
 
 /** The record file an open document stands for, relative to the project. */
-async function recordPath($: J, d: Detail): Promise<string | null> {
+async function recordPath($: J, d: Pick<Detail, 'kind' | 'id' | 'root'>): Promise<string | null> {
   if (d.kind === 'spec') return `docs/specs/${d.id}.json`
   if (d.kind !== 'adr') return null
   const s = await read($, snapshot)
@@ -1204,7 +1210,7 @@ async function currentDetail($: J, fallback: Detail): Promise<Detail> {
 /** What the accept box says when no person is named: git user.name names the checkout, not a person. */
 const NO_PERSON = 'No person is named to accept as. Set yours once for this checkout: git config hexa.person "<your name>" (or HEXA_PERSON), then press r.'
 
-/** First press: check what hexa needs, then ask to confirm inside the box. */
+/** A press or Enter in the accept box: check what hexa needs, then record it. */
 async function askAccept($: J, drawn: Detail, typed?: string) {
   const d = await currentDetail($, drawn)
   const s = await read($, snapshot)
@@ -1217,37 +1223,58 @@ async function askAccept($: J, drawn: Detail, typed?: string) {
     await patchDetail($, { message: 'The reason is empty: type it in the field, then press Enter.' })
     return
   }
-  await patchDetail($, { rationale, step: 'confirm', message: null })
+  // One press records it: no second Confirm (ADR-2612041155 §5).
+  await patchDetail($, { rationale, step: 'running', message: null })
+  const r = await recordAcceptance($, d, rationale)
+  if (r.ok) {
+    $.ui.toast(r.text)
+    await setView($, { detail: null })
+  } else {
+    await patchDetail($, { step: 'reason', message: r.text })
+  }
+  await refresh($)
 }
 
-/** Second press: record it with hexa and say what happened. */
-async function confirmAccept($: J, drawn: Detail) {
-  const d = await currentDetail($, drawn)
+/**
+ * Record an acceptance with hexa (an ADR, a spec, or an edit to a sealed
+ * test) as the named person, then commit the record alone, as hexa asks.
+ */
+async function recordAcceptance($: J, d: Pick<Detail, 'kind' | 'id' | 'root' | 'file' | 'sha'>, rationale: string): Promise<{ ok: boolean; text: string }> {
   const s = await read($, snapshot)
   const who = s?.person || ''
-  if (!who || (d.kind !== 'spec' && !d.rationale.trim())) return askAccept($, d)
-  await patchDetail($, { step: 'running', message: null })
+  if (!who) return { ok: false, text: NO_PERSON }
   const argv =
     d.kind === 'spec'
       ? ['hexa', 'spec', 'accept', d.id, '--by', who]
       : d.kind === 'amend'
-        ? ['hexa', 'spec', 'amend', d.id, '--file', d.file ?? '', '--reason', d.rationale.trim(), '--confirm', d.sha ?? '', '--by', who]
-        : ['hexa', 'adr', 'accept', d.id, '--rationale', d.rationale.trim(), '--by', who]
+        ? ['hexa', 'spec', 'amend', d.id, '--file', d.file ?? '', '--reason', rationale.trim(), '--confirm', d.sha ?? '', '--by', who]
+        : ['hexa', 'adr', 'accept', d.id, '--rationale', rationale.trim(), '--by', who]
   const r = await run($, argv, d.root || s?.project || undefined, 60_000)
   if (r?.exitCode === 0) {
     // An acceptance counts once a commit holds it: commit the record alone, as hexa asks.
     const path = d.kind === 'amend' ? null : await recordPath($, d)
     const failed = path ? await commitRecord($, path, `${d.kind === 'spec' ? 'spec' : 'adr'}: ${d.id} accepted by ${who}`, d.root) : null
-    $.ui.toast(
+    const text =
       d.kind === 'amend'
         ? `Sealed test edit of ${d.id} recorded by ${who}`
-        : `${d.kind === 'spec' ? 'Spec for ' : ''}${d.id} accepted by ${who}${failed ? `; not committed: ${failed}` : ', and committed'}`,
-    )
-    await setView($, { detail: null })
-  } else {
-    const why = (r?.stderr || r?.stdout || '').replace(/\u001b\[[0-9;]*m/g, '').trim().split('\n').filter(Boolean).pop()
-    await patchDetail($, { step: 'reason', message: `hexa refused: ${why || 'the command failed to run'}` })
+        : `${d.kind === 'spec' ? 'Spec for ' : ''}${d.id} accepted by ${who}${failed ? `; not committed: ${failed}` : ', and committed'}`
+    await noteOutcome($, true, text)
+    return { ok: true, text }
   }
+  const why = (r?.stderr || r?.stdout || '').replace(/\u001b\[[0-9;]*m/g, '').trim().split('\n').filter(Boolean).pop()
+  return { ok: false, text: `hexa refused: ${why || 'the command failed to run'}` }
+}
+
+/** Accept from a lane, one press, with the default reason (ADR-2612041155 §5); the result shows on the row. */
+async function acceptNow($: J, p: Pending, row: string) {
+  const s = await read($, snapshot)
+  if (!s?.person) {
+    await setOutcome($, row, { cmd: '', state: 'refused', text: NO_PERSON })
+    return
+  }
+  await setOutcome($, row, { cmd: '', state: 'running', text: '' })
+  const r = await recordAcceptance($, { kind: p.kind, id: p.id }, p.kind === 'adr' ? REASONS[0] : '')
+  await setOutcome($, row, { cmd: '', state: r.ok ? 'ok' : 'refused', text: r.text })
   await refresh($)
 }
 
@@ -1440,8 +1467,17 @@ const GIT: Record<string, string> = {
   config: 'changes the project configuration',
 }
 
-/** How much a command changes, and whether the person confirms it first. */
+/**
+ * How much a command changes, and whether the person confirms it first. A
+ * press runs at once (ADR-2612041155 §5): only what reaches outside this
+ * machine (a push, a --send), a self-update, installing the supervisor and a
+ * worktree removal that discards commits wait for Confirm.
+ */
 export function risk(argvIn: readonly string[], verbs: readonly Verb[] = []): Risk {
+  if (argvIn[0] === 'git') {
+    if (argvIn[1] === 'push') return { level: 'outward', why: 'pushes your commits to the remote: others will see them', confirm: true }
+    return { level: 'git', why: `git ${argvIn[1] ?? ''} changes this checkout`.trim(), confirm: false }
+  }
   const argv = argvIn[0] === 'hexa' ? argvIn.slice(1) : [...argvIn]
   const v1 = argv[0] ?? ''
   const v2 = argv.slice(0, 2).join(' ')
@@ -1460,20 +1496,20 @@ export function risk(argvIn: readonly string[], verbs: readonly Verb[] = []): Ri
   if (v2 === 'supervise wake') return { level: 'local', why: 'asks the running supervisor for a pass now', confirm: false }
   if (v2 === 'supervise install')
     return { level: 'local', why: 'installs and starts a systemd service in your account that drives every ADR; it can push, open pull requests and spend up to its daily budget', confirm: true }
-  if (v2 === 'supervise uninstall') return { level: 'local', why: 'stops the supervisor and takes its systemd service out; its record of past passes is kept', confirm: true }
+  if (v2 === 'supervise uninstall') return { level: 'local', why: 'stops the supervisor and takes its systemd service out; its record of past passes is kept', confirm: false }
   if (argv.slice(0, 3).join(' ') === 'dev worktree remove' && argv.includes('--discard'))
     return { level: 'outward', why: `drops ${argv[3] ?? 'that branch'} and its commits that are not on main, here and on the remote main tracks; it prints the commit, so it can be restored. Use it on a superseded branch`, confirm: true }
   if (argv.slice(0, 3).join(' ') === 'dev worktree remove')
-    return { level: 'git', why: `removes the worktree on ${argv[3] ?? 'that branch'} and its branch; hexa refuses, removing nothing, if it holds uncommitted files or commits not on main`, confirm: true }
+    return { level: 'git', why: `removes the worktree on ${argv[3] ?? 'that branch'} and its branch; hexa refuses, removing nothing, if it holds uncommitted files or commits not on main`, confirm: false }
   const git = GIT[v2] ?? GIT[v1]
-  if (git) return { level: 'git', why: git, confirm: true }
+  if (git) return { level: 'git', why: git, confirm: false }
   // The two-word verb decides before the one-word one: `loop` reads, `loop resume` writes.
   if (READ_ONLY.has(v2)) return { level: 'read', why: 'reads only', confirm: false }
   if (RECORDS.has(v2)) return { level: 'local', why: "writes hexa's own records (.hexa/)", confirm: false }
   if ((argv.length === 1 && READ_ONLY.has(v1)) || (!RECORDS.has(v2) && READ_ONLY.has(v1) && !argv[1]?.match(/^[a-z]/)) || described?.writes === false)
     return { level: 'read', why: 'reads only', confirm: false }
   if (['pr', 'issue', 'gap'].includes(v1)) return { level: 'read', why: 'prints only: nothing is sent without --send', confirm: false }
-  return { level: 'local', why: described?.writes ? 'writes files in the project' : 'may write files in the project', confirm: true }
+  return { level: 'local', why: described?.writes ? 'writes files in the project' : 'may write files in the project', confirm: false }
 }
 
 async function loadCatalog($: J) {
@@ -1567,6 +1603,30 @@ function safeAction(a: GuideAction | null): GuideAction | null {
   return a
 }
 
+/** The ADR an ask is about: the one it names, else the first ADR id its question opens with. */
+export function askAdr(a: Ask): string | null {
+  return a.adr || /^\s*(ADR-[0-9A-Za-z-]*\d)\b/.exec(a.question)?.[1] || null
+}
+
+/** A clock reading (ms) as the hour and minute it was, for the activity strip. */
+export function clockTime(ms: number): string {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** Something that happened, for the activity strip and the inbox's history (ADR-2612041155 §6). */
+async function noteOutcome($: J, ok: boolean, text: string) {
+  const at = await $.clock.now()
+  await update($, inbox, list => [{ id: `${at}-o${list.length}`, at, kind: ok ? ('done' as const) : ('warn' as const), text, outcome: true }, ...list].slice(0, 50))
+}
+
+/** What one row's press came to: its result stays on the row (ADR-2612041155 §5). */
+async function setOutcome($: J, row: string, o: Omit<RowOutcome, 'at' | 'fingerprint'>) {
+  const at = await $.clock.now()
+  const fp = fingerprint(await read($, snapshot))
+  await update($, outcomes, m => ({ ...m, [row]: { ...o, at, fingerprint: fp } }))
+}
+
 /** The person answers an ask: hexa records it, and Claude is told, to carry it out. */
 async function answerAsk($: J, a: Ask, o: AskOption) {
   // An acceptance is the person's alone and never goes through Claude: the
@@ -1583,6 +1643,7 @@ async function answerAsk($: J, a: Ask, o: AskOption) {
       await patchDetail($, { canAccept: false, settled: `${acc.kind === 'spec' ? 'This spec' : acc.id} is already accepted: there is nothing to accept. The question is closed.` })
       await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
       await update($, snapshot, x => (x ? { ...x, asks: (x.asks ?? []).filter(y => y.id !== a.id) } : x))
+      await answered($, a, o)
     }
     return
   }
@@ -1592,12 +1653,21 @@ async function answerAsk($: J, a: Ask, o: AskOption) {
     return
   }
   await update($, snapshot, sn => (sn ? { ...sn, asks: (sn.asks ?? []).filter(x => x.id !== a.id) } : sn))
+  await answered($, a, o)
   await askClaudeText($, answerText(a, o))
 }
 
-/** Hand Claude a request in words, as the person's own message. */
+/** An answer taken: it stays in its lane and on the activity strip (ADR-2612041155 §6). */
+async function answered($: J, a: Ask, o: AskOption) {
+  const at = await $.clock.now()
+  const question = a.question.replace(/^\s*ADR-[0-9A-Za-z-]*\d\s*:\s*/, '')
+  await update($, answers, list => [{ id: a.id, adr: askAdr(a), question, choice: o.label, at }, ...list.filter(x => x.id !== a.id)].slice(0, 20))
+  await noteOutcome($, true, `answered "${o.label}": ${question}`)
+}
+
+/** Hand Claude a request in words, as the person's own message. The tab stays where it is. */
 async function askClaudeText($: J, text: string) {
-  await setView($, { confirm: null, tab: 'overview' })
+  await setView($, { confirm: null })
   void Promise.resolve()
     .then(() => $.prompt.submit({ text, asUser: true }))
     .catch(() => $.ui.toast('Claude could not take it'))
@@ -1608,7 +1678,7 @@ async function askClaudeText($: J, text: string) {
 async function askClaude($: J, argv: string[]) {
   if (hasPlaceholder(argv)) return askClaudeText($, fillInText(argv))
   const cmd = joinArgs(argv)
-  await setView($, { confirm: null, tab: 'overview' })
+  await setView($, { confirm: null })
   // Not awaited: while Claude is mid-turn the prompt waits for the turn to end,
   // and a press may not hold the pane past its 10s budget.
   void Promise.resolve()
@@ -1617,22 +1687,26 @@ async function askClaude($: J, argv: string[]) {
   $.ui.toast(`Sent to Claude: ${cmd}`)
 }
 
-async function requestRun($: J, argv: string[], inClaude = false) {
+/**
+ * A press: it runs at once, and its result shows on the row that was pressed
+ * (`row`); the tab never changes (ADR-2612041155 §5). Only an outward-facing
+ * or discarding command asks to confirm, on that row.
+ */
+async function requestRun($: J, argv: string[], inClaude = false, row?: string) {
   const cat = await read($, catalog)
-  const full = argv[0] === 'hexa' ? argv : ['hexa', ...argv]
+  const full = argv[0] === 'hexa' || argv[0] === 'git' ? argv : ['hexa', ...argv]
   const blocked = blockedReason(full, await read($, snapshot), (await read($, runner)).refusals ?? [], await $.clock.now())
-  const r = blocked ? { level: 'blocked' as const, why: blocked, confirm: false } : risk(argv, cat)
+  const r = blocked ? { level: 'blocked' as const, why: blocked, confirm: false } : risk(full, cat)
   if (r.level === 'blocked' || r.confirm) {
     const desc = cat.find(x => x.verb === full.slice(1, 3).join(' ')) ?? cat.find(x => x.verb === full[1])
-    await setView($, { confirm: { argv: full, risk: r, dryRun: !!desc?.dryRun && !full.includes('--dry-run'), inClaude }, tab: 'run' })
+    await setView($, { confirm: { argv: full, risk: r, dryRun: !!desc?.dryRun && !full.includes('--dry-run'), inClaude, ...(row ? { at: row } : {}) } })
     return
   }
   if (inClaude) return askClaude($, full)
-  await setView($, { tab: 'run', confirm: null })
-  await startRun($, full)
+  await startRun($, full, row)
 }
 
-async function startRun($: J, argv: string[]) {
+async function startRun($: J, argv: string[], row?: string) {
   const was = await read($, runner)
   if (was.running) {
     $.ui.toast(`Still running: ${was.cmd}. Stop it first.`)
@@ -1642,8 +1716,9 @@ async function startRun($: J, argv: string[]) {
   const cmd = joinArgs(argv)
   const startedAt = await $.clock.now()
   stopped = false
-  await setView($, { confirm: null, tab: 'run' })
-  await update($, runner, r => ({ ...r, cmd, lines: [], running: true, code: null, startedAt, endedAt: null }))
+  await setView($, { confirm: null })
+  await update($, runner, r => ({ ...r, cmd, lines: [], running: true, code: null, startedAt, endedAt: null, row }))
+  if (row) await setOutcome($, row, { cmd, state: 'running', text: '' })
 
   void (async () => {
     let buf: string[] = []
@@ -1686,10 +1761,11 @@ async function startRun($: J, argv: string[]) {
     // hexa's verdict on this command, against the state it was given in.
     const fp = fingerprint(await read($, snapshot))
     const said = (await read($, runner)).lines
+    const why = refusalReason(said)
     await update($, runner, r => {
       const others = (r.refusals ?? []).filter(x => x.cmd !== cmd)
       const refusals =
-        code != null && code !== 0 ? [{ cmd, fingerprint: fp, why: refusalReason(said), at: endedAt }, ...others].slice(0, 20) : others
+        code != null && code !== 0 ? [{ cmd, fingerprint: fp, why, at: endedAt }, ...others].slice(0, 20) : others
       return {
         ...r,
         running: false,
@@ -1699,6 +1775,10 @@ async function startRun($: J, argv: string[]) {
         history: [{ cmd, code, at: endedAt, secs }, ...r.history].slice(0, 20),
       }
     })
+    const shortCmd = cmd.replace(/^hexa /, '')
+    const result = code === 0 ? (said.map(l => l.trim()).filter(Boolean).pop() ?? 'done') : code == null ? 'stopped' : why
+    if (row) await setOutcome($, row, { cmd, state: code === 0 ? 'ok' : 'refused', text: result })
+    await noteOutcome($, code === 0, code === 0 ? `${shortCmd}: ${result}` : `${shortCmd}: ${code == null ? 'stopped' : `refused: ${why}`}`)
     $.ui.toast(stopped ? `Stopped: ${cmd}` : code === 0 ? `Done: ${cmd}` : `Failed (exit ${code}): ${cmd}`)
     void refresh($)
   })()
@@ -1931,7 +2011,7 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
           text: 'Harden it, land it on main, and close the ADR.',
           why: 'Work counts when it is on main and the ADR records it as built.',
           who: 'agent',
-          action: { kind: 'tab', label: 'See what is open', tab: 'finish' },
+          action: { kind: 'tab', label: 'See what is open', tab: 'work' },
         },
       },
     ]
@@ -2076,7 +2156,7 @@ export function headline(s: Snapshot): string {
   return 'Idle'
 }
 
-const FEATURE_MARK: Record<string, string> = { proposed: '◇', accepted: '◐', completed: '●', retired: '×' }
+const FEATURE_MARK: Record<string, string> = { proposed: '◇', accepted: '◐', building: '◐', completed: '●', retired: '×' }
 const FILTERS: FeatureFilter[] = ['open', 'proposed', 'accepted', 'completed', 'all']
 const FILTER_LABEL: Record<FeatureFilter, string> = {
   open: 'Not done',
@@ -2088,7 +2168,7 @@ const FILTER_LABEL: Record<FeatureFilter, string> = {
 
 export function filterFeatures(list: Feature[], f: FeatureFilter): Feature[] {
   const kept = list.filter(x =>
-    f === 'all' ? true : f === 'open' ? x.state === 'proposed' || x.state === 'accepted' : x.state === f,
+    f === 'all' ? true : f === 'open' ? !['completed', 'retired'].includes(x.state) : x.state === f,
   )
   const rank: Record<string, number> = { proposed: 0, accepted: 1, completed: 2, retired: 3 }
   return [...kept].sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9) || a.adr.localeCompare(b.adr))
@@ -2157,7 +2237,7 @@ export const register: Register = on => {
     await $.ui.open({ id: PANE, title: TITLE, focus: true } as J)
     if (!here.isHexa) return { text: `${here.cwd || 'This folder'} is not a hexa project; the pane says how to start one.` }
     await Promise.all([refresh($), loadCatalog($)])
-    return { text: 'hexa pane opened with the keyboard: 1–6 switch tabs, Esc returns to the prompt.' }
+    return { text: 'hexa pane opened with the keyboard: 1–4 switch tabs, Esc returns to the prompt.' }
   })
 
   // A shell command can change everything the pane shows: refresh after it.
@@ -2177,6 +2257,8 @@ export const register: Register = on => {
     const rn = await read($, runner)
     const ru = (await read($, releaseUi)) ?? { deferring: null, choosing: false }
     const verbs = await read($, catalog)
+    const outs = (await read($, outcomes)) ?? {}
+    const taken = (await read($, answers)) ?? []
     if (!s) return <Text dimColor>Reading hexa state…</Text>
 
     const width = Math.max(24, (e as J).props?.bodyColumns ?? 48)
@@ -2184,51 +2266,75 @@ export const register: Register = on => {
     const now = Math.floor((await $.clock.now()) / 1000)
     const fresh = Math.max(0, now - Math.floor(s.at / 1000))
     const base = s.worktrees[0]?.branch || 'main'
-    const running = s.procs.length + s.runs.length
     const rule = '─'.repeat(Math.min(width, 60))
     const unread = notes.filter(n => n.at > v.inboxSeenAt).length
-    const waiting = s.pending.length
+    const fp = fingerprint(s)
 
-    const Section = ({ title, note, about, children }: { title: string; note?: string; about?: string; children?: J }) => (
+    const Section = ({ title, note, children }: { title: string; note?: string; children?: J }) => (
       <Box flexDirection="column" marginTop={1}>
         <Text>
           <Text bold>{title.toUpperCase()}</Text>
           {note ? <Text dimColor>{`  ${note}`}</Text> : null}
         </Text>
-        {about && v.showHelp ? <Text dimColor italic wrap="wrap">{` ${about}`}</Text> : null}
         <Box flexDirection="column" paddingLeft={1}>{children}</Box>
       </Box>
     )
 
-    // A button that runs one command, or, when hexa would refuse it now, the reason in its place.
     const nowMs = now * 1000
     // The guide, once per draw: the one next step (ADR-2612040806 §2).
     const topGuide = guide(s, s.next?.command ? blockedReason(splitArgs(s.next.command), s, rn.refusals ?? [], nowMs) : null)
+
+    // A Confirm, on the row whose button asked for it (ADR-2612041155 §5): only outward-facing and discarding commands.
+    const ConfirmRow = ({ c }: { c: NonNullable<View['confirm']> }) => (
+      <Box flexDirection="column">
+        <Text color={c.risk.level === 'blocked' || c.risk.level === 'outward' ? 'error' : 'warning'} wrap="wrap">
+          {c.risk.level === 'blocked' ? `⊘ ${joinArgs(c.argv)}: ${c.risk.why}` : `${joinArgs(c.argv)}: ${c.risk.why}`}
+        </Text>
+        <Box flexDirection="row" gap={1}>
+          {c.risk.level !== 'blocked' && (
+            <Button key="confirm-run" label={c.inClaude ? 'Confirm: send to Claude' : 'Confirm'} variant="primary" onPress={() => (c.inClaude ? askClaude($, c.argv) : startRun($, c.argv, c.at))} />
+          )}
+          <Button key="confirm-cancel" label="Cancel" onPress={() => setView($, { confirm: null })} />
+        </Box>
+      </Box>
+    )
+
+    /** Whether a row's press is still going: a run the runner holds, or an acceptance recording. */
+    const rowRunning = (k: string) => {
+      const o = outs[k]
+      if (o?.state !== 'running') return false
+      return rn.running ? rn.row === k : nowMs - o.at < 60_000
+    }
+    const RECENT_MS = 10 * 60_000
+
+    // A button that runs one command at once. Its row shows ◌ running…, then ✓ what
+    // happened, or ✗ hexa's refusal, which stays until the state changes (ADR-2612041155 §5).
     const RunAction = (p: { k: string; label: string; argv: string[]; hotkey?: string; variant?: 'primary' | 'secondary'; plain?: boolean; dimColor?: boolean; inClaude?: boolean }) => {
-      if (hasPlaceholder(p.argv)) {
-        return (
-          <Box flexDirection="row" gap={1}>
-            <Button key={p.k} label="Ask Claude to fill it in" hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => askClaudeText($, fillInText(p.argv))} />
-            <Text dimColor wrap="truncate-end">{p.argv.join(' ')}</Text>
-          </Box>
-        )
-      }
+      if (hasPlaceholder(p.argv))
+        return <Button key={p.k} label="Ask Claude to fill it in" hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => askClaudeText($, fillInText(p.argv))} />
+      if (rowRunning(p.k)) return <Text color="suggestion" wrap="truncate-end">{`◌ running… ${p.label}`}</Text>
+      const o = outs[p.k]
       const why = blockedReason(p.argv, s, rn.refusals ?? [], nowMs)
-      return why ? (
-        <Text dimColor wrap="wrap">{`⊘ ${p.label}: ${why}`}</Text>
+      if (o?.state === 'refused' && o.fingerprint === fp) return <Text color="error" wrap="wrap">{`✗ ${p.label}: ${why ?? o.text}`}</Text>
+      if (v.confirm && v.confirm.at === p.k) return <ConfirmRow c={v.confirm} />
+      if (why) return <Text dimColor wrap="wrap">{`⊘ ${p.label}: ${why}`}</Text>
+      const button = <Button key={p.k} label={p.label} hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => requestRun($, p.argv, !!p.inClaude, p.k)} />
+      return o?.state === 'ok' && nowMs - o.at < RECENT_MS ? (
+        <Box flexDirection="row" gap={1}>
+          {button}
+          <Text color="success" wrap="truncate-end">{`✓ ${o.text}`}</Text>
+        </Box>
       ) : (
-        <Button key={p.k} label={p.label} hotkey={p.hotkey} variant={p.variant} plain={p.plain ? true : undefined} dimColor={p.dimColor} onPress={() => requestRun($, p.argv, !!p.inClaude)} />
+        button
       )
     }
 
-    // ── the tab bar, always on top
+    // ── the tab bar, under the header (ADR-2612041155 §7): Road, Work, Run, Inbox
     const tabs: { id: Tab; label: string; key: string }[] = [
-      { id: 'overview', label: 'Overview', key: '1' },
+      { id: 'overview', label: 'Road', key: '1' },
       { id: 'work', label: 'Work', key: '2' },
       { id: 'run', label: rn.running ? 'Run ●' : 'Run', key: '3' },
-      { id: 'inbox', label: `Inbox${waiting ? ` (${waiting} for you)` : unread ? ' · updates' : ''}`, key: '4' },
-      { id: 'features', label: 'Features', key: '5' },
-      { id: 'finish', label: `To finish${s.finish.length ? ` (${s.finish.length})` : ''}`, key: '6' },
+      { id: 'inbox', label: `Inbox${unread ? ` (${unread} new)` : ''}`, key: '4' },
     ]
     // The health header (ADR-2612041155 §1): first on every view.
     const head = (
@@ -2256,17 +2362,31 @@ export const register: Register = on => {
       </Box>
     )
 
+    // One line: the binary, how fresh the reading is, and the folder it reads.
     const footer = (
-      <Box flexDirection="column" marginTop={1}>
-        <Text dimColor>{rule}</Text>
-        {s.project ? <Text dimColor wrap="truncate-start">{`in ${homePath(s.project)}`}</Text> : null}
-        <Text dimColor wrap="truncate-end">
-          {`${s.hexa ? `hexa ${s.hexa.version}${s.hexa.commit ? ` @ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''}` : ''} · ` : ''}updated ${ago(fresh)} ago · ctrl+x tab: use the pane · 1–6: tabs · Esc: prompt`}
-        </Text>
-      </Box>
+      <Text dimColor wrap="truncate-end">
+        {`${s.hexa ? `hexa ${s.hexa.version}${s.hexa.commit ? ` @ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''}` : ''} · ` : ''}updated ${ago(fresh)} ago${s.project ? ` · ${homePath(s.project)}` : ''}`}
+      </Text>
     )
 
-    // ── a document opened from the inbox or features
+    // ── the activity strip (ADR-2612041155 §6): the last three outcomes, each with its time
+    const done = notes.filter(n => n.outcome || n.kind === 'done').slice(0, 3)
+    // Its lines sit in the pane's own column, not a box of their own: history, never a lane.
+    const strip = done.length
+      ? [
+          <Text key="act-rule" dimColor>{rule}</Text>,
+          <Text key="act-head" dimColor>ACTIVITY</Text>,
+          ...done.map(n => (
+            <Text key={`act-${n.id}`} wrap="truncate-end">
+              <Text color={n.kind === 'warn' ? 'error' : 'success'}>{n.kind === 'warn' ? '✗ ' : '✓ '}</Text>
+              {n.text}
+              <Text dimColor>{`  ${clockTime(n.at)}`}</Text>
+            </Text>
+          )),
+        ]
+      : null
+
+    // ── a document opened from a lane, a need or the features
     if (v.detail) {
       const d = v.detail
       const lines = d.body.split('\n')
@@ -2338,7 +2458,7 @@ export const register: Register = on => {
                   <Box flexDirection="row" gap={1} marginTop={1}>
                     {d.kind === 'spec' ? (
                       s.person
-                        ? <Button key="accept" label={`Accept as ${s.person}…`} variant="primary" onPress={() => askAccept($, d)} />
+                        ? <Button key="accept" label={`Accept as ${s.person}`} variant="primary" onPress={() => askAccept($, d)} />
                         : <Text color="warning" wrap="wrap">{NO_PERSON}</Text>
                     ) : (
                       // The field's text reaches the pane on Enter; a button press cannot read it.
@@ -2348,22 +2468,7 @@ export const register: Register = on => {
                   </Box>
                 </Box>
               )}
-              {d.step === 'confirm' && (
-                <Box flexDirection="column">
-                  <Text wrap="wrap">
-                    {d.kind === 'spec'
-                      ? `Record that ${s.person} read the scenarios of ${d.id} and accepts them?`
-                      : d.kind === 'amend'
-                        ? `Record ${s.person}'s review of the edit to ${d.file}, because: "${d.rationale}"?`
-                        : `Record ${d.id} as accepted by ${s.person}, because: "${d.rationale}"?`}
-                  </Text>
-                  <Box flexDirection="row" gap={1} marginTop={1}>
-                    <Button key="confirm" label="Confirm" variant="primary" autoFocus onPress={() => confirmAccept($, d)} />
-                    <Button key="back-to-reason" label="Cancel" onPress={() => patchDetail($, { step: 'reason' })} />
-                  </Box>
-                </Box>
-              )}
-              {d.step === 'running' && <Text color="suggestion">Recording with hexa…</Text>}
+              {d.step === 'running' && <Text color="suggestion">◌ recording with hexa…</Text>}
             </Box>
           )}
           {/* The document after the box: its wrapped lines can outgrow the pane, and the box must stay on screen. */}
@@ -2380,118 +2485,333 @@ export const register: Register = on => {
       )
     }
 
-    // ── overview: what ships next, what needs you, what is running, and nothing else (ADR-2612040806 §1)
     const g = s.git
     const l = s.loop
     const b = s.board
     const asks = s.asks ?? []
-    const guideCard = (
-      <Box flexDirection="column">
-        {(() => {
-          const gd = topGuide
-          const n = gd.now
-          const WHO = { you: 'your step', agent: 'an agent\'s step: ask Claude', hexa: 'hexa is on it' } as const
-          const a = n.action
-          return (
-            <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor={n.who === 'you' ? 'permission' : 'suggestion'} paddingX={1}>
-              <Text bold wrap="truncate-end">{gd.title}</Text>
-              {gd.steps.length > 0 && (
-                <Text wrap="wrap">
-                  {gd.steps.map((st, i) => (
-                    <Text
-                      color={st.state === 'done' ? 'success' : st.state === 'now' ? (st.who === 'you' ? 'permission' : 'suggestion') : undefined}
-                      dimColor={st.state === 'todo'}
-                      bold={st.state === 'now'}
-                    >
-                      {`${i ? ' → ' : ''}${st.state === 'done' ? '✓' : st.state === 'now' ? '▶' : '○'} ${st.label}`}
-                    </Text>
-                  ))}
-                </Text>
-              )}
-              <Box flexDirection="row" gap={1} marginTop={gd.steps.length ? 1 : 0}>
-                <Text bold color={n.who === 'you' ? 'permission' : 'suggestion'}>{`Now (${WHO[n.who]}):`}</Text>
-                <Text bold wrap="wrap">{n.text}</Text>
-              </Box>
-              <Text dimColor wrap="wrap">{n.why}</Text>
-              {gd.blockers.length > 0 && (
-                <Box flexDirection="column" marginTop={1}>
-                  {gd.blockers.map((b, i) => {
-                    const group = b.who === 'you' ? (b.optional ? 'Yours, optional' : 'Yours') : b.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s'
-                    const prev = gd.blockers[i - 1]
-                    const prevGroup = prev && (prev.who === 'you' ? (prev.optional ? 'Yours, optional' : 'Yours') : prev.who === 'agent' ? 'Housekeeping (safe; press, or ask Claude)' : 'Another session\'s')
-                    return (
-                      <Box flexDirection="column">
-                        {group !== prevGroup && (
-                          <Box marginTop={i ? 1 : 0}>
-                            <Text bold color={b.who === 'you' ? 'permission' : b.who === 'other' ? 'subtle' : 'suggestion'}>{group}</Text>
-                          </Box>
-                        )}
-                        <Text wrap="wrap" dimColor={b.who === 'other'}>{`• ${b.text}`}</Text>
-                        <Text dimColor wrap="wrap">{`  ${b.why}`}</Text>
-                        {b.action && b.action !== a && (
-                          <Box flexDirection="row" gap={1} marginLeft={2}>
-                            {b.action.kind === 'run' ? (
-                              <RunAction k={`blk-${i}`} label={b.action.label} plain argv={b.action.argv} />
-                            ) : b.action.kind === 'copy' ? (
-                              <Box flexDirection="row" gap={1}>
-                                <Button key={`blk-ask-${i}`} label="ask Claude" plain onPress={() => askClaude($, splitArgs((b.action as { cmd: string }).cmd))} />
-                                <Button key={`blk-${i}`} label={b.action.label} plain dimColor onPress={(p: J) => copy($, (b.action as { cmd: string }).cmd, p.surface)} />
-                              </Box>
-                            ) : null}
-                            <Text dimColor wrap="truncate-end">{b.action.kind === 'run' ? joinArgs(b.action.argv) : b.action.kind === 'copy' ? b.action.cmd : ''}</Text>
-                          </Box>
-                        )}
-                        {(b.more ?? []).map((m, j) =>
-                          m.kind === 'run' ? (
-                            <Box flexDirection="row" gap={1} marginLeft={2}>
-                              <RunAction k={`blk-${i}-more-${j}`} label={m.label} plain argv={m.argv} />
-                              <Text dimColor wrap="truncate-end">{joinArgs(m.argv)}</Text>
-                            </Box>
-                          ) : null,
-                        )}
-                      </Box>
-                    )
-                  })}
+    const sv = s.supervisor
+
+    // ── the one next step (ADR-2612041155 §4): ▶ Now, once, in the lane it concerns or under the gauge
+    const nowLine = () => {
+      const n = topGuide.now
+      const a = n.action
+      const tone = n.who === 'you' ? 'permission' : 'suggestion'
+      return (
+        <Box key="now" flexDirection="column" marginTop={1}>
+          <Text wrap="wrap">
+            <Text color={tone}>{'▶ '}</Text>
+            <Text bold color={tone}>{`Now (${n.who}):`}</Text>
+            {` ${n.text}`}
+          </Text>
+          {a && (
+            <Box flexDirection="row" gap={1} paddingLeft={2}>
+              {a.kind === 'run' ? (
+                <RunAction k="guide-act" label={n.who === 'you' ? a.label : `Ask Claude: ${a.label}`} variant="primary" argv={a.argv} inClaude={n.who !== 'you'} />
+              ) : a.kind === 'open' ? (
+                <Button key="guide-act" label={a.label} variant="primary" onPress={() => (a.doc === 'adr' ? openAdr($, a.id) : openSpec($, a.id))} />
+              ) : a.kind === 'tab' ? (
+                <Button key="guide-act" label={a.label} variant="primary" onPress={() => openTab($, a.tab)} />
+              ) : a.kind === 'ask' ? (
+                <Box flexDirection="row" gap={1}>
+                  <Button key="guide-act" label={a.label} variant="primary" onPress={() => askClaudeText($, a.text)} />
+                  {/* What Claude is asked to fill in: never a command to run or copy. */}
+                  {a.cmd ? <Text dimColor wrap="truncate-end">{a.cmd}</Text> : null}
                 </Box>
-              )}
-              {a && (
-                <Box flexDirection="row" gap={1} marginTop={1}>
-                  {a.kind === 'run' ? (
-                    <RunAction k="guide-act" label={n.who === 'you' ? a.label : `Ask Claude: ${a.label}`} variant="primary" argv={a.argv} inClaude />
-                  ) : a.kind === 'open' ? (
-                    <Button key="guide-act" label={a.label} variant="primary" onPress={() => (a.doc === 'adr' ? openAdr($, a.id) : openSpec($, a.id))} />
-                  ) : a.kind === 'tab' ? (
-                    <Button key="guide-act" label={a.label} variant="primary" onPress={() => openTab($, a.tab)} />
-                  ) : a.kind === 'ask' ? (
-                    <Box flexDirection="row" gap={1}>
-                      <Button key="guide-act" label={a.label} variant="primary" onPress={() => askClaudeText($, a.text)} />
-                      {a.cmd ? <Text dimColor wrap="truncate-end">{a.cmd}</Text> : null}
-                    </Box>
-                  ) : (
-                    <Box flexDirection="row" gap={1}>
-                      <Button key="guide-ask" label="Ask Claude to run it" variant="primary" onPress={() => askClaude($, splitArgs(a.cmd))} />
-                      <Button key="guide-act" label={a.label} plain dimColor onPress={(p: J) => copy($, a.cmd, p.surface)} />
-                      <Text dimColor wrap="truncate-end">{a.cmd}</Text>
-                    </Box>
-                  )}
-                  {a.kind === 'run' && <Text dimColor wrap="truncate-end">{joinArgs(a.argv)}</Text>}
+              ) : (
+                <Box flexDirection="row" gap={1}>
+                  <Button key="guide-ask" label="Ask Claude to run it" variant="primary" onPress={() => askClaude($, splitArgs(a.cmd))} />
+                  <Button key="guide-act" label={a.label} plain dimColor onPress={(p: J) => copy($, a.cmd, p.surface)} />
                 </Box>
               )}
             </Box>
-          )
-        })()}
+          )}
+        </Box>
+      )
+    }
+
+    // An acceptance waiting on the person: one press with the default reason, or read it first (ADR-2612041155 §5).
+    const acceptRow = (p: Pending) => {
+      const k = `acc-${p.kind}-${p.id}`
+      const o = outs[k]
+      const what = p.kind === 'amend' ? `a sealed test of ${p.id} was edited: ${p.file ?? ''}` : p.kind === 'spec' ? `the spec of ${p.id} waits for you${p.scenarios ? ` (${p.scenarios} scenarios)` : ''}` : `${p.id} is proposed: ${p.title}`
+      return (
+        <Box key={`need-${p.kind}-${p.id}`} flexDirection="column">
+          <Text color="permission" wrap="truncate-end">{`◆ ${what}`}</Text>
+          {p.kind === 'amend' ? (
+            <Button key={`review-amend-${p.id}`} label="Review the edit" variant="primary" onPress={() => openAmend($, p.id, p.file ?? '')} />
+          ) : rowRunning(k) ? (
+            <Text color="suggestion">◌ running… accepting</Text>
+          ) : o?.state === 'refused' && o.fingerprint === fp ? (
+            // The refusal stays on the row until the state changes; the document can still be read.
+            <Box flexDirection="column">
+              <Text color="error" wrap="wrap">{`✗ ${o.text}`}</Text>
+              <Button key={`review-${p.kind}-${p.id}`} label="Read it first" plain dimColor onPress={() => (p.kind === 'spec' ? openSpec($, p.id) : openAdr($, p.id))} />
+            </Box>
+          ) : (
+            <Box flexDirection="row" gap={1}>
+              <Button key={k} label={p.kind === 'spec' ? 'Accept the spec' : `Accept ${p.id}`} variant="primary" onPress={() => acceptNow($, p, k)} />
+              <Button key={`review-${p.kind}-${p.id}`} label="Read it first" plain dimColor onPress={() => (p.kind === 'spec' ? openSpec($, p.id) : openAdr($, p.id))} />
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
+    const askRow = (a: Ask) => (
+      <Box key={`ask-${a.id}`} flexDirection="column">
+        <Text color="permission" wrap="wrap">{`◆ ${a.question}`}</Text>
+        <Box flexDirection="row" gap={1} flexWrap="wrap">
+          {a.options.map((o, j) => (
+            <Button key={`ask-${a.id}-${j}`} label={o.label} variant={j === 0 ? 'primary' : 'secondary'} onPress={() => answerAsk($, a, o)} />
+          ))}
+        </Box>
       </Box>
     )
-    // One next step, guide()'s (§2): the person's sits under Needs you, anyone else's under Running.
-    const cardIsYours = topGuide.now.who === 'you'
-    const sv = s.supervisor
+
+    const svRow = (k: string, x: { adr: string; why: string; next: string }) => {
+      const act = svAction(x)
+      return (
+        <Box key={k} flexDirection="column">
+          <Text color="permission" wrap="truncate-end">{`◆ ${x.why}`}</Text>
+          {act.kind === 'run' ? (
+            <RunAction k={k} label="do it" plain argv={act.argv} inClaude />
+          ) : (
+            <Button key={k} label="Ask Claude" plain onPress={() => askClaudeText($, act.text)} />
+          )}
+        </Box>
+      )
+    }
+
+    // ── each ADR in the release on its own lane (ADR-2612041155 §3)
+    const r = s.release ?? null
+    const idRe = (id: string) => new RegExp(`(^|[^\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`)
+    const ids = (r?.open ?? []).map(o => o.adr)
+    const owner = (text: string) => ids.find(id => idRe(id).test(text)) ?? null
+    const laneOfAsk = (a: Ask) => {
+      const id = askAdr(a)
+      return id && ids.includes(id) ? id : null
+    }
+    const svItems = sv?.forYou ?? []
+    const lanes = (r?.open ?? []).map((o, at) => {
+      const pend = s.pending.filter(p => p.id === o.adr)
+      const qs = asks.filter(a => laneOfAsk(a) === o.adr)
+      const svs = svItems.filter(x => x.adr === o.adr)
+      const procs = s.procs.filter(p => owner(p.args) === o.adr)
+      const tasks = s.tasks.filter(t => owner(`${t.name} ${t.leases.join(' ')}`) === o.adr)
+      const isLoop = !!l && l.adr === o.adr
+      const waiting = pend.length > 0 || qs.length > 0 || svs.length > 0 || cell(o.missing, 3).you
+      const rank = waiting ? 0 : isLoop ? 1 : procs.length || tasks.length ? 2 : 3
+      return { o, at, pend, qs, svs, procs, tasks, isLoop, waiting, rank }
+    })
+    lanes.sort((x, y) => x.rank - y.rank || x.at - y.at)
+    const treeError = s.tree?.findings.some(f => f.tone === 'error')
+    const amend = s.pending.find(p => p.kind === 'amend')
+    const nowAdr = (() => {
+      if (treeError) return null
+      if (amend) return amend.id
+      if (s.work && (topGuide.steps.some(x => x.state === 'now') || topGuide.now.who === 'hexa')) return s.work.adr
+      const a = topGuide.now.action
+      const said = `${topGuide.now.text} ${a?.kind === 'run' ? a.argv.join(' ') : a?.kind === 'copy' ? a.cmd : a?.kind === 'ask' ? (a.cmd ?? '') : ''}`
+      return /\b(ADR-[0-9A-Za-z-]*\d)\b/.exec(said)?.[1] ?? null
+    })()
+    const nowIn = nowAdr && ids.includes(nowAdr) ? nowAdr : null
+
+    const STEP_MARK = { done: '●', you: '◆', part: '◐', todo: '○' } as const
+    const pips = (o: ReleaseItem) => {
+      const st = releaseSteps(o.missing)
+      const pr = o.progress
+      const you = (name: string) => (name === 'accepted' ? o.missing.some(m => /^not accepted|^status is/.test(m)) : name === 'spec accepted' ? o.missing.some(m => /^spec /.test(m)) : false)
+      const names: Record<string, string> = {
+        accepted: 'accepted',
+        spec: 'spec',
+        'spec accepted': 'spec ok',
+        tests: pr && pr.scenarios ? `tests ${pr.tested}/${pr.scenarios}` : 'tests',
+        built: pr && pr.builtTotal ? `built ${pr.builtDone}/${pr.builtTotal}` : 'built',
+      }
+      return st.map((x, i) => {
+        const part = (x.step === 'tests' && pr && pr.tested > 0) || (x.step === 'built' && pr && pr.builtDone > 0)
+        const mark = x.done ? 'done' : you(x.step) ? 'you' : part ? 'part' : 'todo'
+        return { text: `${i ? '  ' : ''}${STEP_MARK[mark]} ${names[x.step] ?? x.step}`, mark }
+      })
+    }
+
+    const checklist = (lp: Loop) => {
+      const doneN = lp.checklist.filter(c => c.status === 'done').length
+      const total = lp.checklist.length
+      const cells = Math.min(10, total)
+      const filled = total ? Math.round((doneN / total) * cells) : 0
+      const doing = lp.checklist.find(c => c.status === 'doing')
+      return (
+        <Box flexDirection="column">
+          <Text wrap="wrap">
+            <Text dimColor>{`${s.loopIsPrevious ? "last session's checklist" : 'checklist'} ${'▰'.repeat(filled)}${'▱'.repeat(cells - filled)} ${doneN}/${total}`}</Text>
+            {lp.checklist.map(c => (
+              <Text color={c.status === 'done' ? 'success' : c.status === 'doing' ? 'suggestion' : c.status === 'waiting' ? 'warning' : undefined} dimColor={c.status === 'todo'}>
+                {`  ${c.status === 'done' ? '✓' : c.status === 'doing' ? '◐' : c.status === 'waiting' ? '~' : '○'} ${c.title}`}
+              </Text>
+            ))}
+          </Text>
+          {doing && !s.loopIsPrevious && <RunAction k={`task-done-${doing.n}`} label={`mark "${doing.title}" done`} plain dimColor argv={['hexa', 'loop', 'task', 'done', String(doing.n)]} />}
+          {s.loopIsPrevious && <RunAction k="resume" label="Resume it in this session" argv={['hexa', 'loop', 'resume']} />}
+        </Box>
+      )
+    }
+
+    const procLine = (p: Proc) => {
+      const [verb, ...rest] = p.args.replace(/^hexa /, '').split(' ')
+      return (
+        <Text key={`proc-${p.pid}`} wrap="truncate-end">
+          <Text color="suggestion">● </Text>
+          <Text bold>{verb}</Text>
+          {` ${tidyArgs(rest.join(' '), s.project)}`}
+          <Text dimColor>{`  for ${ago(p.secs)}${p.supervisor ? ' · the supervisor' : ''}`}</Text>
+        </Text>
+      )
+    }
+
+    const laneView = (x: (typeof lanes)[number]) => {
+      const { o } = x
+      const id = o.adr
+      const holdsNow = nowIn === id
+      const folded = v.folds?.[id] ?? (x.rank === 3 && lanes.length > 3)
+      const c = cell(o.missing, 10)
+      const badge = x.waiting ? '  ◆ you' : `  ${Math.round(c.frac * 100)}%`
+      const runnableCmd = !!o.command && runnable(o.command) && /^(hexa|git)\s/.test(o.command) && !/`/.test(o.command)
+      const recent = taken.filter(a => a.adr === id && nowMs - a.at < RECENT_MS)
+      const accepted = (['adr', 'spec'] as const).map(k => outs[`acc-${k}-${id}`]).filter(oc => oc?.state === 'ok' && nowMs - oc.at < RECENT_MS && !x.pend.length)
+      return (
+        <Box key={`lane-${id}`} flexDirection="column" marginTop={1}>
+          <Button key={`fold-${id}`} label={`${folded ? '▸' : '▾'} ${id}  ${o.title}${badge}`} plain onPress={() => setView($, { folds: { ...(v.folds ?? {}), [id]: !folded } })} />
+          <Box flexDirection="column" paddingLeft={2}>
+            {!folded && (
+              <Text wrap="wrap">
+                {pips(o).map(p => (
+                  <Text color={p.mark === 'done' ? 'success' : p.mark === 'you' ? 'permission' : p.mark === 'part' ? 'suggestion' : undefined} dimColor={p.mark === 'todo'}>
+                    {p.text}
+                  </Text>
+                ))}
+              </Text>
+            )}
+            {holdsNow && nowLine()}
+            {!folded && x.pend.map(acceptRow)}
+            {!folded && x.qs.map(askRow)}
+            {!folded && recent.map(a => <Text key={`answered-${a.id}`} color="success" wrap="truncate-end">{`✓ answered "${a.choice}"`}</Text>)}
+            {!folded && accepted.map(oc => <Text color="success" wrap="truncate-end">{`✓ ${oc!.text}`}</Text>)}
+            {!folded && x.svs.map((it, i) => svRow(`sv-lane-${id}-${i}`, it))}
+            {!folded && o.command && (
+              runnableCmd ? (
+                <RunAction k={`rel-run-${id}`} label={o.command.replace(/^hexa /, '')} argv={splitArgs(o.command)} />
+              ) : !runnable(o.command) ? (
+                <Button key={`rel-run-${id}`} label="Ask Claude to fill it in" onPress={() => askClaudeText($, fillInCmd(o.command))} />
+              ) : (
+                <Text dimColor wrap="wrap">{`next: ${o.command}`}</Text>
+              )
+            )}
+            {!folded && x.isLoop && l && l.checklist.length > 0 && checklist(l)}
+            {!folded && x.procs.map(procLine)}
+            {!folded &&
+              x.tasks.map(t => (
+                <Text key={`task-${t.id}`} wrap="truncate-end">
+                  <Text color="permission">◆ </Text>
+                  {t.name}
+                  <Text dimColor>{`  ${t.status}${t.owner ? ` by ${t.owner}` : ''}`}</Text>
+                </Text>
+              ))}
+            {!folded && r &&
+              (ru.deferring === id ? (
+                <Box flexDirection="column">
+                  <Input
+                    key={`rel-defer-${id}`}
+                    label={`Defer to ${r.nextVersion}, because`}
+                    placeholder="why it waits"
+                    submitLabel="defer"
+                    autoFocus
+                    onSubmit={(text: string) =>
+                      text.trim()
+                        ? releaseStep($, ['hexa', 'release', 'defer', id, r.nextVersion, '--reason', text.trim(), ...(s.person ? ['--by', s.person] : [])], `release: ${id} deferred from ${r.version} to ${r.nextVersion} (${s.person || 'the person'}, in the hexa panel): ${text.trim()}`)
+                        : $.ui.toast('Type why it waits, then press Enter')
+                    }
+                  />
+                  <Button key={`rel-defer-x-${id}`} label="Cancel" plain onPress={() => update($, releaseUi, u => ({ ...u, deferring: null }))} />
+                </Box>
+              ) : (
+                <Button key={`rel-defer-${id}`} label={`Defer to ${r.nextVersion}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, deferring: id }))} />
+              ))}
+          </Box>
+        </Box>
+      )
+    }
+
+    // ── needs that belong to no lane, under the gauge (ADR-2612041155 §4): at most five, then "and N more"
+    const needs: J[] = []
+    if (s.ci?.state === 'failing') {
+      const jobs = [...new Set(s.ci.runs.flatMap(x => x.failed))]
+      needs.push(
+        <Box key="need-ci" flexDirection="row" gap={1} flexWrap="wrap">
+          <Text color="error" wrap="truncate-end">{`CI ✗ ${jobs.join(', ') || 'failing'} on main ${s.ci.sha}`}</Text>
+          <Button
+            key="ci-fix"
+            label="Ask Claude to fix it"
+            variant="primary"
+            onPress={() => askClaudeText($, `CI fails on main at ${s.ci?.sha}${jobs.length ? ` in ${jobs.join(', ')}` : ''}. Read the failing job with gh run view, fix the cause, check it with the same tests here, and tell me when it is ready to push.`)}
+          />
+        </Box>,
+      )
+    }
+    for (const a of asks) if (!laneOfAsk(a)) needs.push(askRow(a))
+    for (const p of s.pending) if (!ids.includes(p.id)) needs.push(acceptRow(p))
+    {
+      // The supervisor's needs outside the lanes, one line per cause.
+      const groups: { why: string; items: typeof svItems }[] = []
+      for (const x of svItems) {
+        if (ids.includes(x.adr)) continue
+        const gr = groups.find(y => y.why === x.why)
+        if (gr) gr.items.push(x)
+        else groups.push({ why: x.why, items: [x] })
+      }
+      groups.forEach((gr, i) => {
+        const adrs = gr.items.map(x => x.adr).filter(Boolean)
+        if (gr.items.length === 1) needs.push(svRow(`sv-need-${i}`, { ...gr.items[0]!, why: `${gr.why}${adrs.length ? ` · ${adrs[0]}` : ''}` }))
+        else
+          needs.push(
+            <Box key={`sv-need-${i}`} flexDirection="column">
+              <Text color="permission" wrap="truncate-end">{`◆ ${gr.why} · ${adrs.length ? adrs.join(', ') : `${gr.items.length} items`}`}</Text>
+              <Button
+                key={`sv-need-${i}`}
+                label="Ask Claude"
+                plain
+                onPress={() => askClaudeText($, `The hexa supervisor says ${adrs.length ? adrs.join(', ') : 'several items'} need me: ${gr.why}. Do what each needs, or tell me what you need from me.`)}
+              />
+            </Box>,
+          )
+      })
+    }
+    const NEEDS_MAX = 5
+    const needsBlock = (
+      <Box flexDirection="column">
+        {!nowIn && nowLine()}
+        {needs.length > 0 && (
+          <Box flexDirection="column" marginTop={1}>
+            {needs.slice(0, NEEDS_MAX)}
+            {needs.length > NEEDS_MAX && <Button key="needs-more" label={`and ${needs.length - NEEDS_MAX} more on Work`} plain dimColor onPress={() => openTab($, 'work')} />}
+          </Box>
+        )}
+        {s.finish.length > 0 && (
+          <Box flexDirection="row" gap={1}>
+            <Text dimColor wrap="truncate-end">{`▢ housekeeping: ${s.finish.length} open`}</Text>
+            <Button key="hk-work" label="See them on Work" plain dimColor onPress={() => openTab($, 'work')} />
+          </Box>
+        )}
+      </Box>
+    )
+
     // With no release open, offer to start the next one with the furthest-along ADRs (ADR-2612041155 §2).
     const startable = s.startable
     const furthest = startable
       ? startable.adrs
           .map(a => {
-            const b = s.board?.building.find(x => x.id === a.adr)
-            return { ...a, frac: b && b.total ? b.done / b.total : 0 }
+            const bb = s.board?.building.find(x => x.id === a.adr)
+            return { ...a, frac: bb && bb.total ? bb.done / bb.total : 0 }
           })
           .filter(a => a.frac > 0)
           .sort((x, y) => y.frac - x.frac)
@@ -2516,186 +2836,91 @@ export const register: Register = on => {
           </Box>
         )}
         <Text wrap="wrap">{s.unscheduled == null ? 'hexa release status gave nothing: no release is read.' : `No ADR names a release: ${s.unscheduled} unbuilt ADR${s.unscheduled === 1 ? ' is' : 's are'} in no release.`}</Text>
-        <Button key="rel-none-scope" label="See the ADRs in Features" plain dimColor onPress={() => openTab($, 'features')} />
-      </Box>
-    )
-    const overview = () => (
-      <Box flexDirection="column">
-        {s.error && <Text color="error">{s.error}</Text>}
-        <Section title="Ships next" about="the open release: what it holds, what each open ADR still misses, and its scope and defer buttons.">
-          {s.release ? (() => {
-            const r = s.release
-            const total = r.done.length + r.open.length
-            const who = s.person || ''
-            return (
-              <Box flexDirection="column" borderStyle="round" borderColor={r.open.length ? 'suggestion' : 'success'} paddingX={1} marginBottom={1}>
-                {r.latestTag ? <Text color="success" wrap="truncate-end">{`✓ v${r.latestTag} shipped`}</Text> : null}
-                {(() => {
-                  // One bar: the release's share, then one cell per ADR and what the cells mean.
-                  const g = gauge(r, width)
-                  return (
-                    <Box flexDirection="column">
-                      <Text bold color={r.open.length ? 'suggestion' : 'success'} wrap="truncate-end">{`Release ${r.version} · ${g.percent}% · ${g.ready} of ${g.total} ADRs ready`}</Text>
-                      <Text wrap="truncate-end">{g.cells}</Text>
-                      <Text dimColor wrap="truncate-end">{'█ done  ▓ building  ◆ needs you  ░ to do'}</Text>
-                    </Box>
-                  )
-                })()}
-                {r.open.map(o => {
-                  // A command hexa can run is a button; anything else is what to do, said in words.
-                  const runnable = /^hexa\s/.test(o.command) && !/[`<>]/.test(o.command)
-                  const room = Math.max(16, width - 10)
-                  const short = (t: string) => (t.length > room ? `${t.slice(0, room - 1)}…` : t)
-                  return (
-                    <Box key={`rel-o-${o.adr}`} flexDirection="column" marginTop={1}>
-                      <Text wrap="truncate-end">
-                        <Text color="suggestion">{'○ '}</Text>
-                        <Text bold>{o.adr}</Text>
-                      </Text>
-                      <Box flexDirection="column" paddingLeft={2}>
-                        <Text dimColor wrap="truncate-end">{o.title}</Text>
-                        <Text wrap="truncate-end">{releaseSummary(o.missing, o.progress)}</Text>
-                        {o.command && !runnable ? <Text dimColor wrap="wrap">{`next: ${o.command}`}</Text> : null}
-                        {ru.deferring === o.adr ? (
-                          <Box flexDirection="column">
-                            <Input
-                              key={`rel-defer-${o.adr}`}
-                              label={`Defer to ${r.nextVersion}, because`}
-                              placeholder="why it waits"
-                              submitLabel="defer"
-                              autoFocus
-                              onSubmit={(text: string) =>
-                                text.trim()
-                                  ? releaseStep($, ['hexa', 'release', 'defer', o.adr, r.nextVersion, '--reason', text.trim(), ...(who ? ['--by', who] : [])], `release: ${o.adr} deferred from ${r.version} to ${r.nextVersion} (${who || 'the person'}, in the hexa panel): ${text.trim()}`)
-                                  : $.ui.toast('Type why it waits, then press Enter')
-                              }
-                            />
-                            <Button key={`rel-defer-x-${o.adr}`} label="Cancel" plain onPress={() => update($, releaseUi, u => ({ ...u, deferring: null }))} />
-                          </Box>
-                        ) : (
-                          <Box flexDirection="column">
-                            {runnable ? <RunAction k={`rel-run-${o.adr}`} label={`▸ ${short(o.command.replace(/^hexa /, ''))}`} argv={splitArgs(o.command)} plain /> : null}
-                            <Button key={`rel-defer-${o.adr}`} label={`Defer to ${r.nextVersion}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, deferring: o.adr }))} />
-                          </Box>
-                        )}
-                      </Box>
-                    </Box>
-                  )
-                })}
-                {r.done.length + r.deferred.length > 0 && (
-                  <Box flexDirection="column" marginTop={1}>
-                    {r.done.map(o => (
-                      <Text key={`rel-d-${o.adr}`} wrap="truncate-end">
-                        <Text color="success">{'✓ '}</Text>
-                        <Text>{`${o.adr} ${o.title}`}</Text>
-                      </Text>
-                    ))}
-                    {r.deferred.map(o => (
-                      <Text key={`rel-f-${o.adr}`} dimColor wrap="truncate-end">{`↷ ${o.adr} ${o.title} (deferred to ${o.to ?? 'no release'})`}</Text>
-                    ))}
-                  </Box>
-                )}
-                <Box flexDirection="column" marginTop={1}>
-                  {r.open.length === 0 ? (
-                    <Text color="success" wrap="wrap">{`Everything in ${r.version} is done. Tag it: scripts/release.sh ${r.version}`}</Text>
-                  ) : (
-                    <Text wrap="wrap">{`To ship: ${r.open.length} ADR${r.open.length === 1 ? '' : 's'} to finish, then check, then tag v${r.version}`}</Text>
-                  )}
-                  {r.open.length > 0 && <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />}
-                </Box>
-                <Text dimColor wrap="wrap">
-                  {[
-                    r.later.length ? `after it: ${r.later.join(', ')}` : '',
-                    `not in any release: ${r.unscheduled.length} ADR${r.unscheduled.length === 1 ? '' : 's'}, ${r.unscheduledPlans.length} workplan${r.unscheduledPlans.length === 1 ? '' : 's'}`,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-                {r.unscheduled.length > 0 && (
-                  <Button key="rel-choose" label={ru.choosing ? 'Hide' : `Add an ADR to ${r.version}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, choosing: !u.choosing }))} />
-                )}
-                {ru.choosing &&
-                  r.unscheduled.map(u => (
-                    <Box key={`rel-u-${u.adr}`} flexDirection="row" gap={1}>
-                      <Button
-                        key={`rel-scope-${u.adr}`}
-                        label={`+ ${u.adr}`}
-                        plain
-                        onPress={() => releaseStep($, ['hexa', 'release', 'scope', u.adr, r.version], `release: ${u.adr} scoped to ${r.version} (${who || 'the person'}, in the hexa panel)`)}
-                      />
-                      <Text dimColor wrap="truncate-end">{u.title}</Text>
-                    </Box>
-                  ))}
-              </Box>
-            )
-          })() : noRelease}
-        </Section>
-        <Section title="Needs you" about="what only you can do: questions put to you, your next step, and what the supervisor hands you.">
-          {!asks.length && !cardIsYours && !sv?.forYou.length && <Text dimColor>Nothing needs you.</Text>}
-          {asks.length > 0 && (
-            <Box flexDirection="column" borderStyle="round" borderColor="permission" paddingX={1} marginBottom={1}>
-              <Text bold color="permission">{`Waiting on you (${asks.length})`}</Text>
-              {asks.map((a, i) => (
-                <Box key={`ask-${a.id}`} flexDirection="column" marginTop={i ? 1 : 0}>
-                  <Text wrap="wrap">{a.question}</Text>
-                  <Box flexDirection="row" gap={1} flexWrap="wrap">
-                    {a.options.map((o, j) => (
-                      <Button key={`ask-${a.id}-${j}`} label={o.label} variant={j === 0 ? 'primary' : 'secondary'} onPress={() => answerAsk($, a, o)} />
-                    ))}
-                  </Box>
-                </Box>
-              ))}
-            </Box>
-          )}
-          {cardIsYours && guideCard}
-          {sv && sv.forYou.length > 0 && (
-            <Box flexDirection="row" gap={1} marginTop={1}>
-              <Text color="permission">{`◆ the supervisor has ${sv.forYou.length} item${sv.forYou.length === 1 ? '' : 's'} for you`}</Text>
-              <Button key="ov-sv-work" label="See them on the Work tab" plain dimColor onPress={() => openTab($, 'work')} />
-            </Box>
-          )}
-        </Section>
-        <Section title="Running" about={"hexa commands executing on this machine this moment; empty between commands. The supervisor and CI, a line each."} note={running ? `${running}` : 'nothing'}>
-          {running === 0 && <Text dimColor>No hexa command is running.</Text>}
-          {s.procs.map(p => {
-            const [verb, ...rest] = p.args.replace(/^hexa /, '').split(' ')
-            return (
-              <Text wrap="truncate-end">
-                <Text color="suggestion">● </Text>
-                <Text bold>{verb}</Text>
-                {` ${rest.join(' ')}`}
-                <Text dimColor>{`  for ${ago(p.secs)}${p.supervisor ? ' · the supervisor, in its own worktree' : ''}`}</Text>
-              </Text>
-            )
-          })}
-          {s.runs.map(r => (
-            <Text wrap="truncate-end">
-              <Text color="suggestion">● </Text>
-              <Text bold>{r.verb}</Text>
-              {` ${r.target}`}
-              <Text dimColor>{`  for ${ago(r.ageSecs)}`}</Text>
-            </Text>
-          ))}
-          {!cardIsYours && guideCard}
-          <Text wrap="truncate-end" dimColor={!sv?.running}>
-            {!sv
-              ? 'supervisor: hexa supervise status gave nothing'
-              : sv.running
-                ? `supervisor: running · pass ${sv.pass}${sv.at ? ` · last pass ${ago(Math.max(0, now - Date.parse(sv.at) / 1000))} ago` : ''} · acted on ${sv.acted}${sv.spent != null ? ` · $${sv.spent.toFixed(2)} today` : ''}`
-                : 'supervisor: off'}
-          </Text>
-          <Text wrap="truncate-end" color={s.ci?.state === 'failing' ? 'error' : undefined} dimColor={!s.ci || s.ci.state !== 'failing'}>
-            {!s.ci
-              ? 'CI: gh gave nothing'
-              : s.ci.state === 'none'
-                ? `CI: nothing ran on ${s.ci.sha}`
-                : `CI: ${s.ci.state} on ${s.ci.sha}${s.ci.runs.flatMap(r => r.failed).length ? ` · failed: ${s.ci.runs.flatMap(r => r.failed).join(', ')}` : ''}`}
-          </Text>
-        </Section>
+        <Button key="rel-none-scope" label="See the ADRs on Work" plain dimColor onPress={() => openTab($, 'work')} />
       </Box>
     )
 
-    // ── work: what moved off the Overview (ADR-2612040806 §5)
+    // ── Road: the whole release on one screen (ADR-2612041155)
+    const road = () => {
+      const claimed = new Set(lanes.flatMap(x => x.procs.map(p => p.pid)))
+      const loose = s.procs.filter(p => !claimed.has(p.pid))
+      const looseAgents = s.subagents.length + s.tasks.filter(t => !owner(`${t.name} ${t.leases.join(' ')}`)).length
+      const loopHasLane = !!l && ids.includes(l.adr)
+      return (
+        <Box flexDirection="column">
+          {s.error && <Text color="error">{s.error}</Text>}
+          {r ? (
+            (() => {
+              const gg = gauge(r, width)
+              return (
+                <Box flexDirection="column">
+                  {r.latestTag ? <Text color="success" wrap="truncate-end">{`✓ v${r.latestTag} shipped`}</Text> : null}
+                  <Text bold color={r.open.length ? 'suggestion' : 'success'} wrap="truncate-end">{`◉ Release ${r.version} · ${gg.percent}% · ${gg.ready} of ${gg.total} ADRs ready`}</Text>
+                  <Text wrap="truncate-end">{gg.cells}</Text>
+                  <Text dimColor wrap="truncate-end">{'█ done  ▓ building  ◆ needs you  ░ to do'}</Text>
+                </Box>
+              )
+            })()
+          ) : (
+            noRelease
+          )}
+          {needsBlock}
+          {lanes.map(laneView)}
+          {l && !loopHasLane && (l.checklist.length > 0 || !s.loopIsPrevious) && (
+            <Box flexDirection="column" marginTop={1}>
+              <Text bold wrap="truncate-end">{`◉ Loop: ${l.adr === 'none' ? 'a small change' : `${l.adr}${r ? `, not in ${r.version}` : ''}`} · ${l.stage}`}</Text>
+              <Box flexDirection="column" paddingLeft={2}>{l.checklist.length > 0 && checklist(l)}</Box>
+            </Box>
+          )}
+          {(loose.length > 0 || looseAgents > 0) && (
+            <Box flexDirection="column" marginTop={1}>
+              {loose.map(procLine)}
+              {looseAgents > 0 && <Text dimColor wrap="truncate-end">{`◆ ${looseAgents} agent${looseAgents === 1 ? '' : 's'} working: see Work`}</Text>}
+            </Box>
+          )}
+          {r && (
+            <Box flexDirection="column" marginTop={1}>
+              {r.done.length > 0 && (
+                <Button
+                  key="fold-done"
+                  label={`${v.folds?.['@done'] === false ? '▾' : '▸'} ✓ ${r.done.length} ready  ${r.done.map(o => o.adr).join(' ')}`}
+                  plain
+                  onPress={() => setView($, { folds: { ...(v.folds ?? {}), '@done': v.folds?.['@done'] === false } })}
+                />
+              )}
+              {v.folds?.['@done'] === false && r.done.map(o => <Text key={`rel-d-${o.adr}`} dimColor wrap="truncate-end">{`   ${o.title}`}</Text>)}
+              {r.deferred.length > 0 && <Text dimColor wrap="truncate-end">{`↷ ${r.deferred.length} deferred  ${r.deferred.map(o => `${o.adr} → ${o.to ?? 'no release'}`).join(' · ')}`}</Text>}
+              {r.open.length === 0 ? (
+                <Text color="success" wrap="wrap">{`Everything in ${r.version} is done. Tag it: scripts/release.sh ${r.version}`}</Text>
+              ) : (
+                <Text wrap="wrap">{`To ship: ${r.open.length} ADR${r.open.length === 1 ? '' : 's'} to finish, then check, then tag v${r.version}`}</Text>
+              )}
+              {r.open.length > 0 && <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />}
+              {r.later.length > 0 && <Text dimColor wrap="truncate-end">{`○ ${r.later.join(' · ')}`}</Text>}
+              <Text dimColor wrap="truncate-end">{`┆ ${r.unscheduled.length} ADR${r.unscheduled.length === 1 ? '' : 's'} and ${r.unscheduledPlans.length} workplan${r.unscheduledPlans.length === 1 ? '' : 's'} in no release`}</Text>
+              {r.unscheduled.length > 0 && (
+                <Button key="rel-choose" label={ru.choosing ? 'Hide' : `Add an ADR to ${r.version}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, choosing: !u.choosing }))} />
+              )}
+              {ru.choosing &&
+                r.unscheduled.map(u => (
+                  <Box key={`rel-u-${u.adr}`} flexDirection="row" gap={1}>
+                    <Button
+                      key={`rel-scope-${u.adr}`}
+                      label={`+ ${u.adr}`}
+                      plain
+                      onPress={() => releaseStep($, ['hexa', 'release', 'scope', u.adr, r.version], `release: ${u.adr} scoped to ${r.version} (${s.person || 'the person'}, in the hexa panel)`)}
+                    />
+                    <Text dimColor wrap="truncate-end">{u.title}</Text>
+                  </Box>
+                ))}
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
+    // ── work: depth (ADR-2612041155 §7): agents and leases, the worktrees, the working tree,
+    // the full supervisor list, the ADR board, the features and what hexa finish lists
     const workTab = () => {
       const done = l ? l.checklist.filter(c => c.status === 'done') : []
       const open = l ? l.checklist.filter(c => c.status !== 'done') : []
@@ -2718,14 +2943,13 @@ export const register: Register = on => {
               ) : null}
             </Text>
           )}
-          {waiting > 0 && (
+          {s.pending.length + asks.length > 0 && (
             <Box flexDirection="row" gap={1} marginTop={1}>
-              <Text color="permission" bold>{`◆ ${waiting} waiting for you`}</Text>
-              <Button key="go-inbox" label="Review" onPress={() => openTab($, 'inbox')} />
+              <Text color="permission" bold>{`◆ ${s.pending.length + asks.length} waiting for you`}</Text>
+              <Button key="go-road" label="On Road" onPress={() => openTab($, 'overview')} />
             </Box>
           )}
-
-          <Section title="Loop" about={"where this session's work stands, kept between commands: the ADR, the gate that must pass, the stage and its checklist."} note={!l ? 'none recorded' : s.loopIsPrevious ? `from the last session, ${l.age} ago` : 'this session'}>
+          <Section title="Loop" note={!l ? 'none recorded' : s.loopIsPrevious ? `from the last session, ${l.age} ago` : 'this session'}>
             {!l && <Text dimColor>Record one with hexa loop gate '&lt;cmd&gt;'.</Text>}
             {l && (
               <Box flexDirection="column">
@@ -2800,7 +3024,7 @@ export const register: Register = on => {
             ))}
           </Section>
 
-          <Section title="Agents" about={"agents registered with hexa agent register, and the paths each has leased."} note={agentCount ? `${agentCount}` : 'none'}>
+          <Section title="Agents" note={agentCount ? `${agentCount}` : 'none'}>
             {agentCount === 0 && <Text dimColor>No agents working, no paths leased.</Text>}
             {s.subagents.map(a => (
               <Text wrap="truncate-end">
@@ -2823,7 +3047,7 @@ export const register: Register = on => {
 
           <Section
             title="Supervisor"
-            about="hexa's own agent (hexa supervise): it reads every ADR on each pass, does what its guards allow, and lists what needs a person."
+           
             note={!s.supervisor ? 'unavailable' : s.supervisor.running ? `running · pass ${s.supervisor.pass}` : 'off'}
           >
             {(() => {
@@ -2861,7 +3085,7 @@ export const register: Register = on => {
                               ) : (
                                 <Button key={`sv-ask-${i}`} label="ask Claude" plain onPress={() => askClaudeText($, act.text)} />
                               )}
-                              {x.next && <Text dimColor wrap="truncate-end">{`→ ${x.next}`}</Text>}
+                              {x.next && act.kind !== 'run' && <Text dimColor wrap="truncate-end">{`→ ${x.next}`}</Text>}
                             </Box>
                           </Box>
                         )
@@ -2889,7 +3113,7 @@ export const register: Register = on => {
 
           <Section
             title="CI"
-            about="GitHub's checks on the commit last pushed; the pane reads them with gh."
+           
             note={!s.ci ? 'unavailable' : s.ci.state === 'none' ? `nothing ran on ${s.ci.sha}` : `${s.ci.state} on ${s.ci.sha}`}
           >
             {!s.ci && <Text dimColor wrap="wrap">gh gave nothing: install it and run gh auth login, or there is no upstream to push to.</Text>}
@@ -2906,15 +3130,12 @@ export const register: Register = on => {
                 {r.running.length > 0 && <Text dimColor wrap="truncate-end">{`   still running: ${r.running.join(', ')}`}</Text>}
               </Box>
             ))}
-            {s.ci?.state === 'failing' && (
-              <Text dimColor wrap="wrap">Ask Claude to fix it from the failing job, then push again.</Text>
-            )}
           </Section>
 
           {s.tree && (
             <Section
               title="Working tree"
-              about="uncommitted and staged files in this checkout, and what each needs before it can be committed."
+             
               note={s.tree.findings.some(f => f.tone === 'error') ? 'needs you' : s.tree.findings.some(f => f.tone === 'warn') ? 'to commit' : 'ok'}
             >
               {s.tree.findings.map((f, i) => (
@@ -2940,7 +3161,7 @@ export const register: Register = on => {
             </Section>
           )}
 
-          <Section title="Worktrees" about={"this checkout and its other git worktrees, each against main."} note={`${s.worktrees.length}`}>
+          <Section title="Worktrees" note={`${s.worktrees.length}`}>
             {s.worktrees.map(w => {
               const n = worktreeNote(w, base)
               return (
@@ -2959,7 +3180,6 @@ export const register: Register = on => {
                     // One worktree, by its branch: hexa refuses it if anything of its own would be lost.
                     <Box flexDirection="row" gap={1} marginLeft={3}>
                       <RunAction k={`rm-${w.branch}`} label="remove this worktree" variant="secondary" argv={['hexa', 'dev', 'worktree', 'remove', w.branch]} />
-                      <Text dimColor wrap="truncate-end">{`hexa dev worktree remove ${w.branch}`}</Text>
                     </Box>
                   )}
                   {v.showPaths && <Text wrap="truncate-middle" dimColor>{`   ${short(w.path, s.project)}`}</Text>}
@@ -2976,7 +3196,7 @@ export const register: Register = on => {
             />
           </Section>
 
-          <Section title="Decisions (ADRs)" about={"how much of what the ADRs decided is built, from evidence."} note={b ? `${b.adrs} ADRs` : 'unavailable'}>
+          <Section title="Decisions (ADRs)" note={b ? `${b.adrs} ADRs` : 'unavailable'}>
             {!b && <Text dimColor>hexa adr board gave nothing.</Text>}
             {b && (
               <Box flexDirection="column">
@@ -3012,39 +3232,24 @@ export const register: Register = on => {
               </Box>
             )}
           </Section>
+
+          <Section title="Features" note={`${s.features.length}`}>
+            {featuresSection()}
+          </Section>
+
+          <Section title="To finish" note={s.finish.length ? `${s.finish.length} housekeeping` : 'nothing'}>
+            {finishSection()}
+          </Section>
         </Box>
       )
     }
 
-    // ── inbox
+    // ── inbox: history only (ADR-2612041155 §7); what waits on the person is on Road
     const inboxTab = () => (
       <Box flexDirection="column">
-        <Section title="Waiting for you" note={waiting ? `${waiting}` : 'nothing'}>
-          {waiting === 0 && <Text dimColor>Nothing needs your approval. New ADRs and specs to accept appear here.</Text>}
-          {s.pending.map(p => (
-            <Box flexDirection="column" marginBottom={1}>
-              <Text wrap="truncate-end">
-                <Text color="permission">{'◆ '}</Text>
-                <Text bold>{p.kind === 'spec' ? `Spec ${p.id}` : p.id}</Text>
-                <Text dimColor>
-                  {p.kind === 'spec' ? `  ${p.scenarios ?? '?'} scenarios to check` : p.kind === 'amend' ? '  sealed test edit to review' : '  decision to accept'}
-                </Text>
-              </Text>
-              <Text wrap="truncate-end">{`  ${p.title}`}</Text>
-              <Box flexDirection="row" gap={1} paddingLeft={2}>
-                <Button
-                  key={`review-${p.kind}-${p.id}`}
-                  label={p.kind === 'spec' ? 'Read scenarios & accept' : p.kind === 'amend' ? 'Review the diff & record' : 'Read & accept'}
-                  variant="primary"
-                  onPress={() => (p.kind === 'amend' ? openAmend($, p.id, p.file ?? '') : p.kind === 'spec' ? openSpec($, p.id) : openAdr($, p.id))}
-                />
-              </Box>
-            </Box>
-          ))}
-        </Section>
         <Section title="Recent activity" note={notes.length ? `${notes.length}` : 'none yet'}>
-          {notes.length === 0 && <Text dimColor>Changes appear here as they happen: runs finishing, ADRs built, steps done, commits.</Text>}
-          {notes.slice(0, Math.max(5, rows - 12 - waiting * 4)).map(n => (
+          {notes.length === 0 && <Text dimColor>Changes appear here as they happen: runs finishing, ADRs built, steps done, commits, answers.</Text>}
+          {notes.slice(0, Math.max(5, rows - 12)).map(n => (
             <Text wrap="truncate-end" bold={n.at > v.inboxSeenAt}>
               <Text color={n.kind === 'approval' ? 'permission' : n.kind === 'done' ? 'success' : n.kind === 'warn' ? 'warning' : 'subtle'}>
                 {n.kind === 'approval' ? '◆ ' : n.kind === 'done' ? '✓ ' : n.kind === 'warn' ? '! ' : '· '}
@@ -3065,12 +3270,12 @@ export const register: Register = on => {
       const picked = cat.find(x => x.verb === v.cmdVerb)
       const c = v.confirm
       const elapsed = rv.running ? Math.max(0, now - Math.floor(rv.startedAt / 1000)) : rv.endedAt ? Math.round((rv.endedAt - rv.startedAt) / 1000) : 0
-      const room = Math.max(6, rows - 24 - (c ? 6 : 0))
+      const room = Math.max(6, rows - 24 - (c && !c.at ? 6 : 0))
       const tone = (l: Risk['level']) => (l === 'outward' ? 'error' : l === 'git' ? 'warning' : l === 'blocked' ? 'error' : 'suggestion')
       const verbPage = pageOf(cat, 0, SELECT_MAX)
       return (
         <Box flexDirection="column">
-          {s.next && !rv.running && !c && (
+          {s.next && !rv.running && !(c && !c.at) && (
             <Box flexDirection="row" gap={1}>
               <Text dimColor>Next step:</Text>
               <Text bold wrap="truncate-end">{s.next.command}</Text>
@@ -3078,7 +3283,7 @@ export const register: Register = on => {
             </Box>
           )}
 
-          {c && (
+          {c && !c.at && (
             <Box flexDirection="column" borderStyle="round" borderColor={tone(c.risk.level)} paddingX={1} marginTop={1}>
               <Text bold color={tone(c.risk.level)}>
                 {c.risk.level === 'blocked' ? 'Not from here' : c.risk.level === 'outward' ? 'This sends something out' : c.risk.level === 'git' ? 'This changes the repository' : 'This writes files'}
@@ -3087,7 +3292,7 @@ export const register: Register = on => {
               <Text dimColor wrap="wrap">{c.risk.why}</Text>
               <Box flexDirection="row" gap={1} marginTop={1}>
                 {c.risk.level !== 'blocked' && (
-                  <Button key="confirm-run" label={c.inClaude ? 'Send to Claude' : 'Run'} variant="primary" onPress={() => (c.inClaude ? askClaude($, c.argv) : startRun($, c.argv))} />
+                  <Button key="confirm-run" label={c.inClaude ? 'Confirm: send to Claude' : 'Confirm'} variant="primary" onPress={() => (c.inClaude ? askClaude($, c.argv) : startRun($, c.argv))} />
                 )}
                 {c.dryRun && !c.inClaude && (
                   <Button key="confirm-dry" label="Dry run first" onPress={() => startRun($, [...c.argv, '--dry-run'])} />
@@ -3176,8 +3381,8 @@ export const register: Register = on => {
       )
     }
 
-    // ── features
-    const featuresTab = () => {
+    // ── the features, on Work (ADR-2612041155 §7)
+    const featuresSection = () => {
       const list = filterFeatures(s.features, v.featureFilter)
       const pg = pageOf(list, v.featurePage ?? 0, Math.max(3, Math.floor((rows - 14) / 2)))
       const counts: Record<string, number> = {}
@@ -3248,10 +3453,9 @@ export const register: Register = on => {
       )
     }
 
-    // ── to finish
-    const finishTab = () => (
+    // ── what hexa finish lists, on Work; Road shows its count (ADR-2612041155 §7)
+    const finishSection = () => (
       <Box flexDirection="column">
-        <Text dimColor wrap="wrap">Open work hexa finish found, each with the command that closes it.</Text>
         {s.finish.length === 0 && <Text color="success">Nothing left open.</Text>}
         {s.finish.map((f, i) => {
           const cmd = f.fix.replace(/^[^:]*:\s*/, '')
@@ -3280,15 +3484,13 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {head}
         {tabBar}
-        {v.tab === 'overview' && overview()}
+        {v.tab === 'overview' && road()}
         {v.tab === 'work' && workTab()}
         {v.tab === 'run' && runTab()}
         {v.tab === 'inbox' && inboxTab()}
-        {v.tab === 'features' && featuresTab()}
-        {v.tab === 'finish' && finishTab()}
+        {strip}
         <Box flexDirection="row" gap={1} marginTop={1}>
           <Button key="refresh" label="refresh" hotkey="r" plain dimColor onPress={() => refresh($)} />
-          <Button key="help" label={v.showHelp ? 'hide what each section is' : 'what is each section?'} hotkey="?" plain dimColor onPress={() => setView($, { showHelp: !v.showHelp })} />
         </Box>
         {footer}
       </Box>

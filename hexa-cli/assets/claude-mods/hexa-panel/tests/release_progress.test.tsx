@@ -191,12 +191,15 @@ test('each step of an open ADR is named, done or not, from what release status s
   expect(steps(['the board could not be read (`hexa adr board`)']).at(-1)).toBe('○ the board could not be read (`hexa adr board`)')
 })
 
-test('Ships next shows the steps of each open ADR and the release steps: ADRs done, check, tag', async ($, on) => {
+test('Road shows the steps of each open ADR as pips, and the release steps: ADRs done, check, tag', async ($, on) => {
   W = world({
     release: {
       version: '26.12.3', is_open: true, latest_tag: '26.12.2', next_version: '26.12.4',
       done_items: [{ adr: 'ADR-2', title: 'Two' }],
-      open: [{ adr: 'ADR-1', title: 'The thing', missing: ['10 of 15 scenarios have no test', 'built 0 of 1'], command: 'hexa spec verify ADR-1' }],
+      open: [{
+        adr: 'ADR-1', title: 'The thing', missing: ['10 of 15 scenarios have no test', 'built 0 of 1'], command: 'hexa spec verify ADR-1',
+        progress: { scenarios: 15, tested: 5, built_done: 0, built_total: 1 },
+      }],
       deferred_items: [], later: [], unscheduled_adrs: [], unscheduled_workplans: [],
     },
   })
@@ -204,8 +207,8 @@ test('Ships next shows the steps of each open ADR and the release steps: ADRs do
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-overview' })
-  // One short line per open ADR: the spec steps folded, tests and built as counts.
-  expect((await ui.find({ type: 'Text', text: /^spec ✓/ }))?.text).toBe('spec ✓ · tests: 10 of 15 have none · built 0 of 1')
+  // Each open ADR's five steps as pips, tests and built with their counts (ADR-2612041155 §3, §8).
+  expect((await ui.find({ type: 'Text', text: /spec ok/ }))?.text).toBe('● accepted  ● spec  ● spec ok  ◐ tests 5/15  ○ built 0/1')
   expect((await ui.find({ type: 'Text', text: /^To ship/ }))?.text).toBe('To ship: 1 ADR to finish, then check, then tag v26.12.3')
   expect(await ui.find({ key: 'rel-run-ADR-1' } as any)).toBeDefined()
   await ui.unmount()
