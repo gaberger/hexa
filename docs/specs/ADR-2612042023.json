@@ -1,0 +1,222 @@
+{
+  "adr": "ADR-2612042023",
+  "description": "A project's landing method determines how acceptances are committed and displayed.",
+  "feature": "land_behavior",
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "A project with land: 'commit' commits acceptances directly to the base branch.",
+      "given": "A project with .hexa/project.json → land set to 'commit'",
+      "id": "S01",
+      "kind": "example",
+      "then": "The acceptance is committed directly to the checked-out base branch.",
+      "when": "hexa adr accept ADR-2612042023"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "A project with land: 'pr' does not commit acceptances directly to the base branch.",
+      "given": "A project with .hexa/project.json → land set to 'pr'",
+      "id": "S02",
+      "kind": "negative",
+      "then": "The acceptance is not committed directly to the checked-out base branch.",
+      "when": "hexa adr accept ADR-2612042023"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A project with land: 'pr' creates a branch, pushes it, and opens a pull request.",
+      "given": "A project with .hexa/project.json → land set to 'pr'",
+      "id": "S03",
+      "kind": "example",
+      "then": "The acceptance is committed to a new branch accept/ADR-2612042023, pushed, and a pull request is opened.",
+      "when": "hexa adr accept ADR-2612042023"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "A project with land: 'commit' does not create a branch or open a pull request.",
+      "given": "A project with .hexa/project.json → land set to 'commit'",
+      "id": "S04",
+      "kind": "negative",
+      "then": "No branch is created, no push is made, and no pull request is opened.",
+      "when": "hexa adr accept ADR-2612042023"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "An acceptance under land: 'pr' is shown as 'accepted, landing in #<n>' until merged.",
+      "given": "A project with land: 'pr' and an open pull request for an acceptance",
+      "id": "S05",
+      "kind": "example",
+      "then": "The acceptance is listed as 'accepted, landing in #<n>' with the pull request's CI status.",
+      "when": "hexa status --json"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "An acceptance under land: 'commit' is not shown as 'landing in #<n>'.",
+      "given": "A project with land: 'commit' and an acceptance committed to the base branch",
+      "id": "S06",
+      "kind": "negative",
+      "then": "The acceptance is not listed as 'accepted, landing in #<n>'.",
+      "when": "hexa status --json"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "A project with land: 'pr' reads its state from the remote base.",
+      "given": "A project with land: 'pr' and a remote base that is ahead of the local checkout",
+      "id": "S07",
+      "kind": "example",
+      "then": "The project's state is reported as it stands on the remote base, and unlanded acceptances are listed separately.",
+      "when": "hexa status --json --base"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "A project with land: 'commit' does not require reading from the remote base.",
+      "given": "A project with land: 'commit'",
+      "id": "S08",
+      "kind": "negative",
+      "then": "The project's state is read from the local checkout, not the remote base.",
+      "when": "hexa status --json"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "For any project, hexa status --json --base reads the remote base if land is 'pr', else the local checkout.",
+      "given": "A project with land set to either 'commit' or 'pr'",
+      "id": "S09",
+      "kind": "property",
+      "then": "If land is 'pr', the remote base is read; otherwise, the local checkout is read.",
+      "when": "hexa status --json --base"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "hexa doctor names a pull-request-only base whose project does not land by pull request.",
+      "given": "A project whose forge reports its base branch protected, and whose .hexa/project.json has no land or land 'commit'",
+      "id": "S10",
+      "kind": "example",
+      "then": "It reports that the base is protected and names land: \"pr\" as the fix.",
+      "when": "hexa doctor"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "For any land value, an acceptance's record reaches the base only through the way the project lands.",
+      "given": "A project with land 'commit' or 'pr', and any ADR or spec being accepted with --land",
+      "id": "S11",
+      "kind": "property",
+      "then": "Under 'commit' the base branch gains the acceptance commit and no branch is pushed; under 'pr' the base branch is unchanged locally and the record is on a pushed accept/ branch with one pull request.",
+      "when": "hexa adr accept / hexa spec accept / hexa spec amend"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The accept branch is cut from the remote base, not from the checked-out branch.",
+      "given": "A project with land 'pr' whose checkout is on a feature branch holding commits the remote base does not have",
+      "id": "S12",
+      "kind": "example",
+      "then": "accept/ADR-X holds the remote base plus the one record commit, and none of the feature branch's commits.",
+      "when": "hexa adr accept ADR-X --land"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "Several acceptances in one sitting share one branch and one pull request.",
+      "given": "A project with land 'pr', and an open accept pull request from an earlier acceptance this sitting",
+      "id": "S13",
+      "kind": "example",
+      "then": "The record is committed on the same branch, pushed, and no second pull request is opened.",
+      "when": "hexa spec accept ADR-Y --land"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "For any accepted record under land 'pr', the accept commit changes exactly that one record file.",
+      "given": "A project with land 'pr' and any ADR or spec record, with other files modified in the checkout",
+      "id": "S14",
+      "kind": "property",
+      "then": "The commit on the accept branch touches only docs/adrs/<ADR>.md or docs/specs/<ADR>.json; the other modified files are untouched and uncommitted.",
+      "when": "an accept with --land"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The panel's Accept passes --land in a project that lands by pull request, and names the pull request.",
+      "given": "The hexa panel open on a project with land 'pr', and an ADR awaiting acceptance",
+      "id": "S15",
+      "kind": "example",
+      "then": "The panel runs the accept with --land, and its outcome line names the pull request it opened.",
+      "when": "the person presses Accept"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "For any acceptance, the reported state is landing or accepted, never accepted on the base before its pull request merges.",
+      "given": "Any acceptance under land 'pr' at any point from its commit to its pull request's merge",
+      "id": "S16",
+      "kind": "property",
+      "then": "Before the merge it is 'landing in #<n>'; after the merge it is accepted; it is never reported accepted on the base while the pull request is open.",
+      "when": "hexa status --json"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A local acceptance commit on no pushed branch is listed as an open item with its command.",
+      "given": "A project with land 'pr' and an acceptance committed on the local base that no pushed branch holds",
+      "id": "S17",
+      "kind": "example",
+      "then": "It lists the acceptance as unlanded and names the command that lands it.",
+      "when": "hexa finish"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "A remote that cannot be fetched is shown, never read silently as the checkout.",
+      "given": "A project with land 'pr' whose remote cannot be reached",
+      "id": "S18",
+      "kind": "negative",
+      "then": "The output says the remote is unreachable and that it shows the checkout.",
+      "when": "hexa status --json --base"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "An ADR only on the checked-out branch is listed as the checkout's, not offered as the project's.",
+      "given": "A project with land 'pr', checked out on a branch holding an ADR the remote base does not have",
+      "id": "S19",
+      "kind": "example",
+      "then": "The ADR is listed under what the checkout adds, not among the project's ADRs awaiting acceptance.",
+      "when": "hexa status --json --base"
+    }
+  ],
+  "universal": [
+    "§1",
+    "§2",
+    "§3",
+    "§4"
+  ]
+}
