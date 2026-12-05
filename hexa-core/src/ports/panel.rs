@@ -6,7 +6,8 @@
 //! rules are the domain's (`domain::panel`); an adapter reaches them here.
 
 pub use crate::domain::panel::{
-    blocked_reason, build_state, Accepts, Action, Activity, AdrRef, Button, Chip, FinishItem, Gap,
+    accept_target, allow_list_text, blocked_reason, build_state, has_placeholder, is_adr_id,
+    read_only_argv, split_args, Accepts, Action, Activity, AdrRef, Button, Chip, FinishItem, Gap,
     Header, Lane, LaneStep, LoopView, Need, OtherLoop, PanelFacts, PanelState, Part, Phase,
     Release, Running, Segment, Step, ALLOW_LIST, DEFAULT_RATIONALE, LAYOUT, NO_PERSON, SOURCE_ASKS,
     SOURCE_BOARD, SOURCE_FINISH, SOURCE_RELEASE, SOURCE_SPECS, SOURCE_STATUS, SOURCE_SUPERVISOR,
