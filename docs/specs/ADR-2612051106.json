@@ -1,4 +1,11 @@
 {
+  "accepted": {
+    "at": "2026-12-05T16:15:42.694286833+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "39a09db42efedbde2a6338fb791579262c1c26010633bcf48b9e12cc2f92c77f",
+    "via": "claude-code"
+  },
   "adr": "ADR-2612051106",
   "description": "Serve an HTML page on localhost that shows the Road state and refreshes itself",
   "feature": "HTML panel serve",
@@ -147,103 +154,103 @@
       "when": "CLAUDE.md is read for what `hexa panel serve` is"
     },
     {
-      "id": "S14",
       "decision": [
         "§5"
       ],
-      "kind": "example",
       "description": "A request with the token and the page's own Origin is served",
       "given": "the server from `hexa panel serve` is running on 127.0.0.1",
-      "when": "the page requests its `PanelState` with the token and a same-origin Origin",
-      "then": "the server answers 200 with the `PanelState`, and it is listening on 127.0.0.1 only"
+      "id": "S14",
+      "kind": "example",
+      "then": "the server answers 200 with the `PanelState`, and it is listening on 127.0.0.1 only",
+      "when": "the page requests its `PanelState` with the token and a same-origin Origin"
     },
     {
-      "id": "S15",
       "decision": [
         "§5"
       ],
-      "kind": "negative",
       "description": "Text from hexa is drawn as text, never as markup",
       "given": "an ask whose question contains `<img src=x onerror=alert(1)>`",
-      "when": "the page draws that `PanelState`",
-      "then": "the question shows as those characters; no element is created from it and no script runs"
+      "id": "S15",
+      "kind": "negative",
+      "then": "the question shows as those characters; no element is created from it and no script runs",
+      "when": "the page draws that `PanelState`"
     },
     {
-      "id": "S16",
       "decision": [
         "§4"
       ],
-      "kind": "negative",
       "description": "An action that is not on the allow-list is refused",
       "given": "the server from `hexa panel serve` is running",
-      "when": "`POST /act` is requested, with a valid token, for an action outside the allow-list (for example a raw shell command, or `hexa plan drafts clear`)",
-      "then": "the server answers 400 naming the allow-list, and runs nothing"
+      "id": "S16",
+      "kind": "negative",
+      "then": "the server answers 400 naming the allow-list, and runs nothing",
+      "when": "`POST /act` is requested, with a valid token, for an action outside the allow-list (for example a raw shell command, or `hexa plan drafts clear`)"
     },
     {
-      "id": "S17",
       "decision": [
         "§4"
       ],
-      "kind": "negative",
       "description": "A step hexa will refuse, or a command with a placeholder, has no button",
       "given": "a `PanelState` whose next step is `hexa loop gate '<test command>'`, and a checklist step that closes the ADR while work is not on main",
-      "when": "the page draws it and `POST /act` is asked for either",
-      "then": "the page offers no run button for either, and `POST /act` refuses both with hexa's reason"
+      "id": "S17",
+      "kind": "negative",
+      "then": "the page offers no run button for either, and `POST /act` refuses both with hexa's reason",
+      "when": "the page draws it and `POST /act` is asked for either"
     },
     {
-      "id": "S18",
       "decision": [
         "§4"
       ],
-      "kind": "example",
       "description": "Answering an ask from the page reaches Claude as it does from the pane",
       "given": "an open ask with two options",
-      "when": "`POST /act` answers it with the first option",
-      "then": "`hexa ask answer` records the answer by the named person, the ask leaves the `PanelState`, and the card shows what was answered"
+      "id": "S18",
+      "kind": "example",
+      "then": "`hexa ask answer` records the answer by the named person, the ask leaves the `PanelState`, and the card shows what was answered",
+      "when": "`POST /act` answers it with the first option"
     },
     {
-      "id": "S19",
       "decision": [
         "§1"
       ],
-      "kind": "example",
       "description": "The server exits when no page has been connected for 30 minutes",
       "given": "the server from `hexa panel serve` is running and no page is connected",
-      "when": "30 minutes pass (the clock is a port in the test)",
-      "then": "the server exits 0 and frees its port"
+      "id": "S19",
+      "kind": "example",
+      "then": "the server exits 0 and frees its port",
+      "when": "30 minutes pass (the clock is a port in the test)"
     },
     {
-      "id": "S20",
       "decision": [
         "§7"
       ],
-      "kind": "negative",
       "description": "No other verb starts or needs the server",
       "given": "the server from `hexa panel serve` is not running",
-      "when": "a verb other than `hexa panel serve` and `hexa panel open` runs (for example `hexa status`)",
-      "then": "it works as before, and no server process is started"
+      "id": "S20",
+      "kind": "negative",
+      "then": "it works as before, and no server process is started",
+      "when": "a verb other than `hexa panel serve` and `hexa panel open` runs (for example `hexa status`)"
     },
     {
-      "id": "S21",
       "decision": [
         "§2"
       ],
-      "kind": "property",
       "description": "The page and the pane are built from the same facts",
       "given": "any fixture set of hexa JSON (status, board, release, asks, supervisor, finish)",
-      "when": "`PanelSource` builds a `PanelState` from it",
-      "then": "every need, every open ADR of the release and every checklist step in the JSON appears exactly once in the `PanelState`, with needs before the release"
+      "id": "S21",
+      "kind": "property",
+      "then": "every need, every open ADR of the release and every checklist step in the JSON appears exactly once in the `PanelState`, with needs before the release",
+      "when": "`PanelSource` builds a `PanelState` from it"
     },
     {
-      "id": "S22",
       "decision": [
         "§5"
       ],
-      "kind": "property",
       "description": "Every request is refused unless it carries the token and a same-origin Origin",
       "given": "any route of the server from `hexa panel serve`, any method, and any combination of a missing, wrong or right token with a missing, foreign or same-origin Origin",
-      "when": "the request is made (`POST /act` included)",
-      "then": "it is served only when the token is right and the Origin is the page's own (or absent on a GET of the page itself with the token); every other combination gets 403 and runs nothing"
+      "id": "S22",
+      "kind": "property",
+      "then": "it is served only when the token is right and the Origin is the page's own (or absent on a GET of the page itself with the token); every other combination gets 403 and runs nothing",
+      "when": "the request is made (`POST /act` included)"
     }
   ],
   "universal": [
