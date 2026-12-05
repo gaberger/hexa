@@ -1,0 +1,295 @@
+{
+  "accepted": {
+    "at": "2026-12-04T17:14:13.343796410+00:00",
+    "by": "Gary",
+    "recorded_by": "Gary",
+    "sha256": "cb4bd26651a94425f86c86bb10f4e8481d1db42d5136c6d52bf9b09f578b2815",
+    "via": "claude-code"
+  },
+  "adr": "ADR-2612041155",
+  "amendments": [
+    {
+      "at": "2026-12-04T20:12:56.632016887+00:00",
+      "base_commit": "9c715310b383b5743ccd275a4551b0e52933e1a2",
+      "by": "Gary",
+      "file": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx",
+      "from": "d95d555c4b698ddb499574de83d3ee110c43cc27c56a80dc391df9027912d5e7",
+      "reason": "Read the diff; the tests still assert what the spec says",
+      "to": "8ebc3534a8615554eb7e845951091777e61ea8cd446c52fe3ccab97d4de3dd17"
+    }
+  ],
+  "description": "Every ADR in the open release on its own lane, with the health header, gauge, needs, one-press buttons and activity on one screen",
+  "feature": "The panel is one road-to-release screen",
+  "sealed": {
+    "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx": "8ebc3534a8615554eb7e845951091777e61ea8cd446c52fe3ccab97d4de3dd17",
+    "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx": "7aab1507cda6cc203b69ff55306aa1147a98e578a17a5e484f2b98c1ad519051",
+    "hexa-cli/tests/release_progress_counts.rs": "78fd356b43521bc697cdda77574c9220585f7de33520dd69f2b64d6da53d5d9f"
+  },
+  "specs": [
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "A healthy header needs no reading",
+      "given": "CI passing on main, the supervisor running, main with nothing unpushed or uncommitted, nothing running, nothing needing the person",
+      "id": "S01",
+      "kind": "example",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S01 a healthy header needs no reading",
+      "then": "The first line shows the version, then CI ✓, the supervisor ●, main ✓, ⚙0 and ◆0, on one line",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "A failing part of the header says what failed",
+      "given": "CI failing on main in the job \"gates\", 4 commits unpushed, 2 processes running, 1 ask open",
+      "id": "S02",
+      "kind": "negative",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S02 a failing part of the header says what failed",
+      "then": "The first line shows CI ✗ gates, main ↑4, ⚙2 and ◆1; nothing about it says healthy",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§1"
+      ],
+      "description": "The header is always first, and one line wide or two under 60 columns",
+      "given": "any snapshot, at any width from 40 to 120 columns",
+      "id": "S03",
+      "kind": "property",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S03 the header is always first, one line at 60 columns or more and at most two below",
+      "then": "The header is the first row; it takes one row at 60 columns or more and at most two below",
+      "when": "the panel is drawn"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "The open release is a gauge with one cell per ADR",
+      "given": "release 26.12.3 open, after v26.12.2, holding three ADRs: one done, one with tests 5 of 15, one waiting on the person",
+      "id": "S04",
+      "kind": "example",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S04 the open release is a gauge with one cell per ADR",
+      "then": "A progress bar for 26.12.3, a row of three cells (█ done, ▓ in progress, ◆ waiting on you), \"1 of 3 ADRs ready\", and \"v26.12.2 shipped\" above it",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§2"
+      ],
+      "description": "With no release open, the screen offers to start one",
+      "given": "no ADR names a version above the newest tag; three unscheduled ADRs, two of them further along",
+      "id": "S05",
+      "kind": "negative",
+      "red": "9c71531",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/adr_2612041155.test.tsx::S05 with no release open, the screen offers to start one with the furthest-along ADRs",
+      "then": "It says no release is open and offers + buttons for the furthest-along unscheduled ADRs; it draws no gauge",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "An ADR's lane holds its steps, checklist, running work and button",
+      "given": "ADR-X in the open release with tests 5 of 15, the loop on ADR-X with 2 of 4 checklist steps done, and a do run serving ADR-X",
+      "id": "S06",
+      "kind": "example",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S06 an ADR lane holds its steps, checklist, running work and button",
+      "then": "ADR-X's lane shows its five steps as pips with \"tests 5/15\", the checklist \"2/4\" with each step, and the running do run, all inside the lane",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "A done ADR is folded into one line",
+      "given": "two ADRs in the open release are done",
+      "id": "S07",
+      "kind": "negative",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S07 a done ADR is folded into one line",
+      "then": "They show as one folded line \"✓ 2 ready\" with their ids, not as two open lanes",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§3"
+      ],
+      "description": "Each ADR appears once, and lanes waiting on the person come first",
+      "given": "any open release, any asks, loop and running work",
+      "id": "S08",
+      "kind": "property",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S08 each ADR appears once, and lanes waiting on the person come first",
+      "then": "No ADR id has two lanes; every lane waiting on the person is above every lane that is not",
+      "when": "the panel is drawn"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "CI failing on main sits under the gauge, not in a lane",
+      "given": "CI failing on main and an open release",
+      "id": "S09",
+      "kind": "example",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S09 CI failing on main sits under the gauge, not in a lane",
+      "then": "Under the gauge: CI ✗ with an \"Ask Claude to fix it\" button; no lane repeats it",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "A command with a placeholder is never offered to run",
+      "given": "guide()'s next step is \"hexa spec tests ADR-X --crate <crate>\"",
+      "id": "S10",
+      "kind": "negative",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S10 a command with a placeholder is never offered to run",
+      "then": "The ▶ Now line offers \"Ask Claude to fill it in\" and no button runs or copies the command",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§4"
+      ],
+      "description": "There is exactly one ▶ Now, and at most 5 needs under the gauge",
+      "given": "any snapshot with any number of supervisor items",
+      "id": "S11",
+      "kind": "property",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S11 there is exactly one ▶ Now, and at most 5 needs under the gauge",
+      "then": "The screen holds one ▶ Now line; the needs under the gauge are at most 5, then \"and N more\"",
+      "when": "the panel is drawn"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "A press runs at once and its row shows the result",
+      "given": "the open release has ADR-X with the button \"spec verify ADR-X --built\"",
+      "id": "S12",
+      "kind": "example",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S12 a press runs at once and its row shows the result",
+      "then": "The command runs without a Confirm; the row reads ◌ running…, then ✓ with what happened; the tab does not change",
+      "when": "the person presses it"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "A refusal stays on the row that was pressed",
+      "given": "a button whose command hexa refuses",
+      "id": "S13",
+      "kind": "negative",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S13 a refusal stays on the row that was pressed",
+      "then": "The row shows ✗ and hexa's reason in red, and it stays until the state changes; the tab does not change",
+      "when": "the person presses it"
+    },
+    {
+      "decision": [
+        "§5"
+      ],
+      "description": "Only outward-facing and discarding verbs ask to confirm",
+      "given": "any button the screen shows",
+      "id": "S14",
+      "kind": "property",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S14 only outward-facing and discarding verbs ask to confirm",
+      "then": "Only the first kind waits for Confirm; every other press runs at once",
+      "when": "its command is git push, a --send, supervise install, a self-update or a discarding worktree removal, or anything else"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "An answered ask stays where it was answered",
+      "given": "an ask about ADR-X with the options Yes and No",
+      "id": "S15",
+      "kind": "example",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S15 an answered ask stays where it was answered",
+      "then": "ADR-X's lane shows ✓ answered \"Yes\", and the activity strip shows the answer with its time",
+      "when": "the person presses Yes"
+    },
+    {
+      "decision": [
+        "§6"
+      ],
+      "description": "The activity strip keeps only the last three",
+      "given": "five outcomes in the last hour",
+      "id": "S16",
+      "kind": "negative",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S16 the activity strip keeps only the last three",
+      "then": "The strip shows the newest three, each with its time, and not the older two",
+      "when": "the panel opens"
+    },
+    {
+      "decision": [
+        "§7"
+      ],
+      "description": "Four tabs, for depth",
+      "given": "the panel opens",
+      "id": "S17",
+      "kind": "example",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S17 four tabs, for depth",
+      "then": "It reads Road, Work, Run, Inbox, on keys 1 to 4",
+      "when": "the person reads the tab bar"
+    },
+    {
+      "decision": [
+        "§7"
+      ],
+      "description": "Features and To finish are no longer tabs",
+      "given": "the panel opens",
+      "id": "S18",
+      "kind": "negative",
+      "red": "e991c6d",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/road_to_release.test.tsx::S18 features and To finish are no longer tabs",
+      "then": "Neither opens a tab; feature rows are on Work, and housekeeping is a count among the needs",
+      "when": "the person presses keys 5 and 6"
+    },
+    {
+      "decision": [
+        "§8"
+      ],
+      "description": "release status gives each open ADR its counts",
+      "given": "an open ADR with 15 scenarios, 5 of them with a test, and 0 of 1 phases built",
+      "id": "S19",
+      "kind": "example",
+      "red": "e7dd89d",
+      "test": "hexa-cli/tests/release_progress_counts.rs::s19_release_status_gives_each_open_adr_its_counts",
+      "then": "Its open item carries progress {scenarios: 15, tested: 5, built_done: 0, built_total: 1}, and the release carries latest_tag_at",
+      "when": "hexa release status --json runs"
+    },
+    {
+      "decision": [
+        "§8"
+      ],
+      "description": "Every field release status gave before is still there",
+      "given": "an open release",
+      "id": "S20",
+      "kind": "negative",
+      "test": "hexa-cli/tests/release_progress_counts.rs::s20_every_field_release_status_gave_before_is_still_there",
+      "then": "version, open[].adr, open[].missing and open[].command are present as before",
+      "when": "hexa release status --json runs"
+    }
+  ],
+  "universal": [
+    "§1",
+    "§3",
+    "§4",
+    "§5"
+  ]
+}

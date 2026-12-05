@@ -13,8 +13,12 @@ use super::spec::{find_specs_dir, find_workplans_dir, collect_workplans, workpla
 
 #[derive(Subcommand)]
 pub enum AdrAction {
-    /// List all ADRs with status
-    List,
+    /// List all ADRs with status and release
+    List {
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
+    },
     /// Show ADR lifecycle summary
     Status {
         /// Emit findings as JSON
@@ -23,6 +27,9 @@ pub enum AdrAction {
         /// without replacement, or Superseded without backlink.
         #[arg(long)]
         json: bool,
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
     },
     /// Every ADR, how far each is built (from evidence, not status), who is on
     /// it, and where other checkouts differ (ADR-2611151030).
@@ -45,6 +52,9 @@ pub enum AdrAction {
         /// Exit 1 when any ADR's status is behind its evidence
         #[arg(long)]
         strict: bool,
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
     },
     /// Every feature the ADRs name, with where each stands: proposed,
     /// accepted, completed or retired, and the release that first held it
@@ -76,14 +86,24 @@ pub enum AdrAction {
         /// Exit 1 when a `## Features` section says what its ADR cannot support
         #[arg(long)]
         strict: bool,
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
     },
     /// Search ADRs by keyword
     Search {
         /// Search query
         query: String,
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
     },
     /// Detect stale/abandoned ADRs
-    Abandoned,
+    Abandoned {
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
+    },
     /// Run the gate every ADR records — the decision record as a
     /// regression suite (ADR-2609132122)
     Gates {
@@ -98,6 +118,9 @@ pub enum AdrAction {
         /// Commits nothing; refuses on a dirty tree and with --ci
         #[arg(long)]
         record_built: bool,
+        /// Only ADRs in this release: a version (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0), `open` or `unscheduled`
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
     },
     /// Show the ADR schema, template, and next available number
     Schema,
@@ -161,6 +184,9 @@ pub enum AdrAction {
         /// Who accepts; defaults to HEXA_PERSON, then `git config hexa.person` (ADR-2612011643 §4)
         #[arg(long)]
         by: Option<String>,
+        /// Put the ADR in this release as it is accepted (a version above the newest tag)
+        #[arg(long, value_name = "V")]
+        release: Option<String>,
     },
     /// Set an ADR to Completed — GATED on its workplan being reconciled done.
     ///
@@ -219,21 +245,50 @@ pub enum FeaturesAction {
 pub async fn run(action: AdrAction) -> anyhow::Result<()> {
     match action {
         AdrAction::Features { action: Some(FeaturesAction::Extract { adr, write, json }), .. } => features::extract(adr, write, json).await,
-        AdrAction::Features { action: None, json, text, md, check, state, adr, all, strict } => {
+        AdrAction::Features { action: None, json, text, md, check, state, adr, all, strict, release } => {
+            set_release(release.as_deref())?;
             features::run(features::Options { json, text, md, check, state, adr, all, strict }).await
         }
-        AdrAction::List => list().await,
-        AdrAction::Gates { ci, dry_run, record_built } => run_gates(ci, dry_run, record_built).await,
-        AdrAction::Board { json, text, html, also, product, strict } => board::run(json, text, html, also, product, strict).await,
-        AdrAction::Accept { adr_id, rationale, by } => {
+        AdrAction::List { release } => {
+            set_release(release.as_deref())?;
+            list().await
+        }
+        AdrAction::Gates { ci, dry_run, record_built, release } => {
+            set_release(release.as_deref())?;
+            run_gates(ci, dry_run, record_built).await
+        }
+        AdrAction::Board { json, text, html, also, product, strict, release } => {
+            set_release(release.as_deref())?;
+            board::run(json, text, html, also, product, strict).await
+        }
+        AdrAction::Accept { adr_id, rationale, by, release } => {
+            let root = std::env::current_dir()?;
+            // Refused before anything is written: a shipped or unreadable version.
+            if let Some(v) = &release {
+                super::release::schedulable(&root, v)?;
+            }
             accept_adr(&adr_id, &rationale, by.as_deref()).await?;
+            if let Some(v) = &release {
+                let path = find_adr_file(&adr_id)?;
+                let v = super::release::schedule(&root, &path, v)?;
+                println!("  \u{2713} {} is in release {v}", canonical_adr_id(&adr_id));
+            }
             remember_accepted(&adr_id)
         }
         AdrAction::Complete { adr_id, rationale, force } => complete_adr(&adr_id, &rationale, force).await,
         AdrAction::Supersede { adr_id, by, rationale } => supersede_adr(&adr_id, &by, &rationale).await,
-        AdrAction::Status { json } => status(json).await,
-        AdrAction::Search { query } => search(&query).await,
-        AdrAction::Abandoned => abandoned().await,
+        AdrAction::Status { json, release } => {
+            set_release(release.as_deref())?;
+            status(json).await
+        }
+        AdrAction::Search { query, release } => {
+            set_release(release.as_deref())?;
+            search(&query).await
+        }
+        AdrAction::Abandoned { release } => {
+            set_release(release.as_deref())?;
+            abandoned().await
+        }
         AdrAction::Schema => schema().await,
         AdrAction::Specs { adr_id } => specs_for_adr(&adr_id).await,
         AdrAction::Governing { path } => governing(&path).await,
@@ -872,6 +927,19 @@ fn parse_adr_status(content: &str) -> &str {
 }
 
 /// Collect all ADR files from the directory.
+/// The `--release` a listing verb was given, set once per run: every verb
+/// that reads ADRs through `collect_adrs` then sees only that release's.
+static RELEASE: std::sync::OnceLock<super::release::Wanted> = std::sync::OnceLock::new();
+
+/// Read and keep `--release` for this run's listing verb.
+fn set_release(arg: Option<&str>) -> anyhow::Result<()> {
+    if let Some(a) = arg {
+        let w = super::release::wanted(&std::env::current_dir()?, a)?;
+        let _ = RELEASE.set(w);
+    }
+    Ok(())
+}
+
 async fn collect_adrs(dir: &Path) -> anyhow::Result<Vec<(PathBuf, String)>> {
     let mut adrs = Vec::new();
     let mut entries = tokio::fs::read_dir(dir).await?;
@@ -884,6 +952,9 @@ async fn collect_adrs(dir: &Path) -> anyhow::Result<Vec<(PathBuf, String)>> {
                 continue;
             }
             let content = tokio::fs::read_to_string(&path).await?;
+            if RELEASE.get().is_some_and(|w| !w.holds(&content)) {
+                continue;
+            }
             adrs.push((path, content));
         }
     }
@@ -1258,6 +1329,8 @@ struct AdrListRow {
     id: String,
     #[tabled(rename = "Status")]
     status: String,
+    #[tabled(rename = "Release")]
+    release: String,
     #[tabled(rename = "Enforcement")]
     enforcement: String,
     #[tabled(rename = "Title")]
@@ -1323,6 +1396,7 @@ async fn list() -> anyhow::Result<()> {
             AdrListRow {
                 id,
                 status: status_badge(status),
+                release: super::release::shown(content),
                 enforcement,
                 title: truncate(&title, 60),
             }
@@ -1622,7 +1696,8 @@ async fn schema() -> anyhow::Result<()> {
             "Status": "required — one of valid_statuses",
             "Date": "required — YYYY-MM-DD",
             "Drivers": "required — what triggered this decision",
-            "Supersedes": "optional — ADR-YYMMDDHHMM if replacing an earlier decision"
+            "Supersedes": "optional — ADR-YYMMDDHHMM if replacing an earlier decision",
+            "Release": "optional — the release (MAJOR.MINOR.PATCH, as 26.12.3 or 0.2.0) that ships it; with none the ADR is unscheduled. Set with `hexa release scope <ADR> <V>` or `hexa adr accept --release <V>`"
         }
     });
     println!("{}", serde_json::to_string_pretty(&schema_json)?);
@@ -2530,6 +2605,7 @@ async fn run_gates(ci: bool, dry_run: bool, record_built: bool) -> anyhow::Resul
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "md") && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("ADR-")))
+        .filter(|p| RELEASE.get().is_none_or(|w| w.holds(&std::fs::read_to_string(p).unwrap_or_default())))
         .collect();
     files.sort();
 

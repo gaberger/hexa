@@ -1,6 +1,8 @@
 # ADR-2612031730: The supervisor removes stale worktrees, and asks the person about the rest
 
 **Status:** Accepted
+
+**Built:** on 2026-12-04 at `5521c9b`: `hexa spec verify ADR-2612031730 --built` gave 15 passed, 0 failed, 0 pending.
 > 2026-12-03 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-03
 **Release:** 26.12.3

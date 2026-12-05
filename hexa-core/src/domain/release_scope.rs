@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A release version, `YY.M.N` as `scripts/release.sh` tags it (`v` optional).
+/// A release version, MAJOR.MINOR.PATCH: hexa tags `YY.M.N` with `scripts/release.sh`, other projects use any semver (`v` optional).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Version {
     pub major: u32,

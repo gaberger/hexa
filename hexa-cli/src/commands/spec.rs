@@ -188,6 +188,10 @@ pub enum SpecAction {
         /// (ADR-2611191120 §4, §5)
         #[arg(long)]
         local: bool,
+        /// When every scenario passes and none is pending, write the ADR's
+        /// `**Built:**` line with that evidence (one ADR only)
+        #[arg(long)]
+        built: bool,
     },
 }
 
@@ -218,8 +222,8 @@ pub async fn run(action: SpecAction) -> anyhow::Result<()> {
             super::spec_ledger::amend(&adr, &reason, file.as_deref(), confirm.as_deref(), by.as_deref())
         }
         SpecAction::Retire { adr } => super::spec_ledger::retire(&adr),
-        SpecAction::Verify { adr, ci, prove, verbose, local } => {
-            super::spec_ledger::verify(adr.as_deref(), ci, prove, verbose, local).await
+        SpecAction::Verify { adr, ci, prove, verbose, local, built } => {
+            super::spec_ledger::verify(adr.as_deref(), ci, prove, verbose, local, built).await
         }
     }
 }

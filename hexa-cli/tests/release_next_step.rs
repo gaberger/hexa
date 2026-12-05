@@ -16,9 +16,15 @@ fn a_partly_sealed_spec_is_never_sent_back_to_spec_tests() {
         "# ADR-2612031602: X\n\n**Status:** Accepted\n**Date:** 2026-12-03\n**Release:** 26.12.2\n\n## Decision\n\n1. **X.** Y.\n",
     )
     .unwrap();
-    // The real spec: 20 of its 24 scenarios bound, 4 not.
-    let spec = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/specs/ADR-2612031602.json")).unwrap();
-    std::fs::write(d.join("docs/specs/ADR-2612031602.json"), spec).unwrap();
+    // The real spec, with its last four scenarios unbound: some bound, some not.
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/specs/ADR-2612031602.json")).unwrap();
+    let mut spec: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let scenarios = spec["specs"].as_array_mut().unwrap();
+    let n = scenarios.len();
+    for s in &mut scenarios[n - 4..] {
+        s.as_object_mut().unwrap().remove("test");
+    }
+    std::fs::write(d.join("docs/specs/ADR-2612031602.json"), serde_json::to_string_pretty(&spec).unwrap()).unwrap();
     let git = |a: &[&str]| assert!(Command::new("git").args(a).current_dir(d).status().unwrap().success());
     git(&["init", "-q"]);
     let o = Command::new(env!("CARGO_BIN_EXE_hexa"))

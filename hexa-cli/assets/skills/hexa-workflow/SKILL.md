@@ -138,6 +138,20 @@ hexa spec red ADR-<id> <commit> --test "S3=web/src/a.test.ts::adds two" --test S
 hexa spec seal ADR-<id>
 ```
 
+Once some scenarios are sealed, write the rest apart, never by regenerating
+the sealed file: `hexa spec tests ADR-<id> --crate <dir> --only S5,S7`.
+`hexa release status` prints that command, filled in, for each open ADR.
+
+**A scenario that already holds** before any code (its behaviour was true
+before the ADR) can never be red first, so `spec red` refuses it. Bind it as a
+guard: a test that passes now, vouched for by a named person with a reason.
+A failing test is refused here and sent to `spec red`.
+
+```bash
+hexa spec guard ADR-<id> S16 --test 'crate/tests/x.rs::it_holds' --why "held before the code" --by <person>
+hexa spec seal ADR-<id>    # then commit docs/specs/ADR-<id>.json and docs/specs/ADR-<id>.guards.json
+```
+
 ## 4. Build to the sealed tests
 
 ```bash
@@ -202,9 +216,40 @@ and run. The last stdout line is one JSON object: `ok`, `commit`,
 hexa harden <path> --gate "<command>"   # hunt, verify each finding, fix under the gate
 hexa analyze .                          # the architecture grade
 hexa spec verify --ci                   # what CI runs
+hexa spec verify ADR-<id> --built       # every scenario passes, none pending: writes the ADR's **Built:** line
 hexa drift --since <base>               # do the docs this change touched still describe the code?
 hexa loop stage done                    # writes the evidence into the ADR
 ```
+
+## 6. Releases: what ships, and when
+
+A release is the set of ADRs whose `**Release:** <version>` (any MAJOR.MINOR.PATCH: 26.12.3, 0.2.0) line names it
+(ADR-2612031602). The open release is the lowest named version above the
+newest tag; the supervisor works only on it. An ADR with no line is
+unscheduled, and every new ADR starts that way.
+
+```bash
+hexa release status                       # the open release: each ADR, what it misses, and the command that moves it
+hexa release status --json                # the same for the panel and scripts
+hexa release scope ADR-<id> 26.12.3       # put an ADR in a release
+hexa adr accept ADR-<id> -r "<why>" --release 26.12.3   # accept and schedule in one step
+hexa release defer ADR-<id> 26.12.4 --reason "<why>" --by <person>
+hexa release check 26.12.3                # exit 0 only when every ADR in it is done
+scripts/release.sh 26.12.3                # runs the check, bumps, commits and tags; prints the push
+```
+
+Every `hexa adr` listing takes `--release <V|open|unscheduled>` and shows each
+ADR's release: `list`, `status`, `board`, `features`, `search`, `abandoned`,
+`gates`. `hexa adr features --release open` is what the open release will
+ship, feature by feature. `hexa adr doctor` flags a `**Release:**` line that
+names no version (it would read as unscheduled).
+
+An ADR in a release is done when its spec is accepted, every scenario has a
+test (red, or a guard), and the board reads it built. `release status` names
+the step for each: `spec tests --only <ids>` for missing Rust tests, the
+scenarios by name when the tests are not Rust (write and bind them with
+`spec red`), and `spec verify <ADR> --built` when only the Built line is
+missing. Never answer "when does it ship" from memory: run `hexa release status`.
 
 ## Along the way
 
@@ -218,7 +263,7 @@ hexa loop stage done                    # writes the evidence into the ADR
 | The steps this work is made of | `hexa loop task` |
 | A plain-English request, routed to the verb it names | `hexa hey "who uses src/parser.rs"` — exits 1 when no verb matches; asks before anything that changes the tree, every time |
 | Which decisions are done, how far each is built (from evidence, not status), who is on it | `hexa adr board` (`--text` for a table, `--html <file>` for a page, `--strict` to fail when a status is behind its evidence) |
-| Every feature the decisions name, and where each stands (proposed, accepted, completed, retired) and in which release | `hexa adr features` (`--md` for a fact sheet, `--md --check <file>` to fail when the committed sheet is stale, `--state`, `--adr`, `--all`, `--strict`); `hexa adr features extract <ADR>` drafts an ADR's `## Features` table |
+| Every feature the decisions name, and where each stands (proposed, accepted, completed, retired) and in which release | `hexa adr features` (`--release <V|open|unscheduled>` for one release's, `--md` for a fact sheet, `--md --check <file>` to fail when the committed sheet is stale, `--state`, `--adr`, `--all`, `--strict`); `hexa adr features extract <ADR>` drafts an ADR's `## Features` table |
 | Several agents in one repo: claim a task and the paths it may edit, close it, merge in order | `hexa agent register --task <name> --lease <path>`, `hexa agent report --id <id> --outcome passed --commit <sha>`, `hexa dev worktree merge-order` |
 | Whether a native C/C++ dependency (DuckDB, say) is rebuilt by each cargo command | `hexa dev build-keys` (`--selection "<cargo args>"` to compare commands) |
 | A lesson you will otherwise forget | `hexa memory store lesson:<topic> "<text>"` |

@@ -119,14 +119,21 @@ Create `docs/adrs/ADR-{NNN}-{kebab-slug}.md` with all sections:
   with no rows: that says it gives no feature. `hexa adr features` reads the table, and takes each row's state from
   the ADR's status and its `**Built:**` lines, never from the table. `hexa adr features extract ADR-{NNN}` drafts it.
 - **Consequences**: positive, negative, mitigations
-- **Implementation**: phased table with validation gate per phase
+- **Phases**: a `## Phases` section, one `### P1. <title>` heading per phase, each with its validation gate (the board reads phases only from these headings)
 - **References**: related ADRs, issues, documents
 
 ### Schema Reference
 
 Valid statuses: `Proposed | Accepted | Deprecated | Superseded | Abandoned`
 
-Required frontmatter: `**Status:**`, `**Date:**`, `**Drivers:**`, `**Supersedes:**` (optional)
+Required frontmatter: `**Status:**`, `**Date:**`, `**Drivers:**`, `**Supersedes:**` (optional),
+`**Release:** <version>` (any MAJOR.MINOR.PATCH: 26.12.3, 0.2.0) (optional: which release ships it). A new ADR starts with no release line, unscheduled;
+put it in one with `hexa release scope ADR-{NNN} <V>`, or when accepting with
+`hexa adr accept ADR-{NNN} -r "<why>" --release <V>`. `hexa adr doctor` flags a release line that names no version.
+
+The phases go in a `## Phases` section, one `### <id>. <title>` heading each (e.g. `### P1. Header and gauge`):
+`hexa adr board` and `hexa adr features` read phases only from there, never from a table, and a `## Features`
+row naming a phase the ADR does not have reads as `unknown`.
 
 ## Phase 4: Validate the ADR
 

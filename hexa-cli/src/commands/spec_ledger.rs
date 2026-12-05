@@ -1436,6 +1436,12 @@ fn seal_anchor(root: &Path, file: &str) -> Option<String> {
     blob_at(root, &first, file).map(|b| sha256_hex(&b))
 }
 
+/// The hash the oldest committed version of the spec recorded for `file`.
+fn first_committed_seal(root: &Path, id: &str, file: &str) -> Option<String> {
+    let rel = spec_rel(root, id);
+    spec_revisions(root, &rel, 500).iter().rev().find_map(|rev| spec_at(root, rev, &rel).and_then(|s| s.sealed.get(file).cloned()))
+}
+
 /// The spec's amendments as the domain reads them, oldest first.
 fn amendment_chain(raw: &Value) -> Vec<hexa_core::ports::spec::Amendment> {
     let s = |e: &Value, k: &str| e.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1474,8 +1480,22 @@ fn report_seals(root: &Path, id: &str, raw: &Value, also: &[String], ci: bool) -
             continue;
         };
         let current = std::fs::read(root.join(f)).ok().map(|b| sha256_hex(&b));
-        let anchor = seal_anchor(root, f);
-        let verdict = judge_seal(f, anchor.as_deref(), &amendments, Some(recorded), current.as_deref());
+        let mut anchor = seal_anchor(root, f);
+        let mut verdict = judge_seal(f, anchor.as_deref(), &amendments, Some(recorded), current.as_deref());
+        // A file committed red more than once before it was sealed: its first
+        // commit is not what was sealed. The seal the spec first committed is
+        // the anchor then; a record rewritten after it still fails, since the
+        // oldest committed seal is the one compared (gap
+        // verify-anchors-seal-at-first-red-commit).
+        if verdict == SealVerdict::Rewritten {
+            if let Some(first) = first_committed_seal(root, id, f) {
+                let v = judge_seal(f, Some(&first), &amendments, Some(recorded), current.as_deref());
+                if v != SealVerdict::Rewritten {
+                    anchor = Some(first);
+                    verdict = v;
+                }
+            }
+        }
         let (line, fails) = match verdict {
             SealVerdict::Holds => continue,
             SealVerdict::Edited => (format!("seal broken: {f} changed since sealing. A sealed test changes through the spec"), true),
@@ -1509,7 +1529,10 @@ fn report_seals(root: &Path, id: &str, raw: &Value, also: &[String], ci: bool) -
     fatal
 }
 
-pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, local: bool) -> anyhow::Result<()> {
+pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, local: bool, built: bool) -> anyhow::Result<()> {
+    if built && adr.is_none() {
+        anyhow::bail!("--built records one ADR as built: name it");
+    }
     let root = std::env::current_dir()?;
     println!("{} each scenario's sealed test, run alone", "\u{2b21} spec verify".cyan().bold());
     let adrs = match adr {
@@ -1710,6 +1733,28 @@ pub async fn verify(adr: Option<&str>, ci: bool, prove: bool, verbose: bool, loc
         anyhow::bail!(
             "spec verification proved nothing: 0 passed and {pending} pending. Generate the tests (`hexa spec tests <ADR> --crate <dir>`) before using this as a gate"
         );
+    }
+    if built {
+        // Every scenario passed here and none waits: that is the evidence.
+        if pending > 0 || unproven > 0 || passed == 0 {
+            anyhow::bail!("not recorded as built: {pending} pending and {unproven} not proven here; every scenario must pass");
+        }
+        let a = &adrs[0];
+        let head = std::process::Command::new("git")
+            .args(["rev-parse", "--short", "HEAD"])
+            .current_dir(&root)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let text = std::fs::read_to_string(&a.path)?;
+        let line = format!(
+            "**Built:** on {} at `{head}`: `hexa spec verify {} --built` gave {passed} passed, 0 failed, 0 pending.",
+            chrono::Local::now().format("%Y-%m-%d"),
+            a.id
+        );
+        std::fs::write(&a.path, super::supervise::insert_built_line(&text, &line))?;
+        println!("  \u{2713} {} recorded as built: commit {}", a.id, a.path.strip_prefix(&root).unwrap_or(&a.path).display());
     }
     Ok(())
 }

@@ -7,10 +7,23 @@
     "via": "claude-code"
   },
   "adr": "ADR-2612031730",
+  "amendments": [
+    {
+      "at": "2026-12-05T01:07:26.234263789+00:00",
+      "base_commit": "cfaa5ee9c81978c3ef577e87956afee50233538e",
+      "by": "Gary",
+      "file": "hexa-cli/tests/adr_2612031730_spec.rs",
+      "from": "cc5e49c6899da18a8abc0e5d6e65fbf5bd9a7fc92ac71c089396cf044b9e33ef",
+      "reason": "S07/S08: worktree pruning is a fixed step of every pass (pass_steps), not a classify() item, so ADR-2611290029 S17 'finished ADRs produce no items' holds; scenarios unchanged",
+      "to": "5cdc329d23ae79c671566acddab02ce39c78464296fdb0207da09c26ef531a1f"
+    }
+  ],
   "description": "The supervisor removes stale worktrees and asks the person about the rest",
   "feature": "worktree cleanup",
   "sealed": {
-    "hexa-cli/tests/adr_2612031730_spec.rs": "cc5e49c6899da18a8abc0e5d6e65fbf5bd9a7fc92ac71c089396cf044b9e33ef"
+    "hexa-cli/assets/claude-mods/hexa-panel/tests/worktree_cleanup.test.tsx": "33b6e903d8e2d3f495c8782e71d1acf6331f8aeaf7922b91c02b7e9d7048d29f",
+    "hexa-cli/tests/adr_2612031730_p2_spec.rs": "6d9eedf2e071cb6507e6a1b41328cdab87274b4ca71b13264c5c9cad7fdd9468",
+    "hexa-cli/tests/adr_2612031730_spec.rs": "5cdc329d23ae79c671566acddab02ce39c78464296fdb0207da09c26ef531a1f"
   },
   "specs": [
     {
@@ -60,6 +73,8 @@
       "given": "A worktree classified as Remove",
       "id": "S04",
       "kind": "example",
+      "red": "38c8869",
+      "test": "hexa-cli/tests/adr_2612031730_p2_spec.rs::s04_the_dry_run_lists_a_remove_worktree_with_its_class_and_why",
       "then": "Lists the worktree with class 'Remove' and why",
       "when": "`hexa dev worktree cleanup` (no flags)"
     },
@@ -71,6 +86,8 @@
       "given": "A worktree classified as Remove",
       "id": "S05",
       "kind": "negative",
+      "red": "38c8869",
+      "test": "hexa-cli/tests/adr_2612031730_p2_spec.rs::s05_without_force_a_remove_worktree_is_not_removed",
       "then": "Does not remove the worktree",
       "when": "`hexa dev worktree cleanup` (no flags)"
     },
@@ -82,6 +99,8 @@
       "given": "Any worktree",
       "id": "S06",
       "kind": "property",
+      "red": "38c8869",
+      "test": "hexa-cli/tests/adr_2612031730_p2_spec.rs::s06_force_prunes_prune_entries_and_removes_remove_worktrees_only",
       "then": "Prunes entries classified as Prune and removes worktrees classified as Remove",
       "when": "`hexa dev worktree cleanup --force`"
     },
@@ -119,6 +138,8 @@
       "given": "A worktree classified as Ask with branch 'supervise/ADR-1'",
       "id": "S09",
       "kind": "example",
+      "red": "38c8869",
+      "test": "hexa-cli/tests/adr_2612031730_p2_spec.rs::s09_a_pass_asks_about_an_ask_worktree",
       "then": "Files a `hexa ask` with id `worktree-supervise/ADR-1`",
       "when": "classify worktrees"
     },
@@ -130,6 +151,8 @@
       "given": "A worktree classified as Keep",
       "id": "S10",
       "kind": "negative",
+      "red": "38c8869",
+      "test": "hexa-cli/tests/adr_2612031730_p2_spec.rs::s10_a_pass_files_no_question_for_a_keep_worktree",
       "then": "Does not file a `hexa ask`",
       "when": "classify worktrees"
     },
@@ -141,6 +164,8 @@
       "given": "A worktree classified as Remove that was removed",
       "id": "S11",
       "kind": "example",
+      "red": "16d2cd3",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/worktree_cleanup.test.tsx::S11 a Remove worktree the cleanup removed is marked removed in the Worktrees section",
       "then": "Marks the worktree as removed in the Worktrees section",
       "when": "Panel shows worktrees"
     },
@@ -152,6 +177,8 @@
       "given": "A worktree classified as Remove that was removed",
       "id": "S12",
       "kind": "negative",
+      "red": "81a90ab",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/worktree_cleanup.test.tsx::S12 a removed worktree is not listed as present",
       "then": "Does not list the worktree as present",
       "when": "Panel shows worktrees"
     },
@@ -163,6 +190,8 @@
       "given": "Any set of worktrees, with supervise.delegate.prune_worktrees on",
       "id": "S13",
       "kind": "property",
+      "red": "38c8869",
+      "test": "hexa-cli/tests/adr_2612031730_p2_spec.rs::s13_a_pass_removes_exactly_remove_and_prune_worktrees",
       "then": "After it, every worktree classified Remove or Prune is gone, and every worktree classified Ask or Keep is still there with its files, branch and commits unchanged",
       "when": "The supervisor runs a pass"
     },
@@ -174,6 +203,8 @@
       "given": "Any set of worktrees, classified, over any number of passes",
       "id": "S14",
       "kind": "property",
+      "red": "38c8869",
+      "test": "hexa-cli/tests/adr_2612031730_p2_spec.rs::s14_one_question_per_ask_worktree_per_branch_and_head",
       "then": "For each Ask worktree there is one open `hexa ask` with id `worktree-<branch>` and options Drop it, Merge it and Keep it; a new commit on the branch replaces it with one question; no Remove, Prune or Keep worktree has an open question",
       "when": "The supervisor files questions"
     },
@@ -185,6 +216,8 @@
       "given": "Any worktrees, and `hexa dev worktree cleanup --json`",
       "id": "S15",
       "kind": "property",
+      "red": "16d2cd3",
+      "test": "hexa-cli/assets/claude-mods/hexa-panel/tests/worktree_cleanup.test.tsx::S15 each worktree shows the class and why cleanup gives it, and a removed one is not listed",
       "then": "Each worktree listed shows its class and why as cleanup reports them, and a worktree cleanup removed is not listed",
       "when": "The panel draws its Worktrees section"
     }

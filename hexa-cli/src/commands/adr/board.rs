@@ -280,6 +280,8 @@ fn uncommitted_adrs(path: &Path) -> HashSet<String> {
 struct Row {
     id: String,
     title: String,
+    /// The release the ADR names, if any (ADR-2612031602).
+    release: Option<String>,
     in_current: bool,
     analysis: Analysis,
     has_gate: bool,
@@ -311,6 +313,7 @@ fn build_rows(current: &[Entry], others: &[(PathBuf, String, Vec<Entry>)], ledge
         .map(|e| Row {
             id: e.id.clone(),
             title: e.title.clone(),
+            release: hexa_core::ports::release_scope::release_of(&e.content).map(|v| v.to_string()),
             in_current: true,
             analysis: e.analysis.clone(),
             has_gate: e.has_gate,
@@ -344,6 +347,7 @@ fn build_rows(current: &[Entry], others: &[(PathBuf, String, Vec<Entry>)], ledge
                 None => rows.push(Row {
                     id: e.id.clone(),
                     title: e.title.clone(),
+                    release: hexa_core::ports::release_scope::release_of(&e.content).map(|v| v.to_string()),
                     in_current: false,
                     analysis: e.analysis.clone(),
                     has_gate: e.has_gate,
@@ -361,6 +365,7 @@ impl Row {
         json!({
             "id": self.id,
             "title": self.title,
+            "release": self.release,
             "in_current": self.in_current,
             "status": self.analysis.status,
             "state": self.analysis.state,

@@ -1,0 +1,9 @@
+{
+  "S20": {
+    "at": "b5479e7",
+    "by": "Gary",
+    "recorded": "2026-12-04T22:46:22.490521606+00:00",
+    "test": "hexa-cli/tests/release_progress_counts.rs::s20_every_field_release_status_gave_before_is_still_there",
+    "why": "it held before any code: release status already gave version, open[].adr, missing and command; §8 only adds fields"
+  }
+}

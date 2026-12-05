@@ -1,6 +1,8 @@
 # ADR-2612040806: The panel's Overview answers three questions: what ships next, what needs me, and what is running
 
-**Status:** Accepted
+**Status:** Superseded
+**Superseded-By:** ADR-2612041155
+> 2026-12-04 Superseded: Gary decided (2026-12-04) that the Road screen replaces the Overview: ADR-2612041155 §3-§4 turn its three blocks into lanes and needs under the gauge; its placeholder and needs-cap rules carry over as 2612041155 S10/S11
 > 2026-12-04 Accepted: Accepted in conversation ("accept") after reading the Overview redesign (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Drivers:** On 2026-12-04 the operator asked "what is our next release window", could not find the answer in the hexa panel, then shared a screenshot of the Overview and asked "do you think this is the best way to track hexa projects". The answer was no. That screenshot showed:

@@ -242,7 +242,7 @@ impl Ctx {
     }
 }
 
-fn state_dir() -> PathBuf {
+pub(crate) fn state_dir() -> PathBuf {
     if let Ok(d) = std::env::var("HEXA_SUPERVISE_STATE") {
         if !d.is_empty() {
             return PathBuf::from(d);
@@ -262,7 +262,11 @@ fn state_dir() -> PathBuf {
             .ok()
             .filter(|d| !d.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var("HOME").ok().map(|h| PathBuf::from(h).join(".local/state")));
+            .or_else(|| {
+                std::env::var("HOME")
+                    .ok()
+                    .map(|h| PathBuf::from(h).join(".local/state"))
+            });
         if let Some(d) = xdg.map(|x| x.join("hexa-supervise")).filter(|d| d.is_dir()) {
             return d;
         }
@@ -326,7 +330,7 @@ impl PassLock {
     }
 }
 
-fn read_config(root: &Path) -> anyhow::Result<sv::Config> {
+pub(crate) fn read_config(root: &Path) -> anyhow::Result<sv::Config> {
     let p = root.join(".hexa/project.json");
     let Ok(text) = std::fs::read_to_string(&p) else {
         return Ok(sv::Config::default());
@@ -563,9 +567,14 @@ fn worktree_at(ctx: &Ctx, name: &str, rev: &str) -> anyhow::Result<PathBuf> {
 /// The remote the default branch tracks: `branch.main.remote` (or `master`'s)
 /// where it names a configured remote, else `origin` where that is configured.
 fn tracked_remote(root: &Path) -> Option<String> {
-    let configured = |r: &str| !r.is_empty() && r != "." && git(root, &["config", "--get", &format!("remote.{r}.url")]).ok;
+    let configured = |r: &str| {
+        !r.is_empty() && r != "." && git(root, &["config", "--get", &format!("remote.{r}.url")]).ok
+    };
     for b in ["main", "master"] {
-        let r = git(root, &["config", "--get", &format!("branch.{b}.remote")]).text.trim().to_string();
+        let r = git(root, &["config", "--get", &format!("branch.{b}.remote")])
+            .text
+            .trim()
+            .to_string();
         if configured(&r) {
             return Some(r);
         }
@@ -1140,7 +1149,11 @@ struct View {
 fn view_for(ctx: &Ctx, probe: &Path, id: &str) -> anyhow::Result<View> {
     let branch = sv::branch_for(id);
     if unlanded(ctx, &branch) {
-        let dir = worktree_at(ctx, &format!("view-{id}"), &format!("{}/{branch}", ctx.rn()))?;
+        let dir = worktree_at(
+            ctx,
+            &format!("view-{id}"),
+            &format!("{}/{branch}", ctx.rn()),
+        )?;
         return Ok(View { dir, own: true });
     }
     Ok(View {
@@ -1358,7 +1371,12 @@ fn result_code(text: &str) -> Option<String> {
 /// budget alert holds (ADR-2611300700 P4). Output it cannot read is an error,
 /// never "nothing flagged".
 fn spend_check(ctx: &Ctx, dir: &Path) -> Result<(Vec<sv::FlaggedRun>, bool), String> {
-    let o = hexa(ctx, dir, &["spend", "--check", "--json"], Duration::from_secs(60));
+    let o = hexa(
+        ctx,
+        dir,
+        &["spend", "--check", "--json"],
+        Duration::from_secs(60),
+    );
     let report = o
         .text
         .lines()
@@ -1371,12 +1389,24 @@ fn spend_check(ctx: &Ctx, dir: &Path) -> Result<(Vec<sv::FlaggedRun>, bool), Str
         .ok_or("hexa spend --check: flagged is not a list")?
         .iter()
         .map(|f| sv::FlaggedRun {
-            run_id: f.get("run_id").and_then(Value::as_str).unwrap_or("?").to_string(),
-            source: f.get("source").and_then(Value::as_str).unwrap_or("").to_string(),
+            run_id: f
+                .get("run_id")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_string(),
+            source: f
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
             flags: f
                 .get("flags")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default(),
         })
         .collect();
@@ -1485,7 +1515,7 @@ fn on_branch(
     Ok(said)
 }
 
-fn insert_built_line(text: &str, line: &str) -> String {
+pub(crate) fn insert_built_line(text: &str, line: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut put = false;
     let mut in_header = false;
@@ -1532,6 +1562,103 @@ fn require(o: Out, what: &str) -> anyhow::Result<()> {
                 .join(" / ")
         )
     }
+}
+
+/// The worktree step (ADR-2612031730 §3, §4): `hexa dev worktree cleanup
+/// --force` removes what loses nothing, and each `Ask` worktree becomes one
+/// `hexa ask`, once per branch and head. The questions are filed even when a
+/// removal failed; the step then fails, saying which.
+fn prune_worktrees(ctx: &Ctx, deadline: Duration) -> anyhow::Result<String> {
+    use hexa_core::ports::ask::AskEvent;
+    use hexa_core::ports::worktree_staleness as ws;
+    let o = hexa(
+        ctx,
+        &ctx.root,
+        &["dev", "worktree", "cleanup", "--force", "--json"],
+        deadline,
+    );
+    let list: Vec<Value> = o
+        .text
+        .lines()
+        .rev()
+        .find(|l| l.trim_start().starts_with('['))
+        .and_then(|l| serde_json::from_str(l).ok())
+        .ok_or_else(|| {
+            anyhow::anyhow!("hexa dev worktree cleanup gave no list: {}", o.text.trim())
+        })?;
+    let mut said: Vec<String> = Vec::new();
+    for w in &list {
+        if let Some(done) = w["outcome"]
+            .as_str()
+            .filter(|d| d.starts_with("removed") || *d == "pruned")
+        {
+            said.push(format!(
+                "{} {}: {done} ({})",
+                w["class"].as_str().unwrap_or("?"),
+                w["path"].as_str().unwrap_or("?"),
+                w["why"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    // The ask record, as `hexa ask` keeps it: what was asked before, answered or not.
+    let record = ctx.root.join(".hexa/asks.jsonl");
+    let events: Vec<AskEvent> = match std::fs::read_to_string(&record) {
+        Ok(text) => text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                serde_json::from_str(l)
+                    .map_err(|e| anyhow::anyhow!("{}: not an ask record: {e}", record.display()))
+            })
+            .collect::<anyhow::Result<_>>()?,
+        Err(_) => Vec::new(),
+    };
+    for w in list.iter().filter(|w| w["class"] == "Ask") {
+        let (Some(branch), Some(head)) = (w["branch"].as_str(), w["head"].as_str()) else {
+            continue;
+        };
+        if ws::asked_at(&events, branch, head) {
+            continue;
+        }
+        let ahead = u32::try_from(w["ahead_of_main"].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
+        let q = ws::question(branch, ahead, w["idle_days"].as_i64().unwrap_or(0), head);
+        let mut args: Vec<String> = vec![
+            "ask".into(),
+            "add".into(),
+            q.id.clone(),
+            "--question".into(),
+            q.question.clone(),
+        ];
+        for opt in &q.options {
+            args.push("--option".into());
+            args.push(format!("{}={}", opt.label, opt.command));
+        }
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        require(hexa(ctx, &ctx.root, &argv, deadline), "hexa ask add")?;
+        said.push(format!("asked {}", q.id));
+    }
+    if !o.ok {
+        let failed: Vec<String> = list
+            .iter()
+            .filter_map(|w| {
+                w["outcome"]
+                    .as_str()
+                    .filter(|d| d.starts_with("not "))
+                    .map(|d| format!("{}: {d}", w["path"].as_str().unwrap_or("?")))
+            })
+            .collect();
+        let done = if said.is_empty() {
+            String::new()
+        } else {
+            format!(" (done: {})", said.join("; "))
+        };
+        anyhow::bail!("hexa dev worktree cleanup: {}{done}", failed.join("; "));
+    }
+    Ok(if said.is_empty() {
+        "no worktree to remove, prune or ask about".into()
+    } else {
+        said.join("; ")
+    })
 }
 
 fn act(
@@ -1632,7 +1759,12 @@ fn act(
             &format!("supervise({adr}): accept it on the owner's delegation"),
             |wt| {
                 require(
-                    hexa(ctx, wt, &["adr", "accept", adr, "-r", reason, "--by", SUPERVISOR_NAME], deadline),
+                    hexa(
+                        ctx,
+                        wt,
+                        &["adr", "accept", adr, "-r", reason, "--by", SUPERVISOR_NAME],
+                        deadline,
+                    ),
                     "hexa adr accept",
                 )
             },
@@ -1734,7 +1866,7 @@ fn act(
             let _ = readings;
             Ok(format!("deleted {branch} (was {head}); restore with `git push {} {head}:refs/heads/{branch}`", ctx.rn()))
         }
-        sv::Action::PruneWorktrees => anyhow::bail!("pruning worktrees is not built yet (ADR-2612031730)"),
+        sv::Action::PruneWorktrees => prune_worktrees(ctx, deadline),
         // `hexa spec tests` writes the tests, proves each fails, commits the red
         // and seals; a refusal from it commits nothing (ADR-2612031508 §3).
         sv::Action::SealSpec { adr, krate } => on_branch(
@@ -1801,6 +1933,8 @@ struct PassReport {
     project: String,
     /// Agent and record items this pass did not act on, and why.
     skipped: Vec<Acted>,
+    /// The fixed steps every pass takes after its items (`pass_steps`), and how each went.
+    steps: Vec<Acted>,
     /// How runs are given managed mode's settings, when it is on (§10).
     #[serde(skip_serializing_if = "Option::is_none")]
     managed: Option<Value>,
@@ -1838,7 +1972,11 @@ fn context_for(project: Option<&Path>, multi: bool) -> anyhow::Result<Ctx> {
     let rn = remote.clone().unwrap_or_else(|| "origin".into());
     let default_branch = git(
         &root,
-        &["symbolic-ref", "--short", &format!("refs/remotes/{rn}/HEAD")],
+        &[
+            "symbolic-ref",
+            "--short",
+            &format!("refs/remotes/{rn}/HEAD"),
+        ],
     )
     .text
     .trim()
@@ -2194,6 +2332,38 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
             }
         }
     }
+    // The pass's own probe goes first: it is the pass's scratch, not a worktree
+    // the steps below should see.
+    drop(_probe_gone);
+    // The fixed steps of every pass, after its items (ADR-2612031730 §3, §4).
+    if !dry_run {
+        for step in sv::pass_steps(&ctx.cfg) {
+            if STOP.load(Ordering::Relaxed) {
+                break;
+            }
+            let deadline = Duration::from_secs(ctx.cfg.run_deadline_secs);
+            let (key, done) = match step {
+                sv::Action::PruneWorktrees => ("worktrees:prune", prune_worktrees(ctx, deadline)),
+                other => {
+                    rep.errors
+                        .push(format!("a pass step this build cannot take: {other:?}"));
+                    continue;
+                }
+            };
+            rep.steps.push(match done {
+                Ok(detail) => Acted {
+                    key: key.into(),
+                    ok: true,
+                    detail,
+                },
+                Err(e) => Acted {
+                    key: key.into(),
+                    ok: false,
+                    detail: format!("{e:#}"),
+                },
+            });
+        }
+    }
     // Each new thing the person must do, said once; a key that is gone may be said again later.
     let fresh: Vec<String> = sv::news(&items, &state.history)
         .iter()
@@ -2240,7 +2410,7 @@ fn pass(ctx: &Ctx, trigger: &str, dry_run: bool) -> anyhow::Result<PassReport> {
             &ctx.state_dir,
             &json!({
                 "at": chrono::Utc::now().to_rfc3339(), "pass": rep.pass, "trigger": rep.trigger,
-                "project": rep.project, "items": rep.items, "actions": rep.acted, "skipped": rep.skipped,
+                "project": rep.project, "items": rep.items, "actions": rep.acted, "skipped": rep.skipped, "steps": rep.steps,
                 "errors": rep.errors, "spent_today_usd": rep.spent_today_usd,
                 "flagged_runs": readings.flagged_runs, "budget_alert": readings.budget_alert,
             }),
@@ -2266,7 +2436,7 @@ fn print_report(r: &PassReport) {
         r.budget_usd_per_day
             .map_or("—".into(), |b| format!("{b:.2}"))
     );
-    for a in &r.acted {
+    for a in r.acted.iter().chain(&r.steps) {
         let mark = if a.ok {
             "\u{2713}".green()
         } else {
@@ -2337,7 +2507,11 @@ fn install_signals() -> i32 {
     let piped = unsafe {
         libc::pipe(fds.as_mut_ptr()) == 0
             && fds.iter().all(|&fd| {
-                libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK) == 0
+                libc::fcntl(
+                    fd,
+                    libc::F_SETFL,
+                    libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
+                ) == 0
                     && libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) == 0
             })
     };

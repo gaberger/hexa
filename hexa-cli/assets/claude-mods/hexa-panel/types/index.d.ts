@@ -38,7 +38,19 @@ export type Worktree = {
   behind: number | null
   dirty: number | null
   isMain: boolean
+  /** The class `hexa dev worktree cleanup --json` gives it (ADR-2612031730 §5); absent when cleanup gave nothing. */
+  class?: WorktreeClass | null
+  /** Why cleanup classes it so. */
+  why?: string
 }
+
+export type WorktreeClass = 'Remove' | 'Prune' | 'Ask' | 'Keep'
+
+/** One entry of `hexa dev worktree cleanup --json`. */
+export type CleanupEntry = { path: string; branch: string | null; class: WorktreeClass; why: string }
+
+/** A worktree cleanup removed (or pruned), shown as removed for a while, never as present. */
+export type RemovedWorktree = CleanupEntry & { at: number }
 
 export type Board = {
   percent: number
@@ -91,6 +103,10 @@ export type Snapshot = {
   loopIsPrevious: boolean
   otherLoops: Loop[]
   worktrees: Worktree[]
+  /** Whether `hexa dev worktree cleanup --json` answered: without it no worktree has a class. */
+  cleanupKnown?: boolean
+  /** Worktrees cleanup removed lately (ADR-2612031730 §5). */
+  removed?: RemovedWorktree[]
   board: Board | null
   next: { text: string; command: string } | null
   pending: Pending[]
@@ -112,6 +128,8 @@ export type Snapshot = {
   release?: Release | null
   /** With no release open: how many unbuilt ADRs are in no release (null: release status gave nothing). */
   unscheduled?: number | null
+  /** With no release open: the version to start and the ADRs it could hold (ADR-2612041155 §2). */
+  startable?: { latestTag: string | null; nextVersion: string; adrs: { adr: string; title: string }[] } | null
 }
 
 /** One ADR in a release, open or not. */
@@ -124,6 +142,8 @@ export interface ReleaseItem {
   command: string
   /** The release it was deferred to (deferred items only). */
   to?: string | null
+  /** Its counts, from release status (open items, ADR-2612041155 §8). */
+  progress?: { scenarios: number; tested: number; builtDone: number; builtTotal: number }
 }
 
 /** Where the open release stands. */
@@ -158,7 +178,16 @@ export interface Ask {
   id: string
   question: string
   options: AskOption[]
+  /** The ADR the ask is about, when it names one: it sits in that ADR's lane (ADR-2612041155 §3). */
+  adr?: string
 }
+
+/** An ask the person answered from the pane: it stays in its lane for ten minutes (ADR-2612041155 §6). */
+export type Answered = { id: string; adr: string | null; question: string; choice: string; at: number }
+
+/** What a press of one row's button did, shown on that row (ADR-2612041155 §5).
+ *  `refused` stays while the state it was refused in (`fingerprint`) holds. */
+export type RowOutcome = { cmd: string; state: 'running' | 'ok' | 'refused'; text: string; fingerprint: string; at: number }
 
 export type HexaVersion = { version: string; commit: string | null; dirty: boolean }
 
@@ -174,6 +203,8 @@ export type Supervisor = {
   budgetAlert: boolean
   forYou: { adr: string; why: string; next: string }[]
   waiting: number
+  /** What the last pass's worktree cleanup removed, with its class and why. */
+  removed?: CleanupEntry[]
 }
 
 export type CiRun = { name: string; status: string; conclusion: string; url: string; failed: string[]; running: string[] }
@@ -236,8 +267,8 @@ export type TreeReport = {
   findings: TreeFinding[]
 }
 
-/** The tabs, in their order and keyboard keys 1-6 (ADR-2612040806 §5). */
-export type Tab = 'overview' | 'work' | 'run' | 'inbox' | 'features' | 'finish'
+/** The tabs, in their order and keyboard keys 1-4 (ADR-2612041155 §7). `overview` is labelled Road. */
+export type Tab = 'overview' | 'work' | 'run' | 'inbox'
 
 export type FeatureFilter = 'open' | 'all' | 'proposed' | 'accepted' | 'completed'
 
@@ -252,8 +283,8 @@ export type Detail = {
   body: string
   canAccept: boolean
   rationale: string
-  /** Where the accept box is: taking a reason, asking to confirm, or recording. */
-  step: 'reason' | 'confirm' | 'running'
+  /** Where the accept box is: taking a reason, or recording (one press: no Confirm, ADR-2612041155 §5). */
+  step: 'reason' | 'running'
   /** What the box says back: a missing reason, or why hexa refused. */
   message: string | null
   /** The body is Markdown (an ADR, or a spec built from its record), not plain text. */
@@ -270,8 +301,6 @@ export type View = {
   tab: Tab
   showDone: boolean
   showPaths: boolean
-  /** Each section's one-line description, shown on request (?). */
-  showHelp?: boolean
   featureFilter: FeatureFilter
   featurePage: number
   detail: Detail | null
@@ -282,6 +311,8 @@ export type View = {
   confirm: Confirm | null
   /** The Supervisor section lists every item that needs the person, not the first six. */
   svAll?: boolean
+  /** Lanes the person folded (true) or unfolded (false) on Road; absent, the default holds. */
+  folds?: Record<string, boolean>
 }
 
 /** One verb hexa has, from `hexa --help` and `hexa describe`. */
@@ -290,7 +321,7 @@ export type Verb = { verb: string; does: string; usage: string; writes: boolean 
 /** How much running a command changes. */
 export type Risk = { level: 'read' | 'local' | 'git' | 'outward' | 'blocked'; why: string; confirm: boolean }
 
-export type Confirm = { argv: string[]; risk: Risk; dryRun: boolean; /** Confirmed, it goes to Claude in the chat, not to the Run tab. */ inClaude?: boolean }
+export type Confirm = { argv: string[]; risk: Risk; dryRun: boolean; /** Confirmed, it goes to Claude in the chat, not to the Run tab. */ inClaude?: boolean; /** The row whose button asked: the Confirm sits there, not on the Run tab. */ at?: string }
 
 export type RunRecord = { cmd: string; code: number | null; at: number; secs: number }
 
@@ -304,6 +335,8 @@ export type Runner = {
   history: RunRecord[]
   /** Commands hexa refused, with the state they were refused in. */
   refusals: Refusal[]
+  /** The row whose button started the run, if one did: its result shows there. */
+  row?: string
 }
 
 /** hexa's refusal of a command, and the state of the work when it said so. */
@@ -314,6 +347,8 @@ export type Note = {
   at: number
   kind: 'approval' | 'done' | 'info' | 'warn'
   text: string
+  /** Something that happened (a commit, an accept, an answer, a finished run): the activity strip shows it. */
+  outcome?: boolean
 }
 
 declare module 'claude-code' {
@@ -325,6 +360,8 @@ declare module 'claude-code' {
       runner: Shaped<Runner>
       catalog: Shaped<Verb[]>
       releaseUi: Shaped<ReleaseUi>
+      outcomes: Shaped<Record<string, RowOutcome>>
+      answers: Shaped<Answered[]>
     }
   }
 }
