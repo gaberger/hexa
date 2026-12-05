@@ -133,7 +133,7 @@ export function parseStatus(s: J, session: string) {
     ageSecs: num(a.age_secs),
     inWorktree: a.in_worktree === true,
   }))
-  const next = s?.next?.text ? { text: str(s.next.text), command: str(s.next.command) } : null
+  const next = s?.next?.text ? { text: str(s.next.text), command: str(s.next.command), ...(typeof s.next.kind === 'string' ? { kind: s.next.kind } : {}) } : null
   return { project: str(s?.project), git, loop, loopIsPrevious, otherLoops, runs, tasks, subagents, next }
 }
 
@@ -586,7 +586,7 @@ export function parseSupervisor(j: J): Supervisor | null {
     budgetAlert: last?.budget_alert === true,
     forYou: items
       .filter(i => i.class === 'person')
-      .map(i => ({ adr: str(i.adr), why: str(i.why), next: str(i.action?.command ?? '') })),
+      .map(i => ({ adr: str(i.adr), why: str(i.why), next: str(i.action?.command ?? ''), kind: str(i.action?.kind) })),
     waiting: items.filter(i => i.class === 'waiting').length,
     removed: (Array.isArray(last?.actions) ? last.actions : []).flatMap((a: J) => parseCleanup(a?.removed) ?? []),
   }
@@ -1443,6 +1443,21 @@ export function fingerprint(s: Snapshot | null): string {
   ])
 }
 
+/** What hexa finish says stands between the work and main: files not committed, branches not landed. */
+export function notOnMain(s: Pick<Snapshot, 'finish'>): FinishItem[] {
+  return s.finish.filter(f => f.kind === 'uncommitted' || f.kind === 'unlanded')
+}
+
+/** The command that finishes a checklist step: a close-out step is closed by `hexa loop stage done`, never ticked. */
+export function doneArgv(c: { n: number; closeout?: string }): string[] {
+  return c.closeout === 'close' ? ['hexa', 'loop', 'stage', 'done'] : ['hexa', 'loop', 'task', 'done', String(c.n)]
+}
+
+/** The label of the button that finishes a step. */
+function doneLabel(c: { title: string; closeout?: string }, adr: string): string {
+  return c.closeout === 'close' ? `Close ${adr} (hexa loop stage done: runs the gate, sets it Completed)` : `mark "${c.title}" done`
+}
+
 /** The line of a failed run's output that says why: hexa's error, else its first line. */
 export function refusalReason(lines: readonly string[]): string {
   const said = lines.map(l => l.trim()).filter(Boolean)
@@ -1456,14 +1471,21 @@ export function refusalReason(lines: readonly string[]): string {
  * of the same command in the same state.
  */
 export function blockedReason(argv: readonly string[], s: Snapshot | null, refusals: readonly Refusal[], now: number): string | null {
-  const full = argv[0] === 'hexa' ? [...argv] : ['hexa', ...argv]
-  const cmd = joinArgs(full)
+  const cmd = joinArgs(asCommand(argv))
   if (s?.loop && !s.loopIsPrevious && cmd === 'hexa loop stage done') {
     // The close-out steps are what `stage done` itself carries out: they never block it.
     const open = s.loop.checklist.filter(c => c.status !== 'done' && !c.closeout)
     if (open.length)
       return `${open.length} checklist step${open.length === 1 ? ' is' : 's are'} not done (first: ${open[0]?.title})`
   }
+  // hexa's own rules for closing (loop_cmd.rs, finish::not_on_main): everything on main first.
+  const offMain = s ? notOnMain(s) : []
+  if (s && cmd === 'hexa loop stage done' && offMain.length) return `the work is not all on main yet: ${offMain[0]!.what}`
+  const tick = /^hexa loop task done (\d+)$/.exec(cmd)
+  const step = tick && s?.loop ? s.loop.checklist.find(c => c.n === Number(tick[1])) : undefined
+  if (step?.closeout === 'close' && s?.work?.status !== 'completed')
+    return `"${step.title}" is closed by hexa loop stage done, which checks that everything is on main, runs the gate and sets ${s?.loop?.adr} Completed`
+  if (step?.closeout === 'land' && offMain.length) return `"${step.title}" is done once the work is all on main: ${offMain[0]!.what}`
   const fp = fingerprint(s)
   const r = refusals.find(x => x.cmd === cmd && x.fingerprint === fp)
   if (r) return `hexa refused it ${ago(Math.max(0, Math.floor((now - r.at) / 1000)))} ago and nothing has changed since: ${r.why}`
@@ -1612,6 +1634,8 @@ export function risk(argvIn: readonly string[], verbs: readonly Verb[] = []): Ri
     if (argvIn[1] === 'push') return { level: 'outward', why: 'pushes your commits to the remote: others will see them', confirm: true }
     return { level: 'git', why: `git ${argvIn[1] ?? ''} changes this checkout`.trim(), confirm: false }
   }
+  if (argvIn[0] !== 'hexa' && (NOT_HEXA.has(argvIn[0] ?? '') || (argvIn[0] ?? '').includes('/')))
+    return { level: 'local', why: `runs ${argvIn[0]} in this checkout, as hexa named it`, confirm: false }
   const argv = argvIn[0] === 'hexa' ? argvIn.slice(1) : [...argvIn]
   const v1 = argv[0] ?? ''
   const v2 = argv.slice(0, 2).join(' ')
@@ -1635,6 +1659,9 @@ export function risk(argvIn: readonly string[], verbs: readonly Verb[] = []): Ri
     return { level: 'outward', why: `drops ${argv[3] ?? 'that branch'} and its commits that are not on main, here and on the remote main tracks; it prints the commit, so it can be restored. Use it on a superseded branch`, confirm: true }
   if (argv.slice(0, 3).join(' ') === 'dev worktree remove')
     return { level: 'git', why: `removes the worktree on ${argv[3] ?? 'that branch'} and its branch; hexa refuses, removing nothing, if it holds uncommitted files or commits not on main`, confirm: false }
+  // Discarding: what these drop is not kept anywhere (ADR-2612041155 §5).
+  if (v2 === 'loop clear') return { level: 'local', why: "drops this session's loop record: its gate and checklist", confirm: true }
+  if (argv.slice(0, 3).join(' ') === 'plan drafts clear') return { level: 'local', why: 'deletes every draft workplan: notes someone wrote', confirm: true }
   const git = GIT[v2] ?? GIT[v1]
   if (git) return { level: 'git', why: git, confirm: false }
   // The two-word verb decides before the one-word one: `loop` reads, `loop resume` writes.
@@ -1673,6 +1700,8 @@ export function toLines(text: string): string[] {
 export function suggestedCommands(lines: readonly string[], ran = ''): string[] {
   const out: string[] = []
   for (const line of lines) {
+    // A step that waits on something else first is not offered now.
+    if (/^\s*(?:[-*]\s*)?(finish it, then|when it arrives)\b/i.test(line)) continue
     const m = line.match(/(?:^|[\s:→>`(])(hexa\s+[a-z][\w-]*(?:\s+[^`]*)?)/)
     if (!m) continue
     const cmd = (m[1] ?? '').replace(/[`).,;]+\s*$/, '').replace(/\s+/g, ' ').trim()
@@ -1688,13 +1717,51 @@ let stopped = false
 /** Asks first when the command changes anything; runs at once when it only reads. */
 /** What to do about one item the supervisor says needs the person: run its
  * command where it is a complete hexa command, else hand it to Claude. */
-export function svAction(x: { adr: string; why: string; next: string }): { kind: 'run'; argv: string[] } | { kind: 'ask'; text: string } {
-  const next = x.next.trim()
+export type SvAction =
+  | { kind: 'run'; argv: string[] }
+  | { kind: 'ask'; text: string }
+  | { kind: 'accept'; target: NonNullable<ReturnType<typeof acceptTarget>> }
+
+/**
+ * What to do about one item the supervisor says needs the person. An
+ * acceptance is the person's own (the pane's Accept, never Claude). `hexa loop
+ * stage done` closes the loop it runs in: offered only in that ADR's own loop.
+ * A shell comment the supervisor appends (`# under ADR-x`) is never part of the command.
+ */
+export function svAction(x: { adr: string; why: string; next: string }, loopAdr: string | null = null): SvAction {
+  const next = x.next.replace(/\s+#.*$/, '').trim()
+  const acc = acceptTarget(next)
+  if (acc) return { kind: 'accept', target: acc }
+  if (/^hexa loop stage done\b/.test(next) && x.adr && loopAdr !== x.adr)
+    return {
+      kind: 'ask',
+      text: `The hexa supervisor says ${x.adr} needs me: ${plainWhy(x.why)}. Its next step is hexa loop stage done, in ${x.adr}'s own loop (its worktree), not this one. Do that step there, or tell me what you need from me.`,
+    }
   if (/^hexa\s/.test(next) && !/[<>]/.test(next)) return { kind: 'run', argv: splitArgs(next) }
   return {
     kind: 'ask',
-    text: `The hexa supervisor says ${x.adr} needs me: ${x.why}.${next ? ` Its next step: ${next}.` : ''} Do that step for me, or tell me what you need from me.`,
+    text: `The hexa supervisor says ${x.adr} needs me: ${plainWhy(x.why)}.${next ? ` Its next step: ${next}.` : ''} Do that step for me, or tell me what you need from me.`,
   }
+}
+
+/** A supervisor reason as a person reads it: `run run-2026… (harden)` is "a harden run". */
+export function plainWhy(why: string): string {
+  return why.replace(/\brun run-[\w-]+ \(([^)]+)\)/g, 'a $1 run')
+}
+
+/** Programs a next step may name that are not hexa verbs: never run as `hexa <it>`. */
+const NOT_HEXA = new Set(['git', 'cargo', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno', 'node', 'go', 'make', 'just', 'bash', 'sh', 'python', 'python3', 'pytest', 'uv', 'gh', 'claude', 'docker'])
+
+/**
+ * A command as the pane runs it. What the person types in the Run tab is a
+ * hexa verb (`typed`); a command from hexa's output is run as written, so a
+ * red gate `cargo test` never becomes `hexa cargo test`.
+ */
+export function asCommand(argv: readonly string[], typed = false): string[] {
+  const a0 = argv[0] ?? ''
+  if (a0 === 'hexa' || a0 === 'git') return [...argv]
+  if (!typed && (NOT_HEXA.has(a0) || a0.includes('/'))) return [...argv]
+  return ['hexa', ...argv]
 }
 
 /** Whether a command still holds a placeholder for someone to fill in, such as
@@ -1762,11 +1829,59 @@ async function setOutcome($: J, row: string, o: Omit<RowOutcome, 'at' | 'fingerp
 }
 
 /** The person answers an ask: hexa records it, and Claude is told, to carry it out. */
-async function answerAsk($: J, a: Ask, o: AskOption) {
-  // An acceptance is the person's alone and never goes through Claude: the
-  // answer opens the spec or ADR where the panel's own Accept is, to read
-  // and confirm. The ask stays open until the acceptance is recorded.
+/**
+ * Whether what an acceptance answer names still waits on the person: a spec
+ * with no acceptance (or one changed since), an ADR still Proposed, here or in
+ * the worktree that holds it. With `root`, where it is when not this checkout.
+ */
+async function stillWaits($: J, s: Snapshot, acc: { kind: 'spec' | 'adr'; id: string }): Promise<{ waits: boolean; root?: string }> {
+  if (s.pending.some(p => p.kind === acc.kind && p.id === acc.id)) return { waits: true }
+  if (acc.kind === 'spec') {
+    try {
+      const j = JSON.parse(await $.fs.read(`${s.project}/docs/specs/${acc.id}.json`))
+      return { waits: !!j && !j.accepted }
+    } catch {
+      return { waits: false }
+    }
+  }
+  const hit = await findAdr($, s, acc.id)
+  if (!hit) return { waits: false }
+  const body = await $.fs.read(hit.path).catch(() => '')
+  return { waits: /^\*\*Status:\*\*\s*Proposed/im.test(body), ...(hit.root !== s.project ? { root: hit.root } : {}) }
+}
+
+/** An answer whose label asks to read first ("Open it to accept"): it opens the document, it does not accept. */
+const OPENS = /^(open|read|show|review)\b/i
+
+async function answerAsk($: J, a: Ask, o: AskOption, row?: string) {
+  // An acceptance is the person's alone and never goes through Claude. Pressed,
+  // it is recorded at once with the default reason, as the person, like every
+  // Accept in the pane (ADR-2612041155 §5), and then the ask is answered. An
+  // answer that says to open or read it opens the document instead, and an
+  // edit to a sealed test always opens: it is confirmed against its diff.
   const acc = acceptTarget(o.command)
+  const s0 = acc ? await read($, snapshot) : null
+  const direct = acc && acc.kind !== 'amend' && !OPENS.test(o.label.trim()) && s0 ? await stillWaits($, s0, { kind: acc.kind, id: acc.id }) : null
+  if (acc && acc.kind !== 'amend' && direct?.waits && row) {
+    if (!s0?.person) {
+      await setOutcome($, row, { cmd: '', state: 'refused', text: NO_PERSON })
+      return
+    }
+    await setOutcome($, row, { cmd: '', state: 'running', text: '' })
+    const r = await recordAcceptance($, { kind: acc.kind, id: acc.id, ...(direct.root ? { root: direct.root } : {}) }, acc.kind === 'adr' ? REASONS[0] : '')
+    if (!r.ok) {
+      // Refused: the ask stays open, with hexa's reason on the row that was pressed.
+      await setOutcome($, row, { cmd: '', state: 'refused', text: r.text })
+      return
+    }
+    await setOutcome($, row, { cmd: '', state: 'ok', text: r.text })
+    await update($, outcomes, m => ({ ...m, [`acc-${acc.kind}-${acc.id}`]: m[row]! }))
+    await run($, ['hexa', 'ask', 'answer', a.id, o.label], undefined, 8_000)
+    await update($, snapshot, x => (x ? { ...x, asks: (x.asks ?? []).filter(y => y.id !== a.id) } : x))
+    await answered($, a, o)
+    await refresh($)
+    return
+  }
   if (acc) {
     await (acc.kind === 'spec' ? openSpec($, acc.id) : acc.kind === 'amend' ? openAmend($, acc.id, acc.file ?? '') : openAdr($, acc.id))
     // Accepted since the question was put: there is nothing to accept, so say so
@@ -1826,9 +1941,9 @@ async function askClaude($: J, argv: string[]) {
  * (`row`); the tab never changes (ADR-2612041155 §5). Only an outward-facing
  * or discarding command asks to confirm, on that row.
  */
-async function requestRun($: J, argv: string[], inClaude = false, row?: string) {
+async function requestRun($: J, argv: string[], inClaude = false, row?: string, typed = false) {
   const cat = await read($, catalog)
-  const full = argv[0] === 'hexa' || argv[0] === 'git' ? argv : ['hexa', ...argv]
+  const full = asCommand(argv, typed)
   const blocked = blockedReason(full, await read($, snapshot), (await read($, runner)).refusals ?? [], await $.clock.now())
   const r = blocked ? { level: 'blocked' as const, why: blocked, confirm: false } : risk(full, cat)
   if (r.level === 'blocked' || r.confirm) {
@@ -1836,7 +1951,12 @@ async function requestRun($: J, argv: string[], inClaude = false, row?: string) 
     await setView($, { confirm: { argv: full, risk: r, dryRun: !!desc?.dryRun && !full.includes('--dry-run'), inClaude, ...(row ? { at: row } : {}) } })
     return
   }
-  if (inClaude) return askClaude($, full)
+  if (inClaude) {
+    await askClaude($, full)
+    // The row says where its command went: Claude runs it in the chat.
+    if (row && !hasPlaceholder(full)) await setOutcome($, row, { cmd: joinArgs(full), state: 'ok', text: 'sent to Claude' })
+    return
+  }
   await startRun($, full, row)
 }
 
@@ -2111,7 +2231,7 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
                 action: {
                   kind: 'ask',
                   label: 'Ask Claude to write them',
-                  text: `${w.adr} has ${w.pending} scenarios with no test. Write them by hand in a new test file from the accepted scenarios only, commit them red with \`hexa do gate --expect-red\`, bind them with \`hexa spec red\`, and seal with \`hexa spec seal\`. Do not regenerate the sealed file.`,
+                  text: `${w.adr} has ${w.pending} scenarios with no test. Write them by hand in a new test file from the accepted scenarios only, commit them red with \`hexa do gate --expect-red --files <the new test file> -e '${s.loop?.gate && s.loop.gate !== 'none' ? s.loop.gate : '<the gate>'}' -m '<message>'\`, bind each scenario to its test with \`hexa spec red ${w.adr} <that red commit> --test S<n>=<file>::<test>\`, and seal with \`hexa spec seal ${w.adr}\`. Do not regenerate the sealed file.`,
                 },
               }
             : (() => {
@@ -2143,9 +2263,11 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
         done: w.status === 'completed',
         now: {
           text: 'Harden it, land it on main, and close the ADR.',
-          why: 'Work counts when it is on main and the ADR records it as built.',
+          why: 'Work counts when it is on main and the ADR records it as built. hexa loop stage done checks that everything is on main, runs the gate and sets the ADR Completed.',
           who: 'agent',
-          action: { kind: 'tab', label: 'See what is open', tab: 'work' },
+          action: /^hexa loop stage done\b/.test(s.next?.command ?? '')
+            ? { kind: 'run', label: 'Close it: hexa loop stage done', argv: ['hexa', 'loop', 'stage', 'done'] }
+            : { kind: 'tab', label: 'See what is open', tab: 'work' },
         },
       },
     ]
@@ -2213,7 +2335,15 @@ export function guide(s: Snapshot, blocked: string | null = null): Guide {
             action: null,
           }
       return { title: guideTitle(s), steps, blockers: bs.map(safeBlocker), now: { ...now!, action: safeAction(now!.action) } }
-    } else if (s.next?.command && !sealedNext)
+    } else if (s.next?.command && !sealedNext && s.next.kind === 'record-gate')
+      // hexa can only guess the test command: the gate is chosen from the project, never run as written.
+      now = {
+        text: plainNext(s.next.text),
+        why: 'A gate is the command that proves this change; hexa cannot know it, so it is chosen, not run as hexa wrote it.',
+        who: 'agent',
+        action: { kind: 'ask', label: 'Ask Claude to record the gate', text: `hexa says to record a gate (it suggests \`${s.next.command}\`). Work out the test command that proves this change in this project, record it with hexa loop gate, and tell me which command you chose.`, cmd: s.next.command },
+      }
+    else if (s.next?.command && !sealedNext)
       now = { text: plainNext(s.next.text), why: 'hexa status picks this as the next step.', who: 'agent', action: cmdAction('run', 'Run it', s.next.command) }
     else
       now = {
@@ -2256,7 +2386,7 @@ export function worktreeNote(w: Worktree, base: string): { text: string; tone: '
 
 /** What each drift hexa adr board reports means, for the person. */
 const DRIFT: Record<string, string> = {
-  'status-behind-evidence': 'work is built from it, but its status has not caught up: if it is still Proposed, it needs your acceptance; if every part is built, hexa adr complete closes it',
+  'status-behind-evidence': 'work is built from it, but its status has not caught up: if it is still Proposed, it needs your acceptance; if every part is built, close it from its loop with hexa loop stage done',
 }
 
 /**
@@ -2696,30 +2826,72 @@ export const register: Register = on => {
       )
     }
 
-    const askRow = (a: Ask) => (
-      <Box key={`ask-${a.id}`} flexDirection="column">
-        <Text color="permission" wrap="wrap">{`◆ ${a.question}`}</Text>
-        <Box flexDirection="row" gap={1} flexWrap="wrap">
-          {a.options.map((o, j) => (
-            <Button key={`ask-${a.id}-${j}`} label={o.label} variant={j === 0 ? 'primary' : 'secondary'} onPress={() => answerAsk($, a, o)} />
-          ))}
-        </Box>
-      </Box>
-    )
-
-    const svRow = (k: string, x: { adr: string; why: string; next: string }) => {
-      const act = svAction(x)
+    // An ask, with a button per answer; a pressed answer's result shows on the ask (ADR-2612041155 §5).
+    const askRow = (a: Ask) => {
+      const keys = a.options.map((_, j) => `ask-${a.id}-${j}`)
+      const busy = keys.find(k => rowRunning(k))
+      const said = keys.map(k => outs[k]).find(oc => oc && oc.state === 'refused' && nowMs - oc.at < RECENT_MS)
       return (
-        <Box key={k} flexDirection="column">
-          <Text color="permission" wrap="truncate-end">{`◆ ${x.why}`}</Text>
-          {act.kind === 'run' ? (
-            <RunAction k={k} label="do it" plain argv={act.argv} inClaude />
+        <Box key={`ask-${a.id}`} flexDirection="column">
+          <Text color="permission" wrap="wrap">{`◆ ${a.question}`}</Text>
+          {busy ? (
+            <Text color="suggestion">◌ running… accepting</Text>
           ) : (
-            <Button key={k} label="Ask Claude" plain onPress={() => askClaudeText($, act.text)} />
+            <Box flexDirection="row" gap={1} flexWrap="wrap">
+              {a.options.map((o, j) => (
+                <Button key={keys[j]} label={o.label} variant={j === 0 ? 'primary' : 'secondary'} onPress={() => answerAsk($, a, o, keys[j])} />
+              ))}
+            </Box>
           )}
+          {said && !busy && <Text color="error" wrap="wrap">{`✗ ${said.text}`}</Text>}
         </Box>
       )
     }
+
+    /** What to press for one supervisor item: the pane's Accept, a read run here, or a request to Claude named by its verb. */
+    const svButtons = (k: string, x: { adr: string; why: string; next: string; kind?: string }) => {
+      const act = svAction(x, l && !s.loopIsPrevious ? l.adr : null)
+      const next = x.next.replace(/\s+#.*$/, '').trim()
+      if (act.kind === 'accept') {
+        const t = act.target
+        if (t.kind === 'amend') return <Button key={`${k}-acc`} label="Review the edit" variant="primary" onPress={() => openAmend($, t.id, t.file ?? '')} />
+        return (
+          <Box flexDirection="row" gap={1}>
+            {/* One press with the default reason; recording an acceptance is the person's, never Claude's. */}
+            <Button key={`${k}-acc`} label={t.kind === 'spec' ? `Accept the spec of ${t.id}` : `Accept ${t.id}`} variant="primary" onPress={() => acceptNow($, { kind: t.kind, id: t.id, title: '', scenarios: null }, `acc-${t.kind}-${t.id}`)} />
+            <Button key={`${k}-read`} label="Read it first" plain dimColor onPress={() => (t.kind === 'spec' ? openSpec($, t.id) : openAdr($, t.id))} />
+          </Box>
+        )
+      }
+      if (act.kind === 'run') {
+        const here = risk(act.argv).level === 'read'
+        return (
+          <Box flexDirection="row" gap={1}>
+            <RunAction k={k} label={here ? joinArgs(act.argv) : `Ask Claude: ${joinArgs(act.argv).replace(/^hexa /, '')}`} plain argv={act.argv} inClaude={!here} />
+          </Box>
+        )
+      }
+      return (
+        <Box flexDirection="row" gap={1}>
+          <Button key={`sv-ask-${k}`} label="Ask Claude to do it" plain onPress={() => askClaudeText($, act.text)} />
+          {next ? <Text dimColor wrap="truncate-end">{`→ ${next}`}</Text> : null}
+        </Box>
+      )
+    }
+
+    /** A supervisor item: a report that only reads is information (·), anything else needs the person (◆). */
+    const svIsInfo = (x: { next: string; kind?: string }) => {
+      const a = svAction({ adr: '', why: '', next: x.next })
+      return x.kind === 'report' && a.kind === 'run' && risk(a.argv).level === 'read'
+    }
+    const svRow = (k: string, x: { adr: string; why: string; next: string; kind?: string }) => (
+      <Box key={k} flexDirection="column">
+        <Text color={svIsInfo(x) ? undefined : 'permission'} wrap="truncate-end">{`${svIsInfo(x) ? '·' : '◆'} ${plainWhy(x.why)}`}</Text>
+        {svButtons(k, x)}
+      </Box>
+    )
+    /** A row key from what the row is about, so a press's result never lands on another row. */
+    const svKey = (x: { adr: string; why: string }) => `sv-${x.adr || 'none'}-${x.why.replace(/[^\w]+/g, '-').slice(0, 60)}`
 
     // ── each ADR in the release on its own lane (ADR-2612041155 §3)
     const r = s.release ?? null
@@ -2790,7 +2962,7 @@ export const register: Register = on => {
               </Text>
             ))}
           </Text>
-          {doing && !s.loopIsPrevious && <RunAction k={`task-done-${doing.n}`} label={`mark "${doing.title}" done`} plain dimColor argv={['hexa', 'loop', 'task', 'done', String(doing.n)]} />}
+          {doing && !s.loopIsPrevious && <RunAction k={`task-done-${doing.n}`} label={doneLabel(doing, lp.adr)} plain dimColor argv={doneArgv(doing)} />}
           {s.loopIsPrevious && <RunAction k="resume" label="Resume it in this session" argv={['hexa', 'loop', 'resume']} />}
         </Box>
       )
@@ -2816,6 +2988,9 @@ export const register: Register = on => {
       const c = cell(o.missing, 10)
       const badge = x.waiting ? '  ◆ you' : `  ${Math.round(c.frac * 100)}%`
       const runnableCmd = !!o.command && runnable(o.command) && /^(hexa|git)\s/.test(o.command) && !/`/.test(o.command)
+      const laneAcc = acceptTarget(o.command)
+      // hexa has no `adr show`: reading an ADR is the pane's own.
+      const laneShow = /^hexa adr show (ADR-\S+)/.exec(o.command)?.[1] ?? null
       const recent = taken.filter(a => a.adr === id && nowMs - a.at < RECENT_MS)
       const accepted = (['adr', 'spec'] as const).map(k => outs[`acc-${k}-${id}`]).filter(oc => oc?.state === 'ok' && nowMs - oc.at < RECENT_MS && !x.pend.length)
       return (
@@ -2836,9 +3011,16 @@ export const register: Register = on => {
             {!folded && x.qs.map(askRow)}
             {!folded && recent.map(a => <Text key={`answered-${a.id}`} color="success" wrap="truncate-end">{`✓ answered "${a.choice}"`}</Text>)}
             {!folded && accepted.map(oc => <Text color="success" wrap="truncate-end">{`✓ ${oc!.text}`}</Text>)}
-            {!folded && x.svs.map((it, i) => svRow(`sv-lane-${id}-${i}`, it))}
+            {!folded && x.svs.map(it => svRow(svKey(it), it))}
             {!folded && o.command && (
-              runnableCmd ? (
+              laneAcc?.kind === 'adr' ? (
+                // hexa adr accept needs a reason: the pane's Accept gives it, one press (ADR-2612041155 §5).
+                x.pend.some(p => p.kind === 'adr') ? null : (
+                  <Button key={`rel-run-${id}`} label={`Accept ${id}`} variant="primary" onPress={() => acceptNow($, { kind: 'adr', id, title: o.title, scenarios: null }, `acc-adr-${id}`)} />
+                )
+              ) : laneShow ? (
+                <Button key={`rel-run-${id}`} label={`Read ${laneShow}`} plain onPress={() => openAdr($, laneShow)} />
+              ) : runnableCmd ? (
                 <RunAction k={`rel-run-${id}`} label={o.command.replace(/^hexa /, '')} argv={splitArgs(o.command)} />
               ) : !runnable(o.command) ? (
                 <Button key={`rel-run-${id}`} label="Ask Claude to fill it in" onPress={() => askClaudeText($, fillInCmd(o.command))} />
@@ -2910,7 +3092,7 @@ export const register: Register = on => {
       }
       groups.forEach((gr, i) => {
         const adrs = gr.items.map(x => x.adr).filter(Boolean)
-        if (gr.items.length === 1) needs.push(svRow(`sv-need-${i}`, { ...gr.items[0]!, why: `${gr.why}${adrs.length ? ` · ${adrs[0]}` : ''}` }))
+        if (gr.items.length === 1) needs.push(svRow(svKey(gr.items[0]!), { ...gr.items[0]!, why: `${gr.why}${adrs.length ? ` · ${adrs[0]}` : ''}` }))
         else
           needs.push(
             <Box key={`sv-need-${i}`} flexDirection="column">
@@ -2935,12 +3117,17 @@ export const register: Register = on => {
             {needs.length > NEEDS_MAX && <Button key="needs-more" label={`and ${needs.length - NEEDS_MAX} more on Work`} plain dimColor onPress={() => openTab($, 'work')} />}
           </Box>
         )}
-        {s.finish.length > 0 && (
-          <Box flexDirection="row" gap={1}>
-            <Text dimColor wrap="truncate-end">{`▢ housekeeping: ${s.finish.length} open`}</Text>
-            <Button key="hk-work" label="See them on Work" plain dimColor onPress={() => openTab($, 'work')} />
-          </Box>
-        )}
+        {s.finish.length > 0 && (() => {
+          const bs = blockers(s)
+          const n = (w: Blocker['who']) => bs.filter(b => b.who === w).length
+          const parts = [`${n('agent')} housekeeping`, n('you') ? `${n('you')} yours` : '', n('other') ? `${n('other')} another session's` : ''].filter(Boolean)
+          return (
+            <Box flexDirection="row" gap={1}>
+              <Text dimColor wrap="truncate-end">{`▢ ${s.finish.length} open in hexa finish: ${parts.join(' · ')}`}</Text>
+              <Button key="hk-work" label="▸ Work" plain dimColor onPress={() => openTab($, 'work')} />
+            </Box>
+          )
+        })()}
       </Box>
     )
 
@@ -3030,11 +3217,11 @@ export const register: Register = on => {
               {v.folds?.['@done'] === false && r.done.map(o => <Text key={`rel-d-${o.adr}`} dimColor wrap="truncate-end">{`   ${o.title}`}</Text>)}
               {r.deferred.length > 0 && <Text dimColor wrap="truncate-end">{`↷ ${r.deferred.length} deferred  ${r.deferred.map(o => `${o.adr} → ${o.to ?? 'no release'}`).join(' · ')}`}</Text>}
               {r.open.length === 0 ? (
-                <Text color="success" wrap="wrap">{`Everything in ${r.version} is done. Tag it: scripts/release.sh ${r.version}`}</Text>
+                <Text color="success" wrap="wrap">{`Everything in ${r.version} is done: check it, then tag v${r.version}.`}</Text>
               ) : (
                 <Text wrap="wrap">{`To ship: ${r.open.length} ADR${r.open.length === 1 ? '' : 's'} to finish, then check, then tag v${r.version}`}</Text>
               )}
-              {r.open.length > 0 && <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />}
+              <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />
               {r.later.length > 0 && <Text dimColor wrap="truncate-end">{`○ ${r.later.join(' · ')}`}</Text>}
               <Text dimColor wrap="truncate-end">{`┆ ${r.unscheduled.length} ADR${r.unscheduled.length === 1 ? '' : 's'} and ${r.unscheduledPlans.length} workplan${r.unscheduledPlans.length === 1 ? '' : 's'} in no release`}</Text>
               {r.unscheduled.length > 0 && (
@@ -3140,7 +3327,7 @@ export const register: Register = on => {
                               : `  ${c.title}`}
                         </Text>
                         {c.status === 'doing' && !s.loopIsPrevious && (
-                          <RunAction k={`task-done-${c.n}`} label="mark done" plain dimColor argv={['hexa', 'loop', 'task', 'done', String(c.n)]} />
+                          <RunAction k={`task-done-${c.n}`} label={c.closeout === 'close' ? doneLabel(c, l.adr) : 'mark done'} plain dimColor argv={doneArgv(c)} />
                         )}
                       </Box>
                     ))}
@@ -3208,27 +3395,19 @@ export const register: Register = on => {
                   {sv.forYou.length > 0 && (
                     <Box flexDirection="column" marginTop={1}>
                       <Text bold color="permission">{`${sv.forYou.length} need${sv.forYou.length === 1 ? 's' : ''} you`}</Text>
-                      {shown.map((x, i) => {
-                        const act = svAction(x)
-                        return (
-                          <Box flexDirection="column">
-                            <Box flexDirection="row" gap={1}>
-                              <Button key={`sv-${x.adr}-${x.why}`} plain onPress={() => openAdr($, x.adr)}>
-                                {x.adr}
-                                <Text dimColor>{`  ${x.why}`}</Text>
-                              </Button>
-                            </Box>
-                            <Box flexDirection="row" gap={1} marginLeft={4}>
-                              {act.kind === 'run' ? (
-                                <RunAction k={`sv-do-${i}`} label="do it" plain argv={act.argv} inClaude />
-                              ) : (
-                                <Button key={`sv-ask-${i}`} label="ask Claude" plain onPress={() => askClaudeText($, act.text)} />
-                              )}
-                              {x.next && act.kind !== 'run' && <Text dimColor wrap="truncate-end">{`→ ${x.next}`}</Text>}
-                            </Box>
-                          </Box>
-                        )
-                      })}
+                      {shown.map(x => (
+                        <Box flexDirection="column">
+                          {x.adr ? (
+                            <Button key={`sv-open-${svKey(x)}`} plain onPress={() => openAdr($, x.adr)}>
+                              {x.adr}
+                              <Text dimColor>{`  ${plainWhy(x.why)}`}</Text>
+                            </Button>
+                          ) : (
+                            <Text wrap="truncate-end">{`${svIsInfo(x) ? '·' : '◆'} ${plainWhy(x.why)}`}</Text>
+                          )}
+                          <Box flexDirection="column" marginLeft={4}>{svButtons(`${svKey(x)}-w`, x)}</Box>
+                        </Box>
+                      ))}
                       {sv.forYou.length > 6 && (
                         <Button key="sv-all" label={v.svAll ? 'show fewer' : `show all ${sv.forYou.length}`} plain dimColor onPress={() => setView($, { svAll: !v.svAll })} />
                       )}
@@ -3463,14 +3642,14 @@ export const register: Register = on => {
               placeholder={v.cmdVerb ? (picked?.usage.replace(/^hexa\s+\S+(\s+\S+)?\s*/, '') || 'arguments, or Enter to run') : 'status · adr board · do run "task" --file f -e "cmd"'}
               submitLabel="run"
               autoFocus
-              onSubmit={(text: string) => requestRun($, [...splitArgs(v.cmdVerb), ...splitArgs(text)])}
+              onSubmit={(text: string) => requestRun($, [...splitArgs(v.cmdVerb), ...splitArgs(text)], false, undefined, true)}
             />
             {picked && (
               <Box flexDirection="column" paddingLeft={2}>
                 <Text dimColor wrap="wrap">{picked.does}</Text>
                 <Text dimColor wrap="truncate-end">{picked.usage}</Text>
                 <Box flexDirection="row" gap={1}>
-                  <Button key="verb-help" label="help" plain dimColor onPress={() => requestRun($, [...splitArgs(v.cmdVerb), '--help'])} />
+                  <Button key="verb-help" label="help" plain dimColor onPress={() => requestRun($, [...splitArgs(v.cmdVerb), '--help'], false, undefined, true)} />
                   <Button key="verb-clear" label="other verb" plain dimColor onPress={() => pickVerb($, '')} />
                 </Box>
               </Box>
@@ -3507,10 +3686,7 @@ export const register: Register = on => {
                 <Box flexDirection="column" marginTop={1} borderStyle="round" borderColor="suggestion" paddingX={1}>
                   <Text bold color="suggestion">hexa suggests</Text>
                   {suggestedCommands(rv.lines, rv.cmd).map((cmd, i) => (
-                    <Box flexDirection="row" gap={1}>
-                      <RunAction k={`suggest-${i}`} label="run" variant={i === 0 ? 'primary' : 'secondary'} argv={splitArgs(cmd)} />
-                      <Text wrap="wrap">{cmd}</Text>
-                    </Box>
+                    <RunAction k={`suggest-${cmd}`} label={cmd} variant={i === 0 ? 'primary' : 'secondary'} argv={splitArgs(cmd)} />
                   ))}
                 </Box>
               )}
@@ -3608,26 +3784,34 @@ export const register: Register = on => {
     }
 
     // ── what hexa finish lists, on Work; Road shows its count (ADR-2612041155 §7)
+    // Each item with whose it is and what deals with it (blockers()): a discard is copied, never run;
+    // a step that waits on another is said, not offered.
+    const WHOSE: Record<Blocker['who'], string> = { you: 'yours', agent: 'housekeeping', other: "another session's", hexa: "hexa's" }
     const finishSection = () => (
       <Box flexDirection="column">
         {s.finish.length === 0 && <Text color="success">Nothing left open.</Text>}
-        {s.finish.map((f, i) => {
-          const cmd = f.fix.replace(/^[^:]*:\s*/, '')
+        {blockers(s).map((b, i) => {
+          const f = s.finish[i]!
           const { what, path } = splitPath(f.what, s.project)
+          const a = safeAction(b.action)
+          const cmd = a?.kind === 'run' ? joinArgs(a.argv) : a?.kind === 'copy' ? a.cmd : null
           return (
             <Box flexDirection="column" marginTop={1}>
               <Text wrap="wrap">
                 <Text color="warning">{'□ '}</Text>
                 {what}
+                <Text dimColor>{`  · ${WHOSE[b.who]}${b.optional ? ', optional' : ''}`}</Text>
               </Text>
               {path && <Text dimColor wrap="truncate-middle">{`  in ${path}`}</Text>}
-              <Box flexDirection="row" gap={1} paddingLeft={2}>
-                <Text color="suggestion" wrap="truncate-end">{cmd}</Text>
-                {/^hexa\s/.test(cmd) && (
-                  <RunAction k={`fin-run-${i}`} label="run" plain argv={splitArgs(cmd)} />
-                )}
-                <Button key={`fin-${i}`} label="copy" plain dimColor onPress={(p: J) => copy($, cmd, p.surface)} />
-              </Box>
+              <Text dimColor wrap="wrap">{`  ${tidyText(b.why, s.project)}`}</Text>
+              {cmd && (
+                <Box flexDirection="row" gap={1} paddingLeft={2}>
+                  <Text color="suggestion" wrap="truncate-end">{cmd}</Text>
+                  {a?.kind === 'run' && <RunAction k={`fin-run-${cmd}`} label={a.label} plain argv={a.argv} />}
+                  <Button key={`fin-${i}`} label="copy" plain dimColor onPress={(p: J) => copy($, cmd, p.surface)} />
+                </Box>
+              )}
+              {(b.more ?? []).map(m => (m.kind === 'run' ? <Box paddingLeft={2}><RunAction k={`fin-more-${joinArgs(m.argv)}`} label={m.label} plain dimColor argv={m.argv} /></Box> : null))}
             </Box>
           )
         })}

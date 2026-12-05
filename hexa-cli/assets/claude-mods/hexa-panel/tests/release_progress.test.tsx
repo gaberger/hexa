@@ -226,7 +226,7 @@ test('a release with every ADR done says the next step is the tag', async ($, on
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'tab-overview' })
-  expect((await ui.find({ type: 'Text', text: /is done/ }))?.text).toBe('Everything in 26.12.3 is done. Tag it: scripts/release.sh 26.12.3')
+  expect((await ui.find({ type: 'Text', text: /is done/ }))?.text).toBe('Everything in 26.12.3 is done: check it, then tag v26.12.3.')
   await ui.unmount()
 })
 
