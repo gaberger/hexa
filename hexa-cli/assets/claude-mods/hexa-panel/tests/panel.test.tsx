@@ -1001,7 +1001,9 @@ test('the footer names the hexa version and the commit it was built from', async
   await $.command.run({ command: 'hexa-panel', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
   try {
-    expect(await ui.find({ type: 'Text', text: /^hexa 26\.11\.19 @ 1a99fa6 \(dirty\) · updated/ })).toBeDefined()
+    // The version is in the header; the footer names the commit it was built from.
+    expect(await ui.find({ type: 'Text', text: /^@ 1a99fa6 \(dirty\) · updated/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^hexa 26\.11\.19 │/ })).toBeDefined()
   } finally {
     await ui.unmount()
   }

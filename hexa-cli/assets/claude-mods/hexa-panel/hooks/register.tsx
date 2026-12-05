@@ -155,6 +155,7 @@ export function parseBoard(b: J): { board: Board | null; proposed: Pending[] } {
         .filter(a => a.state === 'building')
         .map(a => ({ id: str(a.id), done: num(a.units?.done) ?? 0, total: num(a.units?.total) ?? 0 })),
       builtIds: adrs.filter(a => a.state === 'built').map(a => str(a.id)),
+      titles: Object.fromEntries(adrs.filter(a => a && a.id).map(a => [str(a.id), cleanTitle(str(a.id), str(a.title))])),
       drifted: adrs
         .filter(a => Array.isArray(a.drift) && a.drift.length)
         .map(a => ({ id: str(a.id), why: a.drift.map((d: J) => DRIFT[str(d)] ?? str(d)).join('; ') })),
@@ -516,25 +517,89 @@ function bumpPatch(v: string): string {
  */
 export function header(s: Snapshot, columns: number): string[] {
   const ci = s.ci
-  const failedJobs = ci?.runs.flatMap(r => r.failed.map(f => f.split(':')[0]!.trim())).filter(Boolean) ?? []
-  const ciPart = !ci || ci.state === 'none'
-    ? 'CI —'
-    : ci.state === 'passing'
-      ? 'CI ✓'
-      : ci.state === 'running'
-        ? 'CI ◌'
-        : `CI ✗${failedJobs.length ? ` ${[...new Set(failedJobs)].join(',')}` : ''}`
+  // At most two failed jobs, each short: the header is one line.
+  const failedJobs = [...new Set(ci?.runs.flatMap(r => r.failed.map(f => f.split(':')[0]!.trim())).filter(Boolean) ?? [])]
+  const jobs = failedJobs.slice(0, 2).map(j => (j.length > 14 ? `${j.slice(0, 13)}…` : j)).join(',') + (failedJobs.length > 2 ? `,+${failedJobs.length - 2}` : '')
   const sv = s.supervisor
-  const supPart = sv == null ? 'sup —' : sv.running ? 'sup ●' : 'sup ✗'
   const ahead = s.git?.ahead ?? 0
-  const dirty = s.git?.dirty ?? 0
-  const mainPart = ahead || dirty ? `main${ahead ? ` ↑${ahead}` : ''}${dirty ? ` ±${dirty}` : ''}` : 'main ✓'
+  // The main checkout's own changes: hexa's records under .hexa/ are not the person's work.
+  const dirty = s.worktrees.find(w => w.isMain)?.dirty ?? s.git?.dirty ?? 0
+  const branch = s.git?.branch || 'main'
   const running = s.procs.length + s.subagents.length
-  const needs = (s.asks?.length ?? 0) + (sv?.forYou.length ?? 0) + s.pending.length
-  const a = [`hexa ${s.hexa?.version ?? '?'}`, ciPart, supPart]
-  const b = [mainPart, `⚙${running}`, `◆${needs}`]
-  return columns >= 60 ? [[...a, ...b].join(' │ ')] : [a.join(' │ '), b.join(' │ ')]
+  const needs = needCount(s)
+  const build = (words: boolean) => {
+    const w = (glyph: string, word: string) => (words ? `${glyph} ${word}` : glyph)
+    const ciPart = ci === null || ci === undefined
+      ? 'CI ?'
+      : ci.state === 'none'
+        ? 'CI none'
+        : ci.state === 'passing'
+          ? 'CI ✓'
+          : ci.state === 'running'
+            ? w('CI ◌', 'running')
+            : `CI ✗${jobs ? ` ${jobs}` : ''}`
+    const supPart = sv == null ? 'sup ?' : sv.running ? 'sup ●' : 'sup off'
+    const mainPart = ahead || dirty ? `${branch}${ahead ? ` ↑${ahead}` : ''}${dirty ? ` ${w(`±${dirty}`, 'changed')}` : ''}` : `${branch} ✓`
+    return { a: [`hexa ${s.hexa?.version ?? '?'}`, ciPart, supPart], b: [mainPart, w(`⚙${running}`, 'running'), w(`◆${needs}`, 'for you')] }
+  }
+  const full = build(true)
+  const line = [...full.a, ...full.b].join(' │ ')
+  if (columns >= 60) {
+    if (line.length <= columns) return [line]
+    // Too long with words: the glyphs alone, and the needs never cut off.
+    const bare = build(false)
+    const short = [...bare.a, ...bare.b].join(' │ ')
+    if (short.length <= columns) return [short]
+    return [[bare.b[2]!, bare.a[1]!, bare.a[2]!, bare.b[1]!].join(' │ '), [bare.a[0]!, bare.b[0]!].join(' │ ')]
+  }
+  const bare = build(false)
+  return [bare.a.join(' │ '), bare.b.join(' │ ')]
 }
+
+/** The acceptances an open ask already offers: such a pending acceptance is that ask's card, not a second one. */
+export function askedAcceptances(asks: readonly Ask[]): Set<string> {
+  const out = new Set<string>()
+  for (const a of asks) for (const o of a.options) {
+    const t = acceptTarget(o.command)
+    if (t) out.add(`${t.kind}:${t.id}`)
+  }
+  return out
+}
+
+/** What waits on the person, each thing once: the asks, the supervisor's items, and the acceptances no ask offers. */
+export function needCount(s: Snapshot): number {
+  const asked = askedAcceptances(s.asks ?? [])
+  return (s.asks?.length ?? 0) + (s.supervisor?.forYou.length ?? 0) + s.pending.filter(p => !asked.has(`${p.kind}:${p.id}`)).length
+}
+
+/** A question's first clause, for a one-line title: up to its first full stop, colon, bracket or dash. */
+export function firstClause(q: string): string {
+  const t = q.trim()
+  const m = /^(.+?)(?:[.?!](?:\s|$)|\s*[:;(]\s|\s+[—–]\s)/.exec(t)
+  const c = (m?.[1] ?? t).trim()
+  return c ? c[0]!.toUpperCase() + c.slice(1) + (/[?]$/.test(t) && !m ? '' : '') : t
+}
+
+/** Colour cells for a Raster: `[glyph, foreground, background]` each, packed as the element wants them. */
+export function rasterCells(cells: readonly (readonly [string, number, number])[]): string {
+  const bytes = new Uint8Array(cells.length * 12)
+  const dv = new DataView(bytes.buffer)
+  cells.forEach(([ch, fg, bg], i) => {
+    dv.setUint32(i * 12, ch.codePointAt(0) ?? 32, true)
+    dv.setUint32(i * 12 + 4, fg >>> 0, true)
+    dv.setUint32(i * 12 + 8, bg >>> 0, true)
+  })
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i]! << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0)
+    out += A[(n >> 18) & 63]! + A[(n >> 12) & 63]! + (i + 1 < bytes.length ? A[(n >> 6) & 63]! : '=') + (i + 2 < bytes.length ? A[n & 63]! : '=')
+  }
+  return out
+}
+
+/** The cell colours: done, in progress, waiting on the person, to do, and the terminal's own. */
+export const CELL = { done: 0x5faf5f, part: 0xd7af5f, you: 0xaf87ff, todo: 0x585858, none: 0x01000000 } as const
 
 /** One ADR's cell in the release gauge, and whether it waits on the person. */
 function cell(missing: string[], width: number): { text: string; you: boolean; frac: number } {
@@ -2515,7 +2580,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Progress, Select, Code, Markdown, Input } = $.ui.resolve(e) as J
+    const { Box, Text, Button, Progress, Select, Code, Markdown, Input, Raster } = $.ui.resolve(e) as J
     if (here && !here.isHexa)
       return <Text wrap="wrap">{`${here.cwd || 'This folder'} is not a hexa project: there is no .hexa/ here. Run hexa init in it to start one, then /hexa-panel again.`}</Text>
     const s = await read($, snapshot)
@@ -2631,10 +2696,14 @@ export const register: Register = on => {
     )
 
     // One line: the binary, how fresh the reading is, and the folder it reads.
+    // The version is in the header: the footer says which build, how fresh, where, and holds refresh.
     const footer = (
-      <Text dimColor wrap="truncate-end">
-        {`${s.hexa ? `hexa ${s.hexa.version}${s.hexa.commit ? ` @ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''}` : ''} · ` : ''}updated ${ago(fresh)} ago${s.project ? ` · ${homePath(s.project)}` : ''}`}
-      </Text>
+      <Box flexDirection="row" gap={1} marginTop={1}>
+        <Text dimColor wrap="truncate-end">
+          {`${s.hexa?.commit ? `@ ${s.hexa.commit}${s.hexa.dirty ? ' (dirty)' : ''} · ` : ''}updated ${ago(fresh)} ago${s.project ? ` · ${homePath(s.project)}` : ''}`}
+        </Text>
+        <Button key="refresh" label="r refresh" hotkey="r" plain dimColor onPress={() => refresh($)} />
+      </Box>
     )
 
     // ── the activity strip (ADR-2612041155 §6): the last three outcomes, each with its time
@@ -2798,13 +2867,33 @@ export const register: Register = on => {
       )
     }
 
+    /** One need, set apart: a rounded border, a title line, at most one line of detail, a row of buttons. */
+    const Card = ({ k, tone = 'permission', children }: { k: string; tone?: string; children?: J }) => (
+      <Box key={k} flexDirection="column" borderStyle="round" borderColor={tone} borderDimColor paddingX={1}>
+        {children}
+      </Box>
+    )
+
+    /** The ADR's title, from whatever names it: the release, the board, the features, a pending acceptance. */
+    const adrTitle = (id: string): string | null =>
+      s.release?.open.find(x => x.adr === id)?.title ||
+      s.release?.done.find(x => x.adr === id)?.title ||
+      s.startable?.adrs.find(x => x.adr === id)?.title ||
+      s.board?.titles?.[id] ||
+      s.features.find(f => f.adr === id)?.feature ||
+      s.pending.find(x => x.id === id && x.kind === 'adr')?.title ||
+      null
+    const asked = askedAcceptances(s.asks ?? [])
+    /** A pending acceptance an ask already offers is that ask's card. */
+    const ownCard = (p: Pending) => !asked.has(`${p.kind}:${p.id}`)
+
     // An acceptance waiting on the person: one press with the default reason, or read it first (ADR-2612041155 §5).
     const acceptRow = (p: Pending) => {
       const k = `acc-${p.kind}-${p.id}`
       const o = outs[k]
       const what = p.kind === 'amend' ? `a sealed test of ${p.id} was edited: ${p.file ?? ''}` : p.kind === 'spec' ? `the spec of ${p.id} waits for you${p.scenarios ? ` (${p.scenarios} scenarios)` : ''}` : `${p.id} is proposed: ${p.title}`
       return (
-        <Box key={`need-${p.kind}-${p.id}`} flexDirection="column">
+        <Card k={`need-${p.kind}-${p.id}`}>
           <Text color="permission" wrap="truncate-end">{`◆ ${what}`}</Text>
           {p.kind === 'amend' ? (
             <Button key={`review-amend-${p.id}`} label="Review the edit" variant="primary" onPress={() => openAmend($, p.id, p.file ?? '')} />
@@ -2822,18 +2911,29 @@ export const register: Register = on => {
               <Button key={`review-${p.kind}-${p.id}`} label="Read it first" plain dimColor onPress={() => (p.kind === 'spec' ? openSpec($, p.id) : openAdr($, p.id))} />
             </Box>
           )}
-        </Box>
+        </Card>
       )
     }
 
     // An ask, with a button per answer; a pressed answer's result shows on the ask (ADR-2612041155 §5).
-    const askRow = (a: Ask) => {
+    // An ask as a card: a one-line title (in its lane, the question's first clause; elsewhere the
+    // ADR it is about and its title), one dim line of the rest, the answers on one row, and the
+    // whole question behind "details".
+    const askRow = (a: Ask, inLane = false) => {
       const keys = a.options.map((_, j) => `ask-${a.id}-${j}`)
       const busy = keys.find(k => rowRunning(k))
       const said = keys.map(k => outs[k]).find(oc => oc && oc.state === 'refused' && nowMs - oc.at < RECENT_MS)
+      const id = askAdr(a)
+      const q = a.question.replace(/^\s*ADR-[0-9A-Za-z-]*\d\s*:\s*/, '').trim()
+      const clause = firstClause(q)
+      const named = id && !inLane ? adrTitle(id) : null
+      const title = named ? `${id}: ${named}` : clause
+      const rest = named ? q : q.slice(q.toLowerCase().indexOf(clause.slice(1).toLowerCase()) + clause.length).replace(/^[\s.?!:;(—–-]+/, '')
+      const open = !!v.details?.[a.id]
       return (
-        <Box key={`ask-${a.id}`} flexDirection="column">
-          <Text color="permission" wrap="wrap">{`◆ ${a.question}`}</Text>
+        <Card k={`ask-${a.id}`}>
+          <Text color="permission" wrap="truncate-end">{`◆ ${title}`}</Text>
+          {open ? <Text wrap="wrap">{a.question}</Text> : rest ? <Text dimColor wrap="truncate-end">{rest}</Text> : null}
           {busy ? (
             <Text color="suggestion">◌ running… accepting</Text>
           ) : (
@@ -2841,10 +2941,11 @@ export const register: Register = on => {
               {a.options.map((o, j) => (
                 <Button key={keys[j]} label={o.label} variant={j === 0 ? 'primary' : 'secondary'} onPress={() => answerAsk($, a, o, keys[j])} />
               ))}
+              <Button key={`details-${a.id}`} label={open ? 'details ▾' : 'details ▸'} plain dimColor onPress={() => setView($, { details: { ...(v.details ?? {}), [a.id]: !open } })} />
             </Box>
           )}
           {said && !busy && <Text color="error" wrap="wrap">{`✗ ${said.text}`}</Text>}
-        </Box>
+        </Card>
       )
     }
 
@@ -2885,10 +2986,10 @@ export const register: Register = on => {
       return x.kind === 'report' && a.kind === 'run' && risk(a.argv).level === 'read'
     }
     const svRow = (k: string, x: { adr: string; why: string; next: string; kind?: string }) => (
-      <Box key={k} flexDirection="column">
+      <Card k={k} tone={svIsInfo(x) ? 'subtle' : 'permission'}>
         <Text color={svIsInfo(x) ? undefined : 'permission'} wrap="truncate-end">{`${svIsInfo(x) ? '·' : '◆'} ${plainWhy(x.why)}`}</Text>
         {svButtons(k, x)}
-      </Box>
+      </Card>
     )
     /** A row key from what the row is about, so a press's result never lands on another row. */
     const svKey = (x: { adr: string; why: string }) => `sv-${x.adr || 'none'}-${x.why.replace(/[^\w]+/g, '-').slice(0, 60)}`
@@ -2904,7 +3005,7 @@ export const register: Register = on => {
     }
     const svItems = sv?.forYou ?? []
     const lanes = (r?.open ?? []).map((o, at) => {
-      const pend = s.pending.filter(p => p.id === o.adr)
+      const pend = s.pending.filter(p => p.id === o.adr && ownCard(p))
       const qs = asks.filter(a => laneOfAsk(a) === o.adr)
       const svs = svItems.filter(x => x.adr === o.adr)
       const procs = s.procs.filter(p => owner(p.args) === o.adr)
@@ -2952,17 +3053,25 @@ export const register: Register = on => {
       const cells = Math.min(10, total)
       const filled = total ? Math.round((doneN / total) * cells) : 0
       const doing = lp.checklist.find(c => c.status === 'doing')
+      const open = lp.checklist.filter(c => c.status !== 'done')
+      const doneSteps = lp.checklist.filter(c => c.status === 'done')
+      const OPEN_MAX = 5
       return (
         <Box flexDirection="column">
-          <Text wrap="wrap">
-            <Text dimColor>{`${s.loopIsPrevious ? "last session's checklist" : 'checklist'} ${'▰'.repeat(filled)}${'▱'.repeat(cells - filled)} ${doneN}/${total}`}</Text>
-            {lp.checklist.map(c => (
-              <Text color={c.status === 'done' ? 'success' : c.status === 'doing' ? 'suggestion' : c.status === 'waiting' ? 'warning' : undefined} dimColor={c.status === 'todo'}>
-                {`  ${c.status === 'done' ? '✓' : c.status === 'doing' ? '◐' : c.status === 'waiting' ? '~' : '○'} ${c.title}`}
+          <Text dimColor wrap="truncate-end">{`${s.loopIsPrevious ? "last session's checklist" : 'checklist'} ${'▰'.repeat(filled)}${'▱'.repeat(cells - filled)} ${doneN}/${total}`}</Text>
+          {open.slice(0, OPEN_MAX).map(c => (
+            <Box key={`step-${c.n}`} flexDirection="row" gap={1}>
+              <Text wrap="truncate-end" color={c.status === 'doing' ? 'suggestion' : c.status === 'waiting' ? 'warning' : undefined} dimColor={c.status === 'todo'} bold={c.status === 'doing'}>
+                {`${c.status === 'doing' ? '◐' : c.status === 'waiting' ? '~' : '○'} ${c.title}${c.status === 'waiting' ? ` · waiting on ${c.waitingOn ?? 'something outside the session'}` : ''}`}
               </Text>
-            ))}
-          </Text>
-          {doing && !s.loopIsPrevious && <RunAction k={`task-done-${doing.n}`} label={doneLabel(doing, lp.adr)} plain dimColor argv={doneArgv(doing)} />}
+              {c.status === 'doing' && !s.loopIsPrevious && (
+                <RunAction k={`task-done-${c.n}`} label={c.closeout === 'close' ? doneLabel(c, lp.adr) : '▸ mark done'} plain dimColor argv={doneArgv(c)} />
+              )}
+            </Box>
+          ))}
+          {open.length > OPEN_MAX && <Button key="steps-more" label={`+${open.length - OPEN_MAX} more ▸ Work`} plain dimColor onPress={() => openTab($, 'work')} />}
+          {/* Every title stays in the line; the terminal cuts it at the edge. */}
+          {doneSteps.length > 0 && <Text color="success" dimColor wrap="truncate-end">{`✓ ${doneSteps.length} done: ${doneSteps.map(c => c.title).join(' · ')}`}</Text>}
           {s.loopIsPrevious && <RunAction k="resume" label="Resume it in this session" argv={['hexa', 'loop', 'resume']} />}
         </Box>
       )
@@ -2997,6 +3106,9 @@ export const register: Register = on => {
         <Box key={`lane-${id}`} flexDirection="column" marginTop={1}>
           <Button key={`fold-${id}`} label={`${folded ? '▸' : '▾'} ${id}  ${o.title}${badge}`} plain onPress={() => setView($, { folds: { ...(v.folds ?? {}), [id]: !folded } })} />
           <Box flexDirection="column" paddingLeft={2}>
+            {!folded && Raster && (
+              <Raster key={`pips-${id}`} columns={pips(o).length * 2 - 1} rows={1} cells={rasterCells(pips(o).flatMap((p, i) => [...(i ? [[' ', CELL.none, CELL.none] as const] : []), ['█', CELL[p.mark as keyof typeof CELL], CELL.none] as const]))} />
+            )}
             {!folded && (
               <Text wrap="wrap">
                 {pips(o).map(p => (
@@ -3008,7 +3120,7 @@ export const register: Register = on => {
             )}
             {holdsNow && nowLine()}
             {!folded && x.pend.map(acceptRow)}
-            {!folded && x.qs.map(askRow)}
+            {!folded && x.qs.map(a => askRow(a, true))}
             {!folded && recent.map(a => <Text key={`answered-${a.id}`} color="success" wrap="truncate-end">{`✓ answered "${a.choice}"`}</Text>)}
             {!folded && accepted.map(oc => <Text color="success" wrap="truncate-end">{`✓ ${oc!.text}`}</Text>)}
             {!folded && x.svs.map(it => svRow(svKey(it), it))}
@@ -3033,7 +3145,7 @@ export const register: Register = on => {
             {!folded &&
               x.tasks.map(t => (
                 <Text key={`task-${t.id}`} wrap="truncate-end">
-                  <Text color="permission">◆ </Text>
+                  <Text color="suggestion">⚙ </Text>
                   {t.name}
                   <Text dimColor>{`  ${t.status}${t.owner ? ` by ${t.owner}` : ''}`}</Text>
                 </Text>
@@ -3080,7 +3192,7 @@ export const register: Register = on => {
       )
     }
     for (const a of asks) if (!laneOfAsk(a)) needs.push(askRow(a))
-    for (const p of s.pending) if (!ids.includes(p.id)) needs.push(acceptRow(p))
+    for (const p of s.pending) if (!ids.includes(p.id) && ownCard(p)) needs.push(acceptRow(p))
     {
       // The supervisor's needs outside the lanes, one line per cause.
       const groups: { why: string; items: typeof svItems }[] = []
@@ -3143,28 +3255,25 @@ export const register: Register = on => {
           .sort((x, y) => y.frac - x.frac)
           .slice(0, 3)
       : []
-    const noRelease = (
-      <Box flexDirection="column">
-        {startable && (
-          <Box flexDirection="column" marginBottom={1}>
-            <Text wrap="wrap">{`No release is open${startable.latestTag ? ` (v${startable.latestTag} shipped)` : ''}: the supervisor has nothing to work on.`}</Text>
-            {furthest.length > 0 && <Text dimColor wrap="wrap">{`Start ${startable.nextVersion} with the furthest-along ADRs:`}</Text>}
-            <Box flexDirection="row" gap={1} flexWrap="wrap">
-              {furthest.map(a => (
-                <Button
-                  key={`rel-start-${a.adr}`}
-                  label={`+ ${a.adr} (${Math.round(a.frac * 100)}%)`}
-                  plain
-                  onPress={() => releaseStep($, ['hexa', 'release', 'scope', a.adr, startable.nextVersion], `release: ${a.adr} scoped to ${startable.nextVersion}, starting it (${s.person || 'the person'}, in the hexa panel)`)}
-                />
-              ))}
-            </Box>
-          </Box>
-        )}
-        <Text wrap="wrap">{s.unscheduled == null ? 'hexa release status gave nothing: no release is read.' : `No ADR names a release: ${s.unscheduled} unbuilt ADR${s.unscheduled === 1 ? ' is' : 's are'} in no release.`}</Text>
-        <Button key="rel-none-scope" label="See the ADRs on Work" plain dimColor onPress={() => openTab($, 'work')} />
-      </Box>
-    )
+    const noRelease = (() => {
+      const n = s.unscheduled ?? startable?.adrs.length ?? 0
+      const shipped = startable?.latestTag ? ` (v${startable.latestTag} shipped)` : ''
+      if (s.unscheduled == null && !startable) return <Text dimColor wrap="truncate-end">hexa release status gave nothing: no release is read.</Text>
+      if (!n) return <Text dimColor wrap="truncate-end">{`No release is open${shipped}; no unbuilt ADR is waiting for one.`}</Text>
+      return (
+        <Box flexDirection="row" gap={1} flexWrap="wrap">
+          <Text wrap="wrap">{`No release is open${shipped}. ${n} unbuilt ADR${n === 1 ? ' waits' : 's wait'} for one${startable && furthest.length ? `; start v${startable.nextVersion} with:` : '.'}`}</Text>
+          {startable && furthest.map(a => (
+            <Button
+              key={`rel-start-${a.adr}`}
+              label={`+ ${a.adr} (${Math.round(a.frac * 100)}%)`}
+              plain
+              onPress={() => releaseStep($, ['hexa', 'release', 'scope', a.adr, startable.nextVersion], `release: ${a.adr} scoped to ${startable.nextVersion}, starting it (${s.person || 'the person'}, in the hexa panel)`)}
+            />
+          ))}
+        </Box>
+      )
+    })()
 
     // ── Road: the whole release on one screen (ADR-2612041155)
     const road = () => {
@@ -3182,7 +3291,22 @@ export const register: Register = on => {
                 <Box flexDirection="column">
                   {r.latestTag ? <Text color="success" wrap="truncate-end">{`✓ v${r.latestTag} shipped`}</Text> : null}
                   <Text bold color={r.open.length ? 'suggestion' : 'success'} wrap="truncate-end">{`◉ Release ${r.version} · ${gg.percent}% · ${gg.ready} of ${gg.total} ADRs ready`}</Text>
-                  <Text wrap="truncate-end">{gg.cells}</Text>
+                  {Raster && (() => {
+                    // The same cells as the line below, in colour: done, building, waiting on you, to do.
+                    const colour: Record<string, number> = { '█': CELL.done, '▓': CELL.part, '◆': CELL.you, '░': CELL.todo }
+                    const doneN = r.done.length
+                    let adr = 0
+                    const cs = [...gg.cells].map(ch => {
+                      if (ch === ' ') {
+                        adr++
+                        return [' ', CELL.none, CELL.none] as const
+                      }
+                      const fg = ch === '█' && adr >= doneN ? CELL.part : colour[ch] ?? CELL.todo
+                      return ['█', fg, CELL.none] as const
+                    })
+                    return <Raster key="gauge" columns={Math.max(1, cs.length)} rows={1} cells={rasterCells(cs.length ? cs : [[' ', CELL.none, CELL.none]])} />
+                  })()}
+                  <Text dimColor wrap="truncate-end">{gg.cells}</Text>
                   <Text dimColor wrap="truncate-end">{'█ done  ▓ building  ◆ needs you  ░ to do'}</Text>
                 </Box>
               )
@@ -3201,7 +3325,7 @@ export const register: Register = on => {
           {(loose.length > 0 || looseAgents > 0) && (
             <Box flexDirection="column" marginTop={1}>
               {loose.map(procLine)}
-              {looseAgents > 0 && <Text dimColor wrap="truncate-end">{`◆ ${looseAgents} agent${looseAgents === 1 ? '' : 's'} working: see Work`}</Text>}
+              {looseAgents > 0 && <Button key="agents-work" label={`⚙ ${looseAgents} agent${looseAgents === 1 ? '' : 's'} working ▸ Work`} plain dimColor onPress={() => openTab($, 'work')} />}
             </Box>
           )}
           {r && (
@@ -3223,7 +3347,7 @@ export const register: Register = on => {
               )}
               <RunAction k="rel-check" label={`check ${r.version}`} argv={['hexa', 'release', 'check', r.version]} plain dimColor />
               {r.later.length > 0 && <Text dimColor wrap="truncate-end">{`○ ${r.later.join(' · ')}`}</Text>}
-              <Text dimColor wrap="truncate-end">{`┆ ${r.unscheduled.length} ADR${r.unscheduled.length === 1 ? '' : 's'} and ${r.unscheduledPlans.length} workplan${r.unscheduledPlans.length === 1 ? '' : 's'} in no release`}</Text>
+              {r.unscheduled.length + r.unscheduledPlans.length > 0 && <Text dimColor wrap="truncate-end">{`┆ ${r.unscheduled.length} ADR${r.unscheduled.length === 1 ? '' : 's'} and ${r.unscheduledPlans.length} workplan${r.unscheduledPlans.length === 1 ? '' : 's'} in no release`}</Text>}
               {r.unscheduled.length > 0 && (
                 <Button key="rel-choose" label={ru.choosing ? 'Hide' : `Add an ADR to ${r.version}`} plain dimColor onPress={() => update($, releaseUi, u => ({ ...u, choosing: !u.choosing }))} />
               )}
@@ -3827,9 +3951,6 @@ export const register: Register = on => {
         {v.tab === 'run' && runTab()}
         {v.tab === 'inbox' && inboxTab()}
         {strip}
-        <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button key="refresh" label="refresh" hotkey="r" plain dimColor onPress={() => refresh($)} />
-        </Box>
         {footer}
       </Box>
     )
