@@ -40,6 +40,8 @@ pub mod build_keys;
 pub mod usage_eval;
 // What the supervisor may do about each unfinished ADR, and what it refuses (ADR-2611290029).
 pub mod supervisor;
+// The read behind the panel's HTML view, and its clock (ADR-2612051106).
+pub mod panel;
 // Repeated evals compared against a measured noise floor (ADR-2611291345).
 pub mod eval_stats;
 // What a gate command may reach, and what it ran under (ADR-2611291346).

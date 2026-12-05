@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>hexa — Road</title>
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#262b36;--fg:#e6e8ee;--dim:#8b93a7;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--you:#a371f7;--acc:#58a6ff;--btn:#212633;--track:#232835;--head:rgba(15,17,21,.92);--okbg:#1b3a24;--okline:#23432b;--okfg:#7ee2a0;--warnline:#5a4513;--badline:#6e2a27;--badfg:#ffb1ab;--youline:#4b3577;--youfg:#d2b8ff;--onyou:#fff}
+@media (prefers-color-scheme: light){:root{--bg:#f6f7f9;--card:#fff;--line:#d9dde5;--fg:#1c2230;--dim:#5b6475;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--you:#8250df;--acc:#0969da;--btn:#eef1f5;--track:#e4e8ee;--head:rgba(246,247,249,.92);--okbg:#dafbe1;--okline:#aceebb;--okfg:#116329;--warnline:#e3c36a;--badline:#f3b3b0;--badfg:#a40e26;--youline:#cdb4f5;--youfg:#6639ba;--onyou:#fff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--head);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:12px 24px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header h1{font-size:16px;margin:0 12px 0 0;letter-spacing:.02em}
+.chip{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px;color:var(--dim);white-space:nowrap}
+.chip strong{color:var(--fg);font-weight:600;margin-right:5px}
+.chip.ok{border-color:var(--okline)}.chip.warn{border-color:var(--warnline)}.chip.bad{border-color:var(--badline);color:var(--badfg)}.chip.you{border-color:var(--youline);color:var(--youfg)}.chip.unknown{border-style:dashed}
+.chip.live{margin-left:auto}.chip.live.on{border-color:var(--okline)}.chip.live.off{border-color:var(--badline);color:var(--badfg)}
+main{max-width:1180px;margin:0 auto;padding:24px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px}
+@media (max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:16px}}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 10px}
+section{margin-bottom:28px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px}
+.card.you{border-left:3px solid var(--you)}.card.now{border-left:3px solid var(--acc)}.card.settled{border-left:3px solid var(--ok)}
+.k{font-size:12px;color:var(--dim);margin-bottom:2px}.t{font-size:15px;overflow-wrap:anywhere}
+.d{font-size:13px;color:var(--dim);margin-top:4px;overflow-wrap:anywhere}
+code{display:block;margin-top:8px;color:var(--dim);font:12px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.why{font-size:12px;color:var(--warn);margin-top:6px;overflow-wrap:anywhere}
+.btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+button{background:var(--btn);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+button:hover{border-color:var(--acc)}button:disabled{opacity:.55;cursor:default}
+button.primary{background:var(--you);border-color:var(--you);color:var(--onyou)}
+button.small{padding:2px 8px;font-size:12px;border-radius:6px}
+.result{margin-top:10px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px;padding:8px 10px;border:1px solid var(--line)}
+.result.running{color:var(--dim)}.result.ok{border-color:var(--okline);color:var(--okfg);background:var(--okbg)}.result.refused{border-color:var(--badline);color:var(--badfg)}
+.notice{border:1px dashed var(--badline);color:var(--badfg);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:13px;overflow-wrap:anywhere}
+.empty{color:var(--dim);font-size:13px}
+.gauge{display:flex;gap:3px;margin-top:12px}
+.seg{flex:1 1 0;min-width:6px;height:14px;background:var(--track);border-radius:4px;overflow:hidden}
+.seg i{display:block;height:100%;background:var(--ok)}.seg.open i{background:var(--warn)}.seg.done i{background:var(--ok)}.seg.deferred{opacity:.45}
+.rel{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.pct{font-size:22px;font-weight:600}
+.segs{margin-top:12px;font-size:13px}
+.segs div{display:flex;gap:10px;padding:3px 0;border-top:1px solid var(--line)}
+.segs .id{flex:none}.segs .sum{color:var(--dim);margin-left:auto;text-align:right}
+.lanes{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.lane{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
+.lane.mine{border-color:var(--acc)}
+.lh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.id{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--dim)}
+.st{font-size:11px;padding:1px 8px;border-radius:999px;background:var(--btn);color:var(--dim)}
+.st.accepted{color:var(--acc)}.st.proposed{color:var(--you)}.st.building{color:var(--warn)}.st.built,.st.completed{color:var(--ok)}
+.lt{margin:6px 0 10px;font-size:14px;overflow-wrap:anywhere}
+.bar{height:6px;background:var(--track);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ok)}
+.pips{display:flex;gap:4px;margin-top:8px;align-items:center;flex-wrap:wrap}
+.pip{font-size:11px;padding:1px 6px;border-radius:6px;border:1px solid var(--line);color:var(--dim)}
+.pip.done{background:var(--okbg);border-color:var(--okline);color:var(--okfg)}
+.frac{margin-left:auto;font-size:12px;color:var(--dim)}
+.note{font-size:12px;color:var(--dim);margin-top:6px}
+ul{list-style:none;margin:0;padding:0}
+ul.list li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px;overflow-wrap:anywhere}
+.kind{font-size:11px;text-transform:uppercase;color:var(--warn);margin-right:6px}
+.fix{color:var(--dim);font-size:12px;margin-top:4px}
+ul.cl{margin-top:10px}
+ul.cl li{padding:3px 0;font-size:13px;overflow-wrap:anywhere}
+ul.cl li.done{color:var(--dim)}
+ul.cl .g{display:inline-block;width:1.3em}
+ul.cl button{margin-left:8px}
+details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
+.run{font-size:12px;color:var(--dim);margin-top:6px}
+.when{color:var(--dim);font-size:11px;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function () {
+  'use strict';
+
+  // Everything hexa says is drawn as text: elements are made one by one and
+  // given text, never parsed from a string.
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function add(parent) {
+    for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]);
+    return parent;
+  }
+
+  var token = new URLSearchParams(location.search).get('t') || '';
+  var current = null;
+  var live = 'connecting';
+  var outcomes = {};   // row id -> {state, text, title, at}
+  var shown = {};      // lane id -> its done steps are unfolded
+  var ASIDE = { loop: 1, running: 1, finish: 1, activity: 1 };
+  var TITLES = { needs: 'Needs you', release: 'Release', lanes: 'ADRs in flight', loop: 'Loop', running: 'Running', finish: 'To finish', activity: 'Activity' };
+
+  function ago(secs) {
+    if (secs === null || secs === undefined) return '';
+    if (secs < 60) return secs + 's';
+    if (secs < 3600) return Math.floor(secs / 60) + 'm';
+    if (secs < 86400) return Math.floor(secs / 3600) + 'h';
+    return Math.floor(secs / 86400) + 'd';
+  }
+  function clock(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  // ── a press: its result shows on the card that was pressed ────────────────
+  function post(route, body) {
+    return fetch(route + '?t=' + encodeURIComponent(token), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? '' : JSON.stringify(body)
+    });
+  }
+  function press(row, title, label, action) {
+    if (outcomes[row] && outcomes[row].state === 'running') return;
+    outcomes[row] = { state: 'running', text: label + '…', title: title, at: Date.now() };
+    draw();
+    post('/act', action).then(function (r) {
+      return r.json().then(function (j) {
+        outcomes[row] = { state: j.ok ? 'ok' : 'refused', text: j.text || (j.ok ? 'done' : 'refused'), title: title, at: Date.now() };
+        if (j.state) current = j.state;
+        draw();
+      });
+    }).catch(function (e) {
+      outcomes[row] = { state: 'refused', text: 'the panel server did not answer: ' + e, title: title, at: Date.now() };
+      draw();
+    });
+  }
+  function result(row) {
+    var o = outcomes[row];
+    if (!o) return null;
+    var mark = o.state === 'running' ? '◌ ' : o.state === 'ok' ? '✓ ' : '✗ ';
+    return el('div', 'result ' + o.state, mark + o.text);
+  }
+  function button(row, title, b, small) {
+    var e = el('button', (b.primary ? 'primary' : '') + (small ? ' small' : ''), b.label);
+    e.setAttribute('type', 'button');
+    if (b.command) e.title = b.command;
+    var busy = outcomes[row] && outcomes[row].state === 'running';
+    if (busy) e.disabled = true;
+    e.addEventListener('click', function () { press(row, title, b.label, b.act); });
+    return e;
+  }
+
+  // ── the sections ───────────────────────────────────────────────────────────
+  function section(name, part) {
+    var s = el('section', name === 'loop' ? 'loop' : '');
+    s.setAttribute('data-section', name);
+    add(s, el('h2', '', TITLES[name] || name));
+    var gaps = (part && part.unavailable) || [];
+    for (var i = 0; i < gaps.length; i++) {
+      var n = el('div', 'notice', 'Unavailable: `' + gaps[i].source + '` could not be read — ' + gaps[i].why);
+      n.setAttribute('data-unavailable', gaps[i].source);
+      add(s, n);
+    }
+    return s;
+  }
+
+  function header(state) {
+    var h = el('header');
+    h.setAttribute('data-section', 'header');
+    add(h, el('h1', '', '⬡ hexa · Road'));
+    var chips = (state.header && state.header.chips) || [];
+    for (var i = 0; i < chips.length; i++) {
+      var c = el('span', 'chip ' + chips[i].tone);
+      add(c, el('strong', '', chips[i].label), document.createTextNode(chips[i].value));
+      add(h, c);
+    }
+    if (state.person) {
+      var p = el('span', 'chip');
+      add(p, el('strong', '', 'as'), document.createTextNode(state.person));
+      add(h, p);
+    }
+    add(h, el('span', 'chip live ' + (live === 'live' ? 'on' : live === 'connecting' ? '' : 'off'), live === 'live' ? '● live' : live === 'connecting' ? '◌ connecting' : '✗ ' + live));
+    return h;
+  }
+
+  function needCard(n) {
+    var c = el('div', 'card ' + (n.kind === 'next' ? 'now' : 'you'));
+    c.setAttribute('data-row', n.id);
+    if (n.kind === 'next') add(c, el('div', 'k', 'Next step'));
+    else if (n.kind === 'supervisor') add(c, el('div', 'k', 'From the supervisor'));
+    add(c, el('div', 't', n.title));
+    if (n.detail) add(c, el('div', 'd', n.detail));
+    if (n.command) add(c, el('code', '', n.command));
+    if (n.blocked) add(c, el('div', 'why', n.blocked));
+    var bs = n.buttons || [];
+    if (bs.length) {
+      var row = el('div', 'btns');
+      for (var i = 0; i < bs.length; i++) add(row, button(n.id, n.title, bs[i], false));
+      add(c, row);
+    }
+    add(c, result(n.id));
+    return c;
+  }
+
+  function needs(state) {
+    var s = section('needs', state.needs);
+    var list = (state.needs && state.needs.value) || null;
+    var seen = {};
+    var drawn = 0;
+    if (list) {
+      for (var i = 0; i < list.length; i++) {
+        seen[list[i].id] = 1;
+        add(s, needCard(list[i]));
+        drawn++;
+      }
+    }
+    // What was answered or accepted here stays a while, where it was pressed.
+    var now = Date.now();
+    for (var row in outcomes) {
+      var o = outcomes[row];
+      if (seen[row] || !/^(ask|spec|adr|sup):/.test(row) && row !== 'next') continue;
+      if (now - o.at > 120000 && o.state !== 'running') { delete outcomes[row]; continue; }
+      var c = el('div', 'card ' + (o.state === 'ok' ? 'settled' : 'you'));
+      c.setAttribute('data-row', row);
+      add(c, el('div', 't', o.title), result(row));
+      add(s, c);
+      drawn++;
+    }
+    if (list && !drawn) add(s, el('div', 'empty', 'Nothing waits on you.'));
+    return s;
+  }
+
+  function release(state) {
+    var s = section('release', state.release);
+    var r = state.release && state.release.value;
+    if (!r) return s;
+    var c = el('div', 'card');
+    if (!r.open) {
+      var said = 'No release is open';
+      if (r.latest_tag) said += ' — ' + r.latest_tag + ' shipped';
+      said += '. ';
+      var n = (r.unscheduled || []).length;
+      said += n ? n + ' ADR' + (n === 1 ? '' : 's') + ' in no release wait' + (n === 1 ? 's' : '') + ' for one.' : 'No ADR waits for one.';
+      add(c, el('div', 't', said));
+      return add(s, c);
+    }
+    var top = el('div', 'rel');
+    add(top, el('div', 't', 'Release ' + (r.version || '') + ' — ' + r.done + ' of ' + r.total + ' done'), el('div', 'pct', r.percent + '%'));
+    add(c, top);
+    var g = el('div', 'gauge');
+    var rows = el('div', 'segs');
+    var segs = r.segments || [];
+    for (var i = 0; i < segs.length; i++) {
+      var seg = el('div', 'seg ' + segs[i].state);
+      seg.setAttribute('data-segment', segs[i].adr);
+      seg.title = segs[i].adr + ' · ' + segs[i].title + ' · ' + segs[i].summary;
+      var fill = el('i');
+      fill.style.width = Math.round(100 * segs[i].fraction) + '%';
+      add(g, add(seg, fill));
+      if (segs[i].state !== 'done') {
+        var line = el('div');
+        add(line, el('span', 'id', segs[i].adr), el('span', '', segs[i].title), el('span', 'sum', segs[i].summary));
+        add(rows, line);
+      }
+    }
+    add(c, g, rows);
+    return add(s, c);
+  }
+
+  function stepRow(st, laneTitle) {
+    var id = 'step:' + st.n;
+    var li = el('li', st.status === 'done' ? 'done' : '');
+    li.setAttribute('data-row', id);
+    var glyph = st.status === 'done' ? '✓' : st.status === 'doing' ? '▸' : st.status === 'waiting' ? '⏸' : '○';
+    add(li, el('span', 'g', glyph), document.createTextNode(st.title));
+    if (st.waiting_on) add(li, el('span', 'when', ' — waiting on ' + st.waiting_on));
+    if (st.act) add(li, button(id, st.title, { label: 'Done', act: st.act, primary: false }, true));
+    if (st.blocked) add(li, el('div', 'why', st.blocked));
+    add(li, result(id));
+    return li;
+  }
+
+  function checklist(steps, key) {
+    var open = [], done = [];
+    for (var i = 0; i < steps.length; i++) (steps[i].status === 'done' ? done : open).push(steps[i]);
+    var box = el('div');
+    if (open.length) {
+      var ul = el('ul', 'cl');
+      for (var j = 0; j < open.length; j++) add(ul, stepRow(open[j]));
+      add(box, ul);
+    }
+    if (done.length) {
+      var d = el('details');
+      if (shown[key]) d.setAttribute('open', '');
+      d.addEventListener('toggle', function () { shown[key] = !shown[key]; });
+      add(d, el('summary', '', done.length + ' done'));
+      var dl = el('ul', 'cl');
+      for (var k = 0; k < done.length; k++) add(dl, stepRow(done[k]));
+      add(box, add(d, dl));
+    }
+    return box;
+  }
+
+  function runLine(r) {
+    return el('div', 'run', '⚙ ' + r.what + (r.target ? ' · ' + r.target : '') + (r.age_secs !== null && r.age_secs !== undefined ? ' · ' + ago(r.age_secs) : ''));
+  }
+
+  function lane(l, mine) {
+    var c = el('div', 'lane' + (mine ? ' mine' : ''));
+    c.setAttribute('data-lane', l.adr);
+    var lh = el('div', 'lh');
+    add(lh, el('span', 'id', l.adr), el('span', 'st ' + (l.state || l.status), l.state || l.status || ''));
+    add(c, lh, el('div', 'lt', l.title));
+    var bar = el('div', 'bar'), fill = el('i');
+    var doneSteps = 0;
+    for (var i = 0; i < l.steps.length; i++) if (l.steps[i].done) doneSteps++;
+    fill.style.width = (l.steps.length ? Math.round(100 * doneSteps / l.steps.length) : 0) + '%';
+    add(c, add(bar, fill));
+    var pips = el('div', 'pips');
+    for (var j = 0; j < l.steps.length; j++) {
+      var p = el('span', 'pip' + (l.steps[j].done ? ' done' : ''), l.steps[j].step);
+      p.setAttribute('data-step', l.steps[j].step);
+      if (l.steps[j].detail) p.title = l.steps[j].detail;
+      add(pips, p);
+    }
+    add(pips, el('span', 'frac', l.built_done + '/' + l.built_total + ' built'));
+    add(c, pips);
+    if (l.phases && l.phases.length) {
+      var ph = el('div', 'pips');
+      for (var k = 0; k < l.phases.length; k++) {
+        var q = el('span', 'pip' + (l.phases[k].built ? ' done' : ''), l.phases[k].id);
+        q.title = l.phases[k].title;
+        add(ph, q);
+      }
+      add(c, ph);
+    }
+    for (var m = 0; m < (l.notes || []).length; m++) add(c, el('div', 'note', l.notes[m]));
+    if (l.checklist && l.checklist.length) add(c, checklist(l.checklist, l.adr));
+    for (var r = 0; r < (l.running || []).length; r++) add(c, runLine(l.running[r]));
+    return c;
+  }
+
+  function lanes(state) {
+    var s = section('lanes', state.lanes);
+    var list = state.lanes && state.lanes.value;
+    if (!list) return s;
+    if (!list.length) return add(s, el('div', 'empty', 'No ADR is in flight.'));
+    var mine = state.loop && state.loop.value ? state.loop.value.adr : '';
+    var grid = el('div', 'lanes');
+    for (var i = 0; i < list.length; i++) add(grid, lane(list[i], list[i].adr === mine));
+    return add(s, grid);
+  }
+
+  function loop(state) {
+    var s = section('loop', state.loop);
+    var l = state.loop && state.loop.value;
+    if (!l) return s;
+    var c = el('div', 'card');
+    c.setAttribute('data-row', 'loop');
+    if (!l.recorded) {
+      add(c, el('div', 't', 'No loop is recorded for this session.'));
+      return add(s, c);
+    }
+    if (l.previous) add(c, el('div', 'k', 'The previous session\'s loop'));
+    var t = el('div', 't');
+    add(t, document.createTextNode('Stage '), el('strong', '', l.stage || '?'), document.createTextNode(' · ADR ' + l.adr + (l.age ? ' · ' + l.age : '')));
+    add(c, t, el('code', '', l.gate));
+    if (l.checklist && l.checklist.length) add(c, checklist(l.checklist, 'loop'));
+    else if (l.in_lane) add(c, el('div', 'd', 'Its checklist is in the lane of ' + l.adr + '.'));
+    if (l.close) {
+      var row = el('div', 'btns');
+      add(row, button('loop', 'Close the stage', { label: 'Close the stage (runs the gate)', act: l.close, primary: false }, false));
+      add(c, row);
+    } else if (l.close_blocked) {
+      add(c, el('div', 'why', 'Not closable yet: ' + l.close_blocked));
+    }
+    add(c, result('loop'));
+    add(s, c);
+    var others = l.others || [];
+    for (var i = 0; i < others.length; i++) {
+      add(s, el('div', 'run', 'another session · ' + others[i].adr + ' · stage ' + others[i].stage + (others[i].age ? ' · ' + others[i].age : '')));
+    }
+    return s;
+  }
+
+  function running(state) {
+    var s = section('running', state.running);
+    var list = state.running && state.running.value;
+    if (!list) return s;
+    if (!list.length) return add(s, el('div', 'empty', 'Nothing else is running.'));
+    var ul = el('ul', 'list');
+    for (var i = 0; i < list.length; i++) {
+      var li = el('li');
+      add(li, el('span', 'kind', list[i].kind), document.createTextNode(list[i].what + (list[i].target ? ' · ' + list[i].target : '') + (list[i].age_secs !== null && list[i].age_secs !== undefined ? ' · ' + ago(list[i].age_secs) : '')));
+      add(ul, li);
+    }
+    return add(s, ul);
+  }
+
+  function finish(state) {
+    var s = section('finish', state.finish);
+    var list = state.finish && state.finish.value;
+    if (!list) return s;
+    if (!list.length) return add(s, el('div', 'empty', 'Nothing is left open.'));
+    var ul = el('ul', 'list');
+    for (var i = 0; i < list.length; i++) {
+      var li = el('li');
+      add(li, el('span', 'kind', list[i].kind), document.createTextNode(list[i].what), el('div', 'fix', list[i].fix));
+      add(ul, li);
+    }
+    return add(s, ul);
+  }
+
+  function activity(state) {
+    var s = section('activity', null);
+    var list = state.activity || [];
+    if (!list.length) return add(s, el('div', 'empty', 'Nothing has been done from this page yet.'));
+    var ul = el('ul', 'list');
+    for (var i = 0; i < list.length; i++) {
+      var li = el('li');
+      add(li, el('span', 'when', clock(list[i].at)), document.createTextNode((list[i].ok ? '✓ ' : '✗ ') + list[i].text));
+      add(ul, li);
+    }
+    return add(s, ul);
+  }
+
+  var DRAW = { needs: needs, release: release, lanes: lanes, loop: loop, running: running, finish: finish, activity: activity };
+
+  function render(state) {
+    current = state;
+    draw();
+  }
+
+  function draw() {
+    var app = document.getElementById('app');
+    if (!app) return;
+    if (!current) {
+      app.replaceChildren(el('div', 'empty', live === 'connecting' ? 'Reading hexa…' : 'The panel server is not answering (' + live + '). Start it again: hexa panel open'));
+      return;
+    }
+    var main = el('main'), left = el('div'), right = el('aside');
+    var order = current.layout || ['header', 'needs', 'release', 'lanes', 'loop', 'running', 'finish', 'activity'];
+    var head = null;
+    for (var i = 0; i < order.length; i++) {
+      var name = order[i];
+      if (name === 'header') { head = header(current); continue; }
+      if (!DRAW[name]) continue;
+      add(ASIDE[name] ? right : left, DRAW[name](current));
+    }
+    add(main, left, right);
+    app.replaceChildren(head || header(current), main);
+  }
+
+  // ── one event stream: the server pushes each new state ────────────────────
+  function listen() {
+    post('/events').then(function (r) {
+      if (!r.ok || !r.body) throw new Error(r.status === 403 ? 'this link is no longer valid' : 'status ' + r.status);
+      live = 'live';
+      var reader = r.body.getReader(), decoder = new TextDecoder(), buf = '';
+      function pump() {
+        return reader.read().then(function (chunk) {
+          if (chunk.done) throw new Error('the stream ended');
+          buf += decoder.decode(chunk.value, { stream: true });
+          var at;
+          while ((at = buf.indexOf('\n\n')) >= 0) {
+            var lines = buf.slice(0, at).split('\n');
+            buf = buf.slice(at + 2);
+            var data = '';
+            for (var i = 0; i < lines.length; i++) if (lines[i].indexOf('data:') === 0) data += lines[i].slice(5).replace(/^ /, '');
+            if (data) {
+              try { current = JSON.parse(data); } catch (e) { /* a torn event: the next one replaces it */ }
+            }
+          }
+          draw();
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function (e) {
+      live = String(e && e.message || e);
+      draw();
+      setTimeout(listen, 3000);
+    });
+  }
+
+  window.hexaPanel = { render: render };
+  draw();
+  listen();
+})();
+</script>
+</body>
+</html>

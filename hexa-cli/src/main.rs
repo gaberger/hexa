@@ -275,6 +275,11 @@ enum Commands {
         #[command(subcommand)]
         action: commands::pr::PrAction,
     },
+    /// The panel as a web page on localhost: `serve` it, or `open` it in a browser (opt-in; no verb needs it)
+    Panel {
+        #[command(subcommand)]
+        action: commands::panel::PanelAction,
+    },
     /// The supervisor: one long-running service that drives every ADR to its end (systemd)
     Supervise {
         #[command(subcommand)]
@@ -616,6 +621,7 @@ async fn run() -> anyhow::Result<()> {
         Commands::Issue { action } => commands::issue::run(action).await,
         Commands::Pr { action } => commands::pr::run(action).await,
         Commands::Supervise { action } => commands::supervise::run(action).await,
+        Commands::Panel { action } => commands::panel::run(action).await,
         Commands::Loop { action } => commands::loop_cmd::run(action).await,
         Commands::Spend(args) => commands::spend_cmd::run(args).await,
         Commands::Eval { action } => commands::eval::run(action).await,

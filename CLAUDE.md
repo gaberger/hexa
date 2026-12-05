@@ -9,10 +9,12 @@ exit 0, and an architecture grade that must hold. For a single change, you give
 it a task, a file, and a command that must pass; it edits, runs your command,
 and commits only if the command exits 0.
 
-There is no database, no dashboard, and no network peer,
-and no daemon that any verb depends on. Nothing needs to be started. The one
-long-running process is the opt-in supervisor, `hexa supervise serve`, which
-systemd runs; every verb works with it down.
+There is no database, no dashboard any verb depends on, and no network peer,
+and no daemon that any verb depends on. Nothing needs to be started. The two
+long-running processes are opt-in, and every verb works with both down: the
+supervisor, `hexa supervise serve`, which systemd runs, and the panel's web
+page on localhost, `hexa panel serve` (opt-in too: `hexa panel open` starts it,
+and it exits after 30 minutes with no page open; ADR-2612051106).
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the map. This file is the
 operator's manual.

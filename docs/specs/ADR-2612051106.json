@@ -9,6 +9,9 @@
   "adr": "ADR-2612051106",
   "description": "Serve an HTML page on localhost that shows the Road state and refreshes itself",
   "feature": "HTML panel serve",
+  "sealed": {
+    "hexa-cli/tests/adr_2612051106_spec.rs": "3118dc20fc33064af65d79e723358f17f5f8a2e31cdf962552b8daac93afbeb6"
+  },
   "specs": [
     {
       "decision": [
@@ -18,6 +21,8 @@
       "given": "hexa-cli is installed and running",
       "id": "S01",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s01_serve_binds_loopback_on_a_free_port_and_prints_the_url_with_a_random_token",
       "then": "a server binds to 127.0.0.1 on a free port and prints the URL with a random token",
       "when": "`hexa panel serve` is executed"
     },
@@ -29,6 +34,8 @@
       "given": "`hexa panel serve` is already running",
       "id": "S02",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s02_a_second_serve_is_refused_while_one_runs",
       "then": "the command exits with an error indicating the server is already running",
       "when": "`hexa panel serve` is executed again"
     },
@@ -40,6 +47,8 @@
       "given": "hexa JSON is available (`hexa status --json`, etc.)",
       "id": "S03",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s03_the_page_draws_the_road_from_its_panel_state",
       "then": "the page displays the Road layout: header, needs, release gauge, lanes, loop, and running work",
       "when": "the page served by `hexa panel serve` is loaded and reads its `PanelState`"
     },
@@ -51,6 +60,8 @@
       "given": "one of the sources behind `PanelSource` cannot be read (the command fails or its JSON does not parse)",
       "id": "S04",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s04_a_source_that_cannot_be_read_is_unavailable_not_empty",
       "then": "that part of the `PanelState` is marked unavailable and the page says so by name; it is not drawn as an empty, healthy section",
       "when": "`PanelSource` is read into a `PanelState`"
     },
@@ -62,6 +73,8 @@
       "given": "the HTML page is open and connected to the server",
       "id": "S05",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s05_a_connected_page_is_pushed_a_new_state_on_a_change_and_on_the_interval",
       "then": "the server pushes a new `PanelState` to the page via SSE",
       "when": "`.hexa/` or `docs/` changes, or 10 seconds elapse"
     },
@@ -73,6 +86,8 @@
       "given": "the HTML page is closed or disconnected",
       "id": "S06",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s06_nothing_is_pushed_or_read_while_no_page_is_connected",
       "then": "the server does not push updates",
       "when": "`.hexa/` or `docs/` changes, or 10 seconds elapse"
     },
@@ -84,6 +99,8 @@
       "given": "a spec is pending and the person is named",
       "id": "S07",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s07_accept_spec_accepts_as_the_named_person_and_the_state_moves_on",
       "then": "the spec is accepted and the page shows the updated state",
       "when": "`POST /act` is called with `accept_spec` action"
     },
@@ -95,6 +112,8 @@
       "given": "a spec is pending but no person is named",
       "id": "S08",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s08_accept_spec_is_refused_when_no_person_is_named",
       "then": "the request is refused with an error",
       "when": "`POST /act` is called with `accept_spec` action"
     },
@@ -106,6 +125,8 @@
       "given": "the server from `hexa panel serve` is running",
       "id": "S09",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s09_a_request_without_the_token_is_refused_and_runs_nothing",
       "then": "the server answers 403 and runs nothing",
       "when": "any route, `POST /act` included, is requested without the token"
     },
@@ -117,6 +138,8 @@
       "given": "a request with Origin set to a non-localhost domain",
       "id": "S10",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s10_a_foreign_origin_is_refused_even_with_the_token",
       "then": "the server refuses the request with a 403 Forbidden",
       "when": "`POST /act` is requested with that Origin and a valid token"
     },
@@ -128,6 +151,8 @@
       "given": "the terminal pane is running",
       "id": "S11",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s11_panel_open_starts_the_server_and_opens_the_url_in_the_browser",
       "then": "`hexa panel open` starts the server and opens the URL in the browser",
       "when": "the 'Open in browser' button is pressed"
     },
@@ -139,6 +164,8 @@
       "given": "the server cannot bind to a port",
       "id": "S12",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s12_panel_open_reports_a_server_that_cannot_start_and_opens_nothing",
       "then": "the pane shows an error and does not open the browser",
       "when": "the 'Open in browser' button is pressed"
     },
@@ -150,6 +177,8 @@
       "given": "the server from `hexa panel serve` has shipped",
       "id": "S13",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s13_claude_md_says_no_dashboard_any_verb_depends_on_and_names_the_page_as_opt_in",
       "then": "it says hexa has no dashboard any verb depends on, and names the page as opt-in",
       "when": "CLAUDE.md is read for what `hexa panel serve` is"
     },
@@ -161,6 +190,8 @@
       "given": "the server from `hexa panel serve` is running on 127.0.0.1",
       "id": "S14",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s14_the_token_and_the_pages_own_origin_are_served_on_loopback_only",
       "then": "the server answers 200 with the `PanelState`, and it is listening on 127.0.0.1 only",
       "when": "the page requests its `PanelState` with the token and a same-origin Origin"
     },
@@ -172,6 +203,8 @@
       "given": "an ask whose question contains `<img src=x onerror=alert(1)>`",
       "id": "S15",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s15_text_from_hexa_is_drawn_as_text_never_as_markup",
       "then": "the question shows as those characters; no element is created from it and no script runs",
       "when": "the page draws that `PanelState`"
     },
@@ -183,6 +216,8 @@
       "given": "the server from `hexa panel serve` is running",
       "id": "S16",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s16_an_action_outside_the_allow_list_is_refused_naming_the_list",
       "then": "the server answers 400 naming the allow-list, and runs nothing",
       "when": "`POST /act` is requested, with a valid token, for an action outside the allow-list (for example a raw shell command, or `hexa plan drafts clear`)"
     },
@@ -194,6 +229,8 @@
       "given": "a `PanelState` whose next step is `hexa loop gate '<test command>'`, and a checklist step that closes the ADR while work is not on main",
       "id": "S17",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s17_a_placeholder_or_a_step_hexa_will_refuse_has_no_button_and_act_refuses_it",
       "then": "the page offers no run button for either, and `POST /act` refuses both with hexa's reason",
       "when": "the page draws it and `POST /act` is asked for either"
     },
@@ -205,6 +242,8 @@
       "given": "an open ask with two options",
       "id": "S18",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s18_answering_an_ask_records_it_by_the_person_and_the_ask_leaves_the_state",
       "then": "`hexa ask answer` records the answer by the named person, the ask leaves the `PanelState`, and the card shows what was answered",
       "when": "`POST /act` answers it with the first option"
     },
@@ -216,6 +255,8 @@
       "given": "the server from `hexa panel serve` is running and no page is connected",
       "id": "S19",
       "kind": "example",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s19_the_server_exits_after_thirty_minutes_with_no_page_connected",
       "then": "the server exits 0 and frees its port",
       "when": "30 minutes pass (the clock is a port in the test)"
     },
@@ -227,6 +268,8 @@
       "given": "the server from `hexa panel serve` is not running",
       "id": "S20",
       "kind": "negative",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s20_no_other_verb_starts_or_needs_the_server",
       "then": "it works as before, and no server process is started",
       "when": "a verb other than `hexa panel serve` and `hexa panel open` runs (for example `hexa status`)"
     },
@@ -238,6 +281,8 @@
       "given": "any fixture set of hexa JSON (status, board, release, asks, supervisor, finish)",
       "id": "S21",
       "kind": "property",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s21_every_need_open_adr_and_checklist_step_appears_exactly_once_needs_before_release",
       "then": "every need, every open ADR of the release and every checklist step in the JSON appears exactly once in the `PanelState`, with needs before the release",
       "when": "`PanelSource` builds a `PanelState` from it"
     },
@@ -249,6 +294,8 @@
       "given": "any route of the server from `hexa panel serve`, any method, and any combination of a missing, wrong or right token with a missing, foreign or same-origin Origin",
       "id": "S22",
       "kind": "property",
+      "red": "26790b7",
+      "test": "hexa-cli/tests/adr_2612051106_spec.rs::s22_only_the_right_token_with_the_pages_own_origin_is_served",
       "then": "it is served only when the token is right and the Origin is the page's own (or absent on a GET of the page itself with the token); every other combination gets 403 and runs nothing",
       "when": "the request is made (`POST /act` included)"
     }
