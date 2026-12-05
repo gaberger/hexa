@@ -257,7 +257,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/acceptance"
           git format-patch -1 --stdout HEAD > "$RUNNER_TEMP/acceptance/accept.patch"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.accept.outputs.commit != ''
         with:
           name: acceptance
@@ -280,7 +280,7 @@ jobs:
           ref: ${{ needs.accept.outputs.base }}
           fetch-depth: 1
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: acceptance
           path: ${{ runner.temp }}/acceptance
