@@ -1,6 +1,7 @@
 # ADR-2612042012: Delivery is driven through hexa: queue a pull request, read its CI, wait for it
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-04 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Drivers:** On 2026-12-04 the datum owner asked why the datum lead session stopped driving its work through hexa. The lead's count over its own transcript (`docs/analysis/2612042030-datum-lead-hexa-drift.md`): 283 hexa commands, mostly early, then delivery went around hexa — 72 raw `curl` calls to the forge, 0 `hexa pr open`. The first cause it names is that hexa has no verb for the delivery half of the work: put a pull request in the merge queue, read a CI lane and its first failure, and wait until a pull request is merged, delivered or red.
 
