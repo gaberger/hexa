@@ -419,7 +419,7 @@ test('diff turns changes into notes', () => {
   }
   const texts = diff(base, after).map(n => n.text)
   expect(texts).toContain('Spec for ADR-5 waits for your acceptance (4 scenarios)')
-  expect(texts).toContain('Finished: harden x (ran 1m+)')
+  expect(texts).toContain('Finished: harden x (1m)')
   expect(texts).toContain('B is now built')
   expect(texts).toContain('Loop moved to build')
   expect(texts).toContain('New commit on main: b')
@@ -862,8 +862,9 @@ test('what is open is a housekeeping count on Road, and each item with its butto
     // On Work, each item, and a button for each that is a hexa command.
     await ui.press({ key: 'tab-work' })
     expect(await ui.find({ type: 'Text', text: /^git push$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Button', key: 'fin-run-1' } as any)).toBeDefined()
-    expect(await ui.find({ type: 'Button', key: 'fin-run-2' } as any)).toBeDefined()
+    // Keyed by the command, so a press's result stays on its own row.
+    expect(await ui.find({ type: 'Button', key: 'fin-run-hexa dev worktree cleanup --force' } as any)).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'fin-run-hexa graph build' } as any)).toBeDefined()
   } finally {
     STATUS.next = savedNext
     PS.text = savedPs
@@ -893,7 +894,7 @@ test('the running command shows the project as . and drifted ADRs say what drift
     adrs: [{ id: 'ADR-1', state: 'built', drift: ['status-behind-evidence'] }, { id: 'ADR-2', state: 'built', drift: [] }],
   })
   expect(board?.adrs).toBe(2)
-  expect(board?.drifted).toEqual([{ id: 'ADR-1', why: 'work is built from it, but its status has not caught up: if it is still Proposed, it needs your acceptance; if every part is built, hexa adr complete closes it' }])
+  expect(board?.drifted).toEqual([{ id: 'ADR-1', why: 'work is built from it, but its status has not caught up: if it is still Proposed, it needs your acceptance; if every part is built, close it from its loop with hexa loop stage done' }])
 })
 
 test('hexa\'s own state files are not counted as uncommitted work', () => {
@@ -1053,7 +1054,8 @@ test('a branch not on main can be dropped from the pane, and a copied command ha
 })
 
 test('each item the supervisor hands the person has a way to act on it from the pane', async ($, on) => {
-  expect(svAction({ adr: 'ADR-5', why: 'its spec is drafted', next: 'hexa spec accept ADR-5' })).toEqual({ kind: 'run', argv: ['hexa', 'spec', 'accept', 'ADR-5'] })
+  // An acceptance is the person's: the pane's Accept, never a run handed to Claude.
+  expect(svAction({ adr: 'ADR-5', why: 'its spec is drafted', next: 'hexa spec accept ADR-5' })).toEqual({ kind: 'accept', target: { kind: 'spec', id: 'ADR-5' } })
   // A command with a placeholder, or a step in words, goes to Claude with what the supervisor said.
   const seal = svAction({ adr: 'ADR-7', why: 'its spec is accepted and has no sealed tests', next: 'hexa spec tests ADR-7 --crate <dir>' })
   expect(seal.kind).toBe('ask')
@@ -1069,7 +1071,7 @@ test('each item the supervisor hands the person has a way to act on it from the 
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 400 } }, surface: 'terminal' })
   try {
     await ui.press({ key: 'tab-work' })
-    await ui.press({ key: 'sv-ask-0' })
+    await ui.press({ key: 'sv-ask-sv-ADR-5-it-records-no-gate-w' })
     for (let i = 0; i < 10 && !asked.length; i++) await settle()
     expect(asked[0]).toMatch(/ADR-5 needs me: it records no gate/)
   } finally {

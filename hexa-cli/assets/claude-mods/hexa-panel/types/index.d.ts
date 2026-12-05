@@ -108,7 +108,8 @@ export type Snapshot = {
   /** Worktrees cleanup removed lately (ADR-2612031730 §5). */
   removed?: RemovedWorktree[]
   board: Board | null
-  next: { text: string; command: string } | null
+  /** hexa status's next step; `kind` such as `record-gate` says what sort of step it is. */
+  next: { text: string; command: string; kind?: string } | null
   pending: Pending[]
   features: Feature[]
   finish: FinishItem[]
