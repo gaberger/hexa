@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 
-**Built:** on 2026-12-04 at `bf2e45c`: `hexa spec verify ADR-2612041155 --built` gave 20 passed, 0 failed, 0 pending.
+**Built:** P1, P2 and P3 on 2026-12-04: P1 (the health header and the release gauge, §1-§2) at `bd439cc`; P2 and P3 (lanes, needs under the gauge, one-press buttons, the activity strip, four tabs, §3-§7) at `81a90ab`; §8 (release status counts) at `5f48e1f`. S01-S05 red at `9c71531`, S06-S18 red at `e991c6d`, S19 red at `e7dd89d`, S20 a guard vouched for by Gary. `hexa spec verify ADR-2612041155 --built` at `bf2e45c`: 20 passed, 0 failed, 0 pending.
 > 2026-12-04 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Release:** 26.12.3
