@@ -363,3 +363,205 @@ test('A4 the Inbox tab counts only what failed, and the activity strip only what
     await ui.unmount()
   }
 })
+
+// ── B. suggestions and buttons hexa refuses, or that mislead
+
+const WORK = (over: any = {}) => ({ adr: 'ADR-1', title: 'x', status: 'accepted', spec: 'sealed', scenarios: 4, sealed: ['t.rs'], pending: 0, ...over })
+
+test('B1 a close-out step is closed by hexa loop stage done, and a land step waits until everything is on main', () => {
+  const close = { n: 2, title: 'Close ADR-1', status: 'doing', closeout: 'close' }
+  const land = { n: 1, title: 'Land on main', status: 'doing', closeout: 'land' }
+  expect(P.doneArgv(close)).toEqual(['hexa', 'loop', 'stage', 'done'])
+  expect(P.doneArgv({ n: 3, title: 'Build', status: 'doing' })).toEqual(['hexa', 'loop', 'task', 'done', '3'])
+  const s = SNAP({ work: WORK(), loop: { ...SNAP().loop, checklist: [{ ...land, status: 'done' }, close] } })
+  // Ticking the close step by hand is refused until the ADR is Completed: the pane says so first.
+  expect(P.blockedReason(['hexa', 'loop', 'task', 'done', '2'], s, [], 0)).toMatch(/stage done/)
+  const unlanded = SNAP({ finish: [{ kind: 'unlanded', what: 'agent/x: 2 commits not on main', fix: 'land it: hexa dev worktree merge agent/x --force' }], loop: { ...SNAP().loop, checklist: [land] } })
+  expect(P.blockedReason(['hexa', 'loop', 'task', 'done', '1'], unlanded, [], 0)).toMatch(/not on main|land/i)
+  expect(P.blockedReason(['hexa', 'loop', 'stage', 'done'], unlanded, [], 0)).toMatch(/not on main|land/i)
+  const dirty = SNAP({ finish: [{ kind: 'uncommitted', what: '2 files are uncommitted', fix: 'hexa do gate --files a -e t -m m' }] })
+  expect(P.blockedReason(['hexa', 'loop', 'stage', 'done'], dirty, [], 0)).toMatch(/uncommitted/)
+})
+
+test('B1 the checklist offers to close the ADR, never to tick its close-out step', async ($, on) => {
+  W = world({ files: { '/p/hexa/docs/adrs/ADR-1-x.md': ADR('ADR-1', 'One', 'Accepted'), '/p/hexa/docs/specs/ADR-1.json': SEALED('ADR-1') } })
+  W.release.open = [{ adr: 'ADR-1', title: 'One', missing: ['built 0 of 1'], command: 'hexa spec verify ADR-1 --built' }]
+  W.status.loop = loopOn('ADR-1', [{ title: 'Build', status: 'done' }, { title: 'Close ADR-1', status: 'doing', closeout: 'close' }])
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await mount($)
+  try {
+    const bs = buttons(await rootOf(ui))
+    expect(bs.filter(b => /mark .*done/.test(labelOf(b)))).toEqual([])
+    expect(bs.some(b => /Close ADR-1/.test(labelOf(b)) && /stage done/.test(labelOf(b)))).toBe(true)
+  } finally {
+    await ui.unmount()
+  }
+})
+
+test('B2 Land and close offers hexa loop stage done when hexa says it is next', () => {
+  const g = P.guide(SNAP({ work: WORK(), board: { builtIds: ['ADR-1'] }, next: { text: 'move to done', command: 'hexa loop stage done' } }))
+  expect(g.steps.find((x: any) => x.state === 'now')?.label).toBe('Land and close')
+  expect(g.now.action).toMatchObject({ kind: 'run', argv: ['hexa', 'loop', 'stage', 'done'] })
+})
+
+test('B3 a supervisor report keeps its kind, and a read-only one runs in the pane under its own command', async ($, on) => {
+  const sv = P.parseSupervisor({ service: { running: true, pid: '1' }, pass: 1, last: { items: [{ adr: null, class: 'person', why: 'run run-20261205T101010Z-ab12cd (harden) was flagged: turn-cap', action: { kind: 'report', command: 'hexa spend --runs' } }] } })
+  expect(sv.forYou[0].kind).toBe('report')
+  expect(P.plainWhy(sv.forYou[0].why)).toBe('a harden run was flagged: turn-cap')
+  W = world()
+  W.supervise.last.items = [{ adr: null, class: 'person', why: 'run run-20261205T101010Z-ab12cd (harden) was flagged: turn-cap', action: { kind: 'report', command: 'hexa spend --runs' } }]
+  const seen = engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  for (const tab of ['tab-overview', 'tab-work']) {
+    const ui = await mount($, tab)
+    try {
+      const bs = buttons(await rootOf(ui))
+      expect(bs.filter(b => /^\s*do it\s*$/i.test(labelOf(b)))).toEqual([])
+      const b = bs.find(x => /hexa spend --runs/.test(labelOf(x)))
+      expect([tab, b !== undefined]).toEqual([tab, true])
+      seen.spawned.length = 0
+      seen.prompts.length = 0
+      await ui.press({ key: keyOf(b) })
+      for (let i = 0; i < 6; i++) await settle()
+      expect(seen.spawned).toContain('hexa spend --runs')
+      expect(seen.prompts).toEqual([])
+    } finally {
+      await ui.unmount()
+    }
+  }
+})
+
+test('B4 an acceptance the supervisor hands over is the person\'s, and stage done is offered only in its own loop', () => {
+  expect(P.svAction({ adr: 'ADR-5', why: 'its spec is drafted', next: 'hexa spec accept ADR-5' })).toEqual({ kind: 'accept', target: { kind: 'spec', id: 'ADR-5' } })
+  expect(P.svAction({ adr: 'ADR-5', why: 'built', next: 'hexa loop stage done   # under ADR-5' }, 'ADR-5')).toEqual({ kind: 'run', argv: ['hexa', 'loop', 'stage', 'done'] })
+  const other = P.svAction({ adr: 'ADR-5', why: 'built', next: 'hexa loop stage done   # under ADR-5' }, 'ADR-9')
+  expect(other.kind).toBe('ask')
+  expect(other.text).toContain('ADR-5')
+  expect(other.text).not.toContain('#')
+})
+
+test('B5 a next step that is not a hexa command is never run as hexa <it>', async ($, on) => {
+  W = world()
+  W.status.next = { text: 'the gate is red', command: 'cargo test -p x' }
+  const seen = engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await mount($, 'tab-run')
+  try {
+    await ui.press({ key: 'run-next' })
+    for (let i = 0; i < 6; i++) await settle()
+    expect(seen.spawned.filter(c => /^hexa cargo/.test(c))).toEqual([])
+    expect(seen.spawned).toContain('cargo test -p x')
+  } finally {
+    await ui.unmount()
+  }
+})
+
+test('B6 a gate to record is the person\'s to fill in, never run as hexa wrote it', () => {
+  const s = P.parseStatus({ next: { kind: 'record-gate', text: 'record a gate', command: "hexa loop gate 'cargo test --test my_feature'" }, loop: { loops: [] } }, 'me')
+  expect(s.next?.kind).toBe('record-gate')
+  const g = P.guide(SNAP({ loop: null, work: null, next: s.next }))
+  expect(g.now.action?.kind).toBe('ask')
+})
+
+test('B7 a release lane never runs an accept without its reason, nor a verb hexa does not have', async ($, on) => {
+  W = world({ files: { '/p/hexa/docs/adrs/ADR-1-x.md': ADR('ADR-1', 'One', 'Proposed'), '/p/hexa/docs/adrs/ADR-2-x.md': ADR('ADR-2', 'Two', 'Accepted') } })
+  W.release.open = [
+    { adr: 'ADR-1', title: 'One', missing: ['not accepted'], command: 'hexa adr accept ADR-1' },
+    { adr: 'ADR-2', title: 'Two', missing: ['the board could not be read'], command: 'hexa adr show ADR-2' },
+  ]
+  const seen = engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await mount($)
+  try {
+    for (const b of buttons(await rootOf(ui)).filter(x => /^rel-run-/.test(keyOf(x)))) {
+      await ui.press({ key: 'tab-overview' })
+      await ui.press({ key: keyOf(b) })
+      for (let i = 0; i < 6; i++) await settle()
+    }
+    const all = [...seen.spawned, ...seen.ran]
+    expect(all.filter(c => c === 'hexa adr accept ADR-1' || /^hexa adr show/.test(c))).toEqual([])
+    expect(all.some(c => /^hexa adr accept ADR-1 --rationale .+ --by Gary$/.test(c))).toBe(true)
+  } finally {
+    await ui.unmount()
+  }
+})
+
+test('B8 a suggestion that waits on something is not offered, and discarding verbs ask first', () => {
+  const lines = ['finish it, then: hexa loop task done 3', 'when it arrives: hexa spec verify ADR-1', 'run hexa graph build']
+  expect(P.suggestedCommands(lines)).toEqual(['hexa graph build'])
+  expect(P.risk(['hexa', 'loop', 'clear']).confirm).toBe(true)
+  expect(P.risk(['hexa', 'plan', 'drafts', 'clear']).confirm).toBe(true)
+})
+
+test('B9 To finish says whose each item is, never runs a discard, and Road counts only housekeeping as housekeeping', async ($, on) => {
+  W = world({
+    finish: { open: [
+      { kind: 'unpushed', what: '3 commits are not pushed', fix: 'push it: git push' },
+      { kind: 'draft', what: '2 draft workplans: a, b', fix: 'discard them: hexa plan drafts clear' },
+      { kind: 'orientation', what: 'the code graph is stale', fix: 'hexa graph build' },
+      { kind: 'task', what: '[ ] 3 Build it', fix: 'finish it, then: hexa loop task done 3' },
+    ] },
+  })
+  const seen = engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  let ui = await mount($)
+  try {
+    const t = shown(await rootOf(ui)).map(i => i.text).find(x => /housekeeping/.test(x)) ?? ''
+    expect(t).toMatch(/\b4\b/)
+    expect(t).toMatch(/1 housekeeping/)
+  } finally {
+    await ui.unmount()
+  }
+  ui = await mount($, 'tab-work')
+  try {
+    for (const b of buttons(await rootOf(ui)).filter(x => /^fin-/.test(keyOf(x)))) {
+      await ui.press({ key: 'tab-work' })
+      await ui.press({ key: keyOf(b) })
+      for (let i = 0; i < 6; i++) await settle()
+    }
+    expect([...seen.spawned].filter(c => /drafts clear|loop task done/.test(c))).toEqual([])
+    expect(shown(await rootOf(ui)).some(i => /yours/i.test(i.text))).toBe(true)
+  } finally {
+    await ui.unmount()
+  }
+})
+
+test('B10 a done release says to tag it, without naming a script the project may not have', async ($, on) => {
+  W = world()
+  W.release.done_items = [{ adr: 'ADR-2', title: 'Two' }]
+  engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await mount($)
+  try {
+    const t = shown(await rootOf(ui)).map(i => i.text).find(x => /is done/.test(x)) ?? ''
+    expect(t).toContain('tag v26.12.3')
+    expect(t).not.toContain('scripts/release.sh')
+  } finally {
+    await ui.unmount()
+  }
+})
+
+test('B11 what the pane tells Claude and the person names commands with what they need', async ($, on) => {
+  const g = P.guide(SNAP({ work: WORK({ pending: 2, scenarios: 6 }) }))
+  expect(g.now.action.text).toContain('hexa spec red ADR-1')
+  expect(g.now.action.text).toMatch(/hexa do gate --expect-red --files/)
+  const { board } = P.parseBoard({ summary: { percent: 1, built: 1, units: 1, drift: 1, by_state: {} }, adrs: [{ id: 'ADR-1', state: 'built', drift: ['status-behind-evidence'] }] })
+  expect(board.drifted[0].why).not.toMatch(/hexa adr complete closes it/)
+  expect(board.drifted[0].why).toContain('hexa loop stage done')
+  // A button that hands its command to Claude says so on its row.
+  W = world({ files: {} })
+  W.status.next = { text: 'check it', command: 'hexa spec verify ADR-1' }
+  W.release.open = []
+  const seen = engine(on)
+  await $.command.run({ command: 'hexa-panel', args: '' } as any)
+  const ui = await mount($)
+  try {
+    await ui.press({ key: 'guide-act' })
+    for (let i = 0; i < 6; i++) await settle()
+    expect(seen.prompts.length).toBe(1)
+    expect(shown(await rootOf(ui)).some(i => /✓ sent to Claude/.test(i.text))).toBe(true)
+  } finally {
+    await ui.unmount()
+  }
+})
