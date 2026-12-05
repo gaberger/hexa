@@ -1,6 +1,7 @@
 # ADR-2612042014: An ADR's pull request waits for its accepted spec
 
-**Status:** Proposed
+**Status:** Accepted
+> 2026-12-04 Accepted: Reviewed and approved (by Gary via claude-code, recorded by Gary)
 **Date:** 2026-12-04
 **Drivers:** The datum lead's analysis (`docs/analysis/2612042030-datum-lead-hexa-drift.md`, 2026-12-04): under "accept the ADR and build it", the spec step was skipped — no spec was drafted or accepted, so `hexa spec verify` could never pass and the build had no gate written before it. Nothing stopped it. The lead asks for "a check that names an accepted ADR with no accepted spec when a PR for it is opened".
 
