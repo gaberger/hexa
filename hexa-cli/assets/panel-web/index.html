@@ -15,7 +15,7 @@ header h1{font-size:16px;margin:0 12px 0 0;letter-spacing:.02em}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px;color:var(--dim);white-space:nowrap}
 .chip strong{color:var(--fg);font-weight:600;margin-right:5px}
 .chip.ok{border-color:var(--okline)}.chip.warn{border-color:var(--warnline)}.chip.bad{border-color:var(--badline);color:var(--badfg)}.chip.you{border-color:var(--youline);color:var(--youfg)}.chip.unknown{border-style:dashed}
-.chip.live{margin-left:auto}.chip.live.on{border-color:var(--okline)}.chip.live.off{border-color:var(--badline);color:var(--badfg)}
+.chip.live{margin-left:auto}.chip.live.on{font-variant-numeric:tabular-nums}.chip.live.on{border-color:var(--okline)}.chip.live.off{border-color:var(--badline);color:var(--badfg)}
 main{max-width:1180px;margin:0 auto;padding:24px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px}
 @media (max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:16px}}
 h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 10px}
@@ -180,7 +180,9 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
       add(p, el('strong', '', 'as'), document.createTextNode(state.person));
       add(h, p);
     }
-    add(h, el('span', 'chip live ' + (live === 'live' ? 'on' : live === 'connecting' ? '' : 'off'), live === 'live' ? '● live' : live === 'connecting' ? '◌ connecting' : '✗ ' + live));
+    var lc = el('span', 'chip live ' + (live === 'live' ? 'on' : live === 'connecting' ? '' : 'off'), liveText());
+    lc.id = 'livechip';
+    add(h, lc);
     return h;
   }
 
@@ -427,6 +429,20 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
 
   var DRAW = { needs: needs, release: release, lanes: lanes, loop: loop, running: running, finish: finish, activity: activity };
 
+  // When the last state arrived, so the page can say how fresh it is.
+  var lastAt = 0;
+  function liveText() {
+    if (live === 'connecting') return '◌ connecting';
+    if (live !== 'live') return '✗ ' + live;
+    if (!lastAt) return '● live';
+    var s = Math.max(0, Math.round((Date.now() - lastAt) / 1000));
+    return '● live · updated ' + (s < 2 ? 'just now' : s + 's ago');
+  }
+  function tick() {
+    var lc = document.getElementById('livechip');
+    if (lc) lc.textContent = liveText();
+  }
+
   function render(state) {
     current = state;
     draw();
@@ -469,7 +485,7 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
             var data = '';
             for (var i = 0; i < lines.length; i++) if (lines[i].indexOf('data:') === 0) data += lines[i].slice(5).replace(/^ /, '');
             if (data) {
-              try { current = JSON.parse(data); } catch (e) { /* a torn event: the next one replaces it */ }
+              try { current = JSON.parse(data); lastAt = Date.now(); } catch (e) { /* a torn event: the next one replaces it */ }
             }
           }
           draw();
@@ -487,6 +503,7 @@ details{margin-top:6px;font-size:13px}summary{cursor:pointer;color:var(--dim)}
   window.hexaPanel = { render: render };
   draw();
   listen();
+  setInterval(tick, 1000);
 })();
 </script>
 </body>
