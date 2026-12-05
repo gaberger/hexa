@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-05T11:03:44.668366420-05:00",
+  "id": "draft-2612051103-hexa-bugs-found-running-harden-a52034",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612051103-hexa-bugs-found-running-harden-a52034.json`",
+    "Or run `hexa plan drafts clear --name draft-2612051103-hexa-bugs-found-running-harden-a52034`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "hexa bugs found running harden on the panel (2026-12-05): (1) a fresh harden worktree (.claude/worktrees/harden-panel, branch harden/panel-2612051610, no commits off main) was removed with its branch about a minute into the run, likely by worktree cleanup classing it Remove (clean, merged) while a process was using it — cleanup must Keep a worktree any live process has as its cwd; (2) hexa harden then printed ✓ and exited 0 although every verify call failed (spawn claude: No such file) and the final gate FAILED — a gate that degrades silently; it must exit non-zero. The 10 unverified candidates are in /tmp/claude-1000/s/945772403763/scratchpad/harden-panel.log.",
+  "status": "pending-planner"
+}

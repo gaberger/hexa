@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-05T10:41:16.642183608-05:00",
+  "id": "draft-2612051041-main-s-full-gate-cargo-9e855a",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612051041-main-s-full-gate-cargo-9e855a.json`",
+    "Or run `hexa plan drafts clear --name draft-2612051041-main-s-full-gate-cargo-9e855a`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "Main's full gate (cargo test -p hexa-core -p hexa-cli) is red at base with 4 failures: a_decision_is_covered_by_a_sealed_spec (ADR-2612031807 has no spec), an_id_is_not_a_prefix_of_another::the_repository_itself_is_consistent, hook_signal::an_overlap_with_a_live_session_is_reported_once..., where_am_i_is_one_verb::go_source_builds_no_command (go.rs runs Command::new(\"git\")). Fix each so builders can gate on the full gate. Also: E4 — the supervisor's 'scripts/release.sh <v>' needs an ADR-2612031602 §6 amendment and re-seal; point at 'hexa release check <v>'.",
+  "status": "pending-planner"
+}

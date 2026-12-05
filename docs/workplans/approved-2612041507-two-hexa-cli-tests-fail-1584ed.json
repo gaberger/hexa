@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-04T15:07:20.081304777-05:00",
+  "id": "draft-2612041507-two-hexa-cli-tests-fail-1584ed",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612041507-two-hexa-cli-tests-fail-1584ed.json`",
+    "Or run `hexa plan drafts clear --name draft-2612041507-two-hexa-cli-tests-fail-1584ed`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "Two hexa-cli tests fail on main before and after the loop-task-wait change: hook_signal::an_overlap_with_a_live_session_is_reported_once_with_repo_files_only_at_most_five (hook_signal.rs:269) and where_am_i_is_one_verb::go_source_builds_no_command (where_am_i_is_one_verb.rs:238). Find why and fix them.",
+  "status": "pending-planner"
+}

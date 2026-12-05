@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-05T10:59:01.488421363-05:00",
+  "id": "draft-2612051059-hexa-panel-sealed-s14-road-865853",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612051059-hexa-panel-sealed-s14-road-865853.json`",
+    "Or run `hexa plan drafts clear --name draft-2612051059-hexa-panel-sealed-s14-road-865853`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "hexa-panel: sealed S14 (road_to_release.test.tsx) runs 3.5-4.9s against the 5s test timeout since the Road redesign, and failed once under hexa spec verify — make the render cheaper or raise the per-test timeout through the spec. Then hexa spec seal ADR-2612041155 (needs_above + road_to_release unsealed after the S09/S11 re-prove) and hexa spec verify ADR-2612041155 --built.",
+  "status": "pending-planner"
+}

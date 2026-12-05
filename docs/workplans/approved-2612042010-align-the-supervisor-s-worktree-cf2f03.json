@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-04T20:10:57.778346475-05:00",
+  "id": "draft-2612042010-align-the-supervisor-s-worktree-cf2f03",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612042010-align-the-supervisor-s-worktree-cf2f03.json`",
+    "Or run `hexa plan drafts clear --name draft-2612042010-align-the-supervisor-s-worktree-cf2f03`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "Align the supervisor's worktree step report with the panel (ADR-2612031730 §3/§5): supervise.rs PassReport.steps entries are Acted{key,ok,detail} with no structured list, while the panel's parseSupervisor reads last.actions[].removed [{path,branch,class,why}]. Give the worktrees:prune step a 'removed' list from cleanup --json's outcome, and have the panel read last.steps as well as last.actions; add a test that a supervisor-reported removal reaches the Worktrees section with its why. Today only the disappearance route works.",
+  "status": "pending-planner"
+}

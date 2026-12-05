@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-05T11:01:15.661943186-05:00",
+  "id": "draft-2612051101-hexa-panel-a-second-accept-dbd6a4",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612051101-hexa-panel-a-second-accept-dbd6a4.json`",
+    "Or run `hexa plan drafts clear --name draft-2612051101-hexa-panel-a-second-accept-dbd6a4`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "hexa-panel: a second Accept press on an already-accepted spec re-records it (ADR-2612042023 committed at 5f0d509 then 0431232, 2s apart, only the timestamp changed). The one-press accept must refuse 'already accepted' and disable the button while running. Also stray acceptance commits d5d0c83/d3d1251 on branch worktree-agent-a8c3dbfc807f5d913 (old build, wrong checkout) — drop with the branch.",
+  "status": "pending-planner"
+}

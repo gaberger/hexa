@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-04T10:55:32.538272952-05:00",
+  "id": "draft-2612041055-workflow-fixes-from-the-2026-12f576",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612041055-workflow-fixes-from-the-2026-12f576.json`",
+    "Or run `hexa plan drafts clear --name draft-2612041055-workflow-fixes-from-the-2026-12f576`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "Workflow fixes from the 2026-12-04 analysis, most blocking first: (1) release status names spec guard for a pending scenario and loop stage done / a Built line when only built is missing, never a no-op spec verify; (2) spec verify --prove and report_seals honour docs/specs/<ADR>.guards.json; (3) scripts/release.sh cds to the repo before release check and uses target/release/hexa; (4) hexa status/finish say how far main is ahead of each remote; (5) loop stage done and do gate write the ADR's Built line; (6) adr complete accepts spec evidence (gap complete-ignores-spec-evidence); (7) loop stage done --adr <ID> closes an ADR held by an ended session; (8) a gap close verb, and do gate closes a gap named in its message (guard-scenario-blocks-release and verify-anchors-seal-at-first-red-commit are fixed); (9) hexa-workflow skill documents spec guard and the release step; (10) ADR-2612031807 needs a spec covering §1-§4 (the drafted one misses §4 and the §1/§2 properties) and Gary's acceptance, which turns CI on main green",
+  "status": "pending-planner"
+}

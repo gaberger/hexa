@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-05T11:53:55.907293097-05:00",
+  "id": "draft-2612051153-adr-2612051106-follow-ups-1-55b8b6",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612051153-adr-2612051106-follow-ups-1-55b8b6.json`",
+    "Or run `hexa plan drafts clear --name draft-2612051153-adr-2612051106-follow-ups-1-55b8b6`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "ADR-2612051106 follow-ups: (1) sealed S22 is flaky about 1 run in 16 — its wrong token is the right token with the last character set to 0, equal when the token ends in 0; fix through hexa spec amend. (2) Look at the page in a real browser: light and dark, the streamed POST /events, the CSP hashes. (3) task_done and stage_done are tested only as refusals; run them against a live loop. (4) hexa harden hexa-cli/src/commands/panel.rs and hexa spec verify --prove ADR-2612051106 not run. (5) hexa panel open says 'no rex here' when rex exists but refuses actions.",
+  "status": "pending-planner"
+}

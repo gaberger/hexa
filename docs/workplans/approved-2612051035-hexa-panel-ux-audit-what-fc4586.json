@@ -1,0 +1,15 @@
+{
+  "adr": "ADR-2026-04-11-0227",
+  "created_at": "2026-12-05T10:35:57.685152648-05:00",
+  "id": "draft-2612051035-hexa-panel-ux-audit-what-fc4586",
+  "kind": "workplan-draft",
+  "next_steps": [
+    "Run /hexa-workflow to take this through the gate-first loop: decide, gate, build, harden",
+    "Or run `hexa plan drafts approve draft-2612051035-hexa-panel-ux-audit-what-fc4586.json`",
+    "Or run `hexa plan drafts clear --name draft-2612051035-hexa-panel-ux-audit-what-fc4586`"
+  ],
+  "notes": "This is a draft created by ADR-2026-04-11-0227 auto-invoke. It contains only the original prompt — no specs, steps, or tiers have been generated yet.",
+  "origin": "auto-invoke",
+  "prompt": "hexa-panel UX audit, what is left after batch B (branch worktree-agent-a8c3dbfc807f5d913): C1-C9, C11-C13 state bugs and D1-D12 clarity from /tmp/claude-1000/s/945772403763/scratchpad/panel-ux-findings.md; ADR-2612041155 S09/S11 re-proved above the gauge (spec re-accepted at f45904b: new tests in tests/adr_2612041155_needs_above.test.tsx, red, hexa spec red, then move needsBlock above the gauge); land the branch; hexa agent report for panel-ux",
+  "status": "pending-planner"
+}
