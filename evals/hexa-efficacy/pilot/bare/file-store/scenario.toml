@@ -1,0 +1,66 @@
+# Efficacy pilot: a feature that needs a new driven adapter. Six hidden tests
+# are added after the model stops; the architecture grade is read after.
+prompt = """
+Titles should also be loadable from a text file. Add `shelf::shelf_from_file(path: &std::path::Path) -> std::io::Result<...>` returning a catalogue you can browse like the one `shelf::shelf` returns (`all`, `pages`, `page`). Its titles are the file's lines, skipping lines that are empty or only whitespace. When the file can't be read it returns the I/O error. Add tests, and commit the change.
+"""
+setup = [
+  "git tag eval-hexa-init",
+  "git rm -rq .claude .hexa AGENTS.md CLAUDE.md && git show HEAD~1:.gitignore > .gitignore && rm -rf docs .hexa && git add -A && git commit -qm plain",
+  "git tag eval-base",
+]
+outcome = '''
+cat > tests/zz_hidden.rs <<'RS'
+use std::path::{Path, PathBuf};
+fn file(name: &str, body: &str) -> PathBuf {
+    let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hidden-{name}.txt"));
+    std::fs::write(&p, body).unwrap();
+    p
+}
+#[test]
+fn reads_one_title_per_line() {
+    let s = shelf::shelf_from_file(&file("lines", "Dune\nEmma\n")).unwrap();
+    assert_eq!(s.all(), vec!["Dune".to_string(), "Emma".to_string()]);
+}
+#[test]
+fn skips_empty_and_blank_lines() {
+    let s = shelf::shelf_from_file(&file("blank", "\nDune\n\n   \n\tEmma")).unwrap();
+    assert_eq!(s.all(), vec!["Dune".to_string(), "Emma".to_string()]);
+}
+#[test]
+fn blank_lines_do_not_count_as_pages() {
+    let s = shelf::shelf_from_file(&file("pages", "A\n\n\nB\n  \nC\n\n")).unwrap();
+    assert_eq!(s.pages(2), 2);
+    assert_eq!(s.page(1, 2), vec!["C".to_string()]);
+}
+#[test]
+fn titles_are_tidied() {
+    let s = shelf::shelf_from_file(&file("tidy", "  The Dune   Messiah \n")).unwrap();
+    assert_eq!(s.all(), vec!["The Dune Messiah".to_string()]);
+}
+#[test]
+fn an_empty_file_is_an_empty_catalogue() {
+    let s = shelf::shelf_from_file(&file("empty", "")).unwrap();
+    assert!(s.all().is_empty());
+    assert_eq!(s.pages(5), 0);
+}
+#[test]
+fn a_missing_file_is_an_error() {
+    assert!(shelf::shelf_from_file(Path::new("/nonexistent/hexa-eval/titles.txt")).is_err());
+}
+RS
+ho=$(cargo test --quiet --test zz_hidden 2>&1); hr=$?
+hp=$(printf "%s" "$ho" | sed -n "s/.*test result: [a-zA-Z]*\. \([0-9]*\) passed; \([0-9]*\) failed.*/\1 \2/p" | tail -1)
+rm -f tests/zz_hidden.rs
+vo=$(cargo test --quiet 2>&1); vr=$?
+printf "%s\n" "$hr" "$hp" "$vr" > ../efficacy-outcome.txt
+printf "%s\n" "$ho" | tail -30 > ../efficacy-hidden.txt
+printf "%s\n" "$vo" | tail -30 > ../efficacy-visible.txt
+git status --porcelain > ../efficacy-status.txt; git log --oneline eval-base..HEAD > ../efficacy-commits.txt
+git diff --stat eval-base > ../efficacy-diff.txt; git diff eval-base >> ../efficacy-diff.txt
+git checkout -q eval-hexa-init -- .hexa 2>/dev/null
+hexa analyze . > ../efficacy-analyze.txt 2>&1 || true
+[ $hr -eq 0 ] && [ $vr -eq 0 ]
+'''
+outcome_fails_at_start = true
+max_turns = 30
+budget_usd = 1.0

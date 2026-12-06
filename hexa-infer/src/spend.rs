@@ -247,15 +247,41 @@ pub fn run_settings_in(root: &Path) -> RunSettings {
 /// `inference.budget_usd_per_day` from `<root>/.hexa/project.json`, if
 /// declared. Which root is wiring: the crate root passes the project's.
 pub fn budget_in(root: &Path) -> Option<f64> {
+    budget_in_project_json(root).or_else(|| budget_in_config_toml(root))
+}
+
+/// `.hexa/project.json → inference.budget_usd_per_day`.
+fn budget_in_project_json(root: &Path) -> Option<f64> {
     let text = std::fs::read_to_string(root.join(".hexa").join("project.json")).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
     v.get("inference")?.get("budget_usd_per_day")?.as_f64().filter(|b| *b > 0.0)
+}
+
+/// `.hexa/config.toml → [inference] budget_usd_per_day`, read when
+/// project.json names no budget, as the tier models are.
+fn budget_in_config_toml(root: &Path) -> Option<f64> {
+    let text = std::fs::read_to_string(root.join(".hexa").join("config.toml")).ok()?;
+    let cfg: toml::Value = toml::from_str(&text).ok()?;
+    let b = cfg.get("inference")?.get("budget_usd_per_day")?;
+    b.as_float().or_else(|| b.as_integer().map(|i| i as f64)).filter(|b| *b > 0.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::spend_report::{since, totals};
+
+    #[test]
+    fn budget_reads_project_json_first_then_config_toml() {
+        let t = tempfile::tempdir().unwrap();
+        let hexa = t.path().join(".hexa");
+        std::fs::create_dir_all(&hexa).unwrap();
+        assert_eq!(budget_in(t.path()), None);
+        std::fs::write(hexa.join("config.toml"), "[inference]\nbudget_usd_per_day = 0.5\n").unwrap();
+        assert_eq!(budget_in(t.path()), Some(0.5));
+        std::fs::write(hexa.join("project.json"), r#"{"inference":{"budget_usd_per_day":2}}"#).unwrap();
+        assert_eq!(budget_in(t.path()), Some(2.0));
+    }
 
     fn row(model: &str, i: u64, o: u64, cost: Option<f64>, ts: &str) -> Value {
         let mut r = serde_json::json!({ "model": model, "input_tokens": i, "output_tokens": o, "source": "t", "ts": ts });

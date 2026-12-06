@@ -45,7 +45,7 @@ impl DecisionRef {
 /// The kind tags a decision's bold lead may end with (ADR-2612011643 §1):
 /// `process` for a step people or runners take, `constraint` for a rule on
 /// later decisions. A decision with neither is behaviour.
-pub const KIND_TAGS: &[&str] = &["process", "constraint"];
+pub(crate) const KIND_TAGS: &[&str] = &["process", "constraint"];
 
 /// The kind tag a decision's bold lead ends with:
 /// `1. **Measure the results (process).** …` gives `process`. `None` when the
